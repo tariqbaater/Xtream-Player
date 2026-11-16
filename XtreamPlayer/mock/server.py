@@ -25,13 +25,14 @@ USERNAME, PASSWORD = "test", "test"
 
 LIVE_CATEGORIES = [
     ("1", "News"), ("2", "Sports"), ("3", "Entertainment"),
-    ("4", "Movies"), ("5", "Documentary"),
+    ("4", "Movies"), ("5", "Documentary"), ("6", "Regional"),
 ]
 MOVIE_CATEGORIES = [
     ("10", "Action"), ("11", "Comedy"), ("12", "Drama"), ("13", "Sci-Fi"),
+    ("14", "Foreign"),
 ]
 SERIES_CATEGORIES = [
-    ("20", "Crime"), ("21", "Fantasy"), ("22", "Sitcom"),
+    ("20", "Crime"), ("21", "Fantasy"), ("22", "Sitcom"), ("23", "Kids"),
 ]
 
 LIVE_NAMES = [
@@ -143,7 +144,7 @@ def build_media():
         ffmpeg(
             "-f", "lavfi", "-i", "testsrc2=size=960x540:rate=25",
             "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000",
-            "-t", "12",
+            "-t", "90",
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "96k", "-ac", "2",
             "-movflags", "+faststart", movie,
@@ -197,6 +198,21 @@ def live_streams():
             "direct_source": "",
             "tv_archive_duration": 0,
         })
+    # A stream the panel didn't put in any folder.
+    rows.append({
+        "num": len(rows) + 1,
+        "name": "Local Access",
+        "stream_type": "live",
+        "stream_id": 199,
+        "stream_icon": f"http://{HOST}:{PORT}/art/live1.png",
+        "epg_channel_id": "",
+        "added": "1700000000",
+        "category_id": None,
+        "custom_sid": "",
+        "tv_archive": 0,
+        "direct_source": "",
+        "tv_archive_duration": 0,
+    })
     return rows
 
 
@@ -436,10 +452,23 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json([])
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def handle_error(self, request, client_address):
+        # Players cancel range requests constantly; that isn't a server fault.
+        import sys
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def main():
     build_art()
     build_media()
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    server = Server((HOST, PORT), Handler)
     print(f"Mock Xtream panel on http://{HOST}:{PORT}  (login {USERNAME} / {PASSWORD})")
     try:
         server.serve_forever()

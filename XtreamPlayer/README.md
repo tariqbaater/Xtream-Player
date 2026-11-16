@@ -60,9 +60,16 @@ seasons/episodes, and playback of live and VOD streams.
 - **Playback** with the native AVPlayer surface (floating controls, picture in
   picture, full-screen button). `Esc` or the close button returns to the grid.
 - **Session panel** with expiry, max connections and "Sign out".
+- **Favorites**: star overlay on any channel/movie/poster; click to star/unstar.
+  Favorites appear as a sidebar row and folder card, and are persisted in
+  `library.json`. The "For You" (Suggested) row picks from favorited categories.
+- **Continue Watching**: sidebar row with red folder card; poster shows a progress
+  bar; resume seek on playback restart; direct episode replay from the shelf.
+- **For You**: purple sidebar row, picks items from favorited categories (cap 60),
+  excludes favorites/finished, derived locally.
 
 Keyboard shortcuts: `⌘1` Live, `⌘2` Movies, `⌘3` Series, `⌘R` reload section,
-`⌘W` close player, `⇧⌘Q` sign out.
+`⌘W` close player, `⇧⌘Q` sign out, `⌘D` Favorites, `⇧⌘L` Continue Watching.
 
 ## Layout
 
@@ -117,6 +124,24 @@ When that happens the app says so explicitly. Adding a VLC-based engine
 Store app supports. That's the next significant piece if your provider uses TS
 or MKV heavily.
 
+## Artwork cache
+
+The app caches poster/artwork in an in-memory NSCache with a 512 MB on-disk
+URLCache. Images load over HTTPS (UA header); URLs quoted with `\/` or containing
+spaces/non-ASCII are percent‑encoded tolerant. The cache lives at:
+
+```
+~/Library/Application Support/XtreamPlayer/
+```
+
+To clear it (e.g. to force a fresh download):
+
+```bash
+rm -rf ~/Library/Application\ Support/XtreamPlayer
+```
+
+The cache also stores the `library.json` favorites and resume progress.
+
 ## Credentials
 
 Stored in this app's `UserDefaults` (`~/Library/Preferences/com.tariq.XtreamPlayer.plist`)
@@ -144,10 +169,16 @@ defaults delete com.tariq.XtreamPlayer
 - For personal use, ad-hoc signing is enough. Distribution to others would need
   a Developer ID certificate and notarization.
 
-## Next steps
+## Episode picker inside the player
 
-- Keychain storage for the password.
-- Favorites / continue watching (the panel exposes watched-episode state).
-- Program guide (XMLTV) for live channels.
-- VLC engine for MKV and MPEG-TS.
-- App icon and a proper `Info.plist` credit line.
+Playing a series episode shows an **Episodes** side panel (invoked with the
+list button in the player top bar). It has:
+
+- Season chips (S1, S2, S3 …) at the top; clicking switches season without
+  closing the player.
+- Each episode row shows a "Playing" indicator, a "Resume HH:MM:SS" label if
+  partially watched, and episode title.
+- Clicking an episode seeks to that point and updates the player instantly.
+
+The panel respects the continue‑watching state: the last-played episode is
+highlighted and can be replayed from its resume position.

@@ -4,6 +4,7 @@ struct SeriesDetailView: View {
     let item: CatalogItem
 
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var detail: SeriesDetail?
@@ -85,6 +86,21 @@ struct SeriesDetailView: View {
 
                 Spacer(minLength: 0)
             }
+
+            Button {
+                library.toggleFavorite(item)
+            } label: {
+                Image(systemName: library.isFavorite(item) ? "star.fill" : "star")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(library.isFavorite(item)
+                                     ? Color(red: 0.98, green: 0.82, blue: 0.31)
+                                     : Theme.textSecondary)
+                    .frame(width: 26, height: 26)
+                    .background(Theme.surfaceRaised, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(library.isFavorite(item) ? "Remove from favorites" : "Add to favorites")
 
             Button {
                 dismiss()
@@ -201,7 +217,7 @@ struct SeriesDetailView: View {
 
     private func episodeRow(_ episode: Episode) -> some View {
         Button {
-            state.playEpisode(episode, seriesTitle: title)
+            state.playEpisode(episode, seriesTitle: title, seriesID: item.id, artwork: item.image)
             dismiss()
         } label: {
             HStack(spacing: 12) {
@@ -224,6 +240,13 @@ struct SeriesDetailView: View {
                 }
 
                 Spacer(minLength: 8)
+
+                if let resume = library.resumeEntry(kind: .series, itemID: episode.id),
+                   !resume.isFinished {
+                    Text("\(Int(resume.progress * 100))%")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Theme.accentSoft)
+                }
 
                 if let duration = episode.info?.duration, !duration.isEmpty {
                     Text(duration)

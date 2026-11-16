@@ -25,6 +25,7 @@ struct MainView: View {
                 PlayerView(item: item) {
                     state.playerItem = nil
                 }
+                .id(item.id)
                 .transition(.opacity)
                 .zIndex(10)
             }
@@ -46,10 +47,31 @@ private struct SidebarView: View {
             categoriesHeader
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
-                    categoryRow(title: "All \(state.section.shortTitle.lowercased())", id: nil, icon: "square.grid.2x2.fill")
+                    libraryRows
+
+                    Divider()
+                        .overlay(Theme.stroke)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 7)
+
+                    selectionRow(
+                        title: "All \(state.section.shortTitle.lowercased())",
+                        icon: "square.grid.2x2.fill",
+                        selection: .all,
+                        count: state.itemCount(for: state.section)
+                    ) {
+                        state.showAllItems()
+                    }
 
                     ForEach(state.categoryList(for: state.section)) { category in
-                        categoryRow(title: category.name, id: category.id, icon: nil)
+                        selectionRow(
+                            title: category.name,
+                            icon: nil,
+                            selection: .category(category.id),
+                            count: state.categoryCount(for: category.id, in: state.section)
+                        ) {
+                            state.openCategory(category.id)
+                        }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -178,32 +200,70 @@ private struct SidebarView: View {
         .padding(.bottom, 7)
     }
 
-    private func categoryRow(title: String, id: String?, icon: String?) -> some View {
-        let selected: Bool = {
-            switch state.selection(for: state.section) {
-            case .all: return id == nil
-            case .category(let value): return id == value
-            case .none: return false
+    private var libraryRows: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            selectionRow(
+                title: "Favorites",
+                icon: "star.fill",
+                selection: .favorites,
+                count: state.favoriteCount(for: state.section)
+            ) {
+                state.showFavorites()
             }
-        }()
-        return Button {
-            if let id {
-                state.openCategory(id)
-            } else {
-                state.showAllItems()
+
+            if state.section != .live {
+                let resume = state.resumeCount(for: state.section)
+                if resume > 0 {
+                    selectionRow(
+                        title: "Continue Watching",
+                        icon: "play.circle.fill",
+                        selection: .continueWatching,
+                        count: resume
+                    ) {
+                        state.showContinueWatching()
+                    }
+                }
+
+                let picks = state.suggestionCount(for: state.section)
+                if picks > 0 {
+                    selectionRow(
+                        title: "For You",
+                        icon: "sparkles",
+                        selection: .suggested,
+                        count: picks
+                    ) {
+                        state.showSuggested()
+                    }
+                }
             }
-        } label: {
+        }
+    }
+
+    private func selectionRow(
+        title: String,
+        icon: String?,
+        selection: CategorySelection,
+        count: Int,
+        action: @escaping () -> Void
+    ) -> some View {
+        let selected = state.selection(for: state.section) == selection
+        return Button(action: action) {
             HStack(spacing: 8) {
                 if let icon {
                     Image(systemName: icon)
                         .font(.system(size: 9))
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(icon == "star.fill" ? Theme.accentSoft.opacity(0.9) : Theme.textTertiary)
                         .frame(width: 12)
                 }
                 Text(title)
                     .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(Theme.textTertiary)
+                }
             }
             .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
             .padding(.horizontal, 9)
@@ -321,6 +381,14 @@ private struct TopBarView: View {
         if !state.searchText.isEmpty {
             let count = state.items(for: state.section).count
             return "\(count) result\(count == 1 ? "" : "s")"
+        }
+
+        switch state.selection(for: state.section) {
+        case .favorites, .continueWatching, .suggested:
+            let count = state.items(for: state.section).count
+            return "\(count) item\(count == 1 ? "" : "s")"
+        default:
+            break
         }
 
         if state.isCategoryOverview(state.section) {
@@ -461,7 +529,58 @@ private struct CatalogContentView: View {
                 }
                 .buttonStyle(.plain)
 
-                ForEach(state.categoryList(for: state.section)) { category in
+                if state.favoriteCount(for: state.section) > 0 {
+                    Button {
+                        state.showFavorites()
+                    } label: {
+                        FolderCard(
+                            title: "Favorites",
+                            count: state.favoriteCount(for: state.section),
+                            unit: unit,
+                            symbol: "star.fill",
+                            colors: [
+                                Color(red: 0.84, green: 0.63, blue: 0.14),
+                                Color(red: 0.97, green: 0.82, blue: 0.31)
+                            ]
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if state.section != .live, state.resumeCount(for: state.section) > 0 {
+                    Button {
+                        state.showContinueWatching()
+                    } label: {
+                        FolderCard(
+                            title: "Continue Watching",
+                            count: state.resumeCount(for: state.section),
+                            unit: unit,
+                            symbol: "play.circle.fill",
+                            colors: [Theme.accent, Theme.accentSoft]
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if state.section != .live, state.suggestionCount(for: state.section) > 0 {
+                    Button {
+                        state.showSuggested()
+                    } label: {
+                        FolderCard(
+                            title: "For You",
+                            count: state.suggestionCount(for: state.section),
+                            unit: unit,
+                            symbol: "sparkles",
+                            colors: [
+                                Color(red: 0.38, green: 0.24, blue: 0.72),
+                                Color(red: 0.60, green: 0.40, blue: 0.92)
+                            ]
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ForEach(Array(state.categoryList(for: state.section).enumerated()), id: \.element.id) { index, category in
                     Button {
                         state.openCategory(category.id)
                     } label: {
@@ -470,7 +589,7 @@ private struct CatalogContentView: View {
                             count: state.categoryCount(for: category.id, in: state.section),
                             unit: unit,
                             symbol: "folder.fill",
-                            colors: FolderCard.palette(for: category.name)
+                            colors: FolderCard.palette(for: category.name, offset: index)
                         )
                     }
                     .buttonStyle(.plain)
@@ -509,6 +628,33 @@ private struct CatalogContentView: View {
                     actionTitle: "Clear Search"
                 ) {
                     state.searchText = ""
+                }
+            } else if state.selection(for: state.section) == .favorites {
+                StateView(
+                    icon: "star",
+                    title: "No favorites yet",
+                    message: "Hover any channel, movie or series and click the star to keep it here.",
+                    actionTitle: "Browse \(state.section.title)"
+                ) {
+                    state.showAllItems()
+                }
+            } else if state.selection(for: state.section) == .continueWatching {
+                StateView(
+                    icon: "play.circle",
+                    title: "Nothing in progress",
+                    message: "Start a movie or episode and you can pick it up from here.",
+                    actionTitle: "Browse \(state.section.title)"
+                ) {
+                    state.showAllItems()
+                }
+            } else if state.selection(for: state.section) == .suggested {
+                StateView(
+                    icon: "sparkles",
+                    title: "Nothing to suggest yet",
+                    message: "Favorite a few \(state.section.shortTitle.lowercased()) and picks from those folders show up here.",
+                    actionTitle: "Back to Folders"
+                ) {
+                    state.backToCategories()
                 }
             } else if let title = state.browsingTitle(for: state.section) {
                 StateView(
@@ -572,11 +718,11 @@ private struct FolderCard: View {
         [Color(red: 0.70, green: 0.26, blue: 0.42), Color(red: 0.93, green: 0.48, blue: 0.52)]
     ]
 
-    static func palette(for name: String) -> [Color] {
+    static func palette(for name: String, offset: Int = 0) -> [Color] {
         let hash = name.unicodeScalars.reduce(0) { partial, scalar in
             (partial &* 31 &+ Int(scalar.value)) & 0xFFFFFF
         }
-        return palettes[hash % palettes.count]
+        return palettes[(hash &+ offset) % palettes.count]
     }
 
     var body: some View {
@@ -637,6 +783,7 @@ private struct FolderCard: View {
 
 private struct PosterCard: View {
     let item: CatalogItem
+    @EnvironmentObject private var library: LibraryStore
     @State private var hover = false
 
     var body: some View {
@@ -648,7 +795,7 @@ private struct PosterCard: View {
                     RemoteImage(url: item.image, contentMode: .fill)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(alignment: .topTrailing) {
+                .overlay(alignment: .topLeading) {
                     if let subtitle = item.subtitle, !subtitle.isEmpty, subtitle != "0" {
                         Text(subtitle)
                             .font(.system(size: 9, weight: .bold))
@@ -658,6 +805,13 @@ private struct PosterCard: View {
                             .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 4))
                             .padding(6)
                     }
+                }
+                .overlay(alignment: .topTrailing) {
+                    FavoriteButton(item: item, revealed: hover || library.isFavorite(item))
+                        .padding(6)
+                }
+                .overlay(alignment: .bottom) {
+                    ProgressBar(progress: item.progress)
                 }
                 .overlay(alignment: .center) {
                     Image(systemName: "play.fill")
@@ -692,6 +846,7 @@ private struct PosterCard: View {
 
 private struct LiveCard: View {
     let item: CatalogItem
+    @EnvironmentObject private var library: LibraryStore
     @State private var hover = false
 
     var body: some View {
@@ -718,6 +873,10 @@ private struct LiveCard: View {
                     .padding(.vertical, 3)
                     .background(.black.opacity(0.6), in: Capsule())
                     .padding(7)
+                }
+                .overlay(alignment: .topTrailing) {
+                    FavoriteButton(item: item, revealed: hover || library.isFavorite(item))
+                        .padding(7)
                 }
                 .overlay(alignment: .center) {
                     Image(systemName: "play.fill")
@@ -746,5 +905,51 @@ private struct LiveCard: View {
             withAnimation(.easeOut(duration: 0.15)) { hover = hovering }
         }
         .help(item.title)
+    }
+}
+
+// MARK: - Card accessories
+
+private struct FavoriteButton: View {
+    let item: CatalogItem
+    let revealed: Bool
+
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        let active = library.isFavorite(item)
+        Button {
+            library.toggleFavorite(item)
+        } label: {
+            Image(systemName: active ? "star.fill" : "star")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(active ? Color(red: 0.98, green: 0.82, blue: 0.31) : .white.opacity(0.95))
+                .frame(width: 21, height: 21)
+                .background(.black.opacity(0.55), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .opacity(revealed ? 1 : 0)
+        .animation(.easeOut(duration: 0.12), value: revealed)
+        .help(active ? "Remove from favorites" : "Add to favorites")
+    }
+}
+
+private struct ProgressBar: View {
+    let progress: Double?
+
+    var body: some View {
+        if let progress, progress > 0.01 {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.22))
+                    Capsule().fill(Theme.accent)
+                        .frame(width: max(2, geo.size.width * min(progress, 1)))
+                }
+            }
+            .frame(height: 3)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
+        }
     }
 }

@@ -3,11 +3,13 @@ import SwiftUI
 @main
 struct XtreamPlayerApp: App {
     @StateObject private var state = AppState()
+    @StateObject private var library = LibraryStore.shared
 
     var body: some Scene {
         WindowGroup("Xtream Player") {
             RootView()
                 .environmentObject(state)
+                .environmentObject(library)
         }
         .defaultSize(width: 1280, height: 860)
         .windowResizability(.contentMinSize)
@@ -24,6 +26,11 @@ struct XtreamPlayerApp: App {
                 Divider()
                 Button("Reload Section") { state.reloadCurrentSection() }
                     .keyboardShortcut("r", modifiers: .command)
+                Button("Favorites") { state.showFavorites() }
+                    .keyboardShortcut("d", modifiers: .command)
+                Button("Continue Watching") { state.showContinueWatching() }
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                    .disabled(state.section == .live)
                 Button("Close Player") { state.playerItem = nil }
                     .keyboardShortcut("w", modifiers: .command)
                     .disabled(state.playerItem == nil)

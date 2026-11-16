@@ -5,7 +5,7 @@ import Combine
 
 /// A single row in the grid, normalised across Live / Movies / Series.
 struct CatalogItem: Identifiable, Hashable {
-    enum Kind: Hashable { case live, movie, series }
+    enum Kind: String, Codable, Hashable { case live, movie, series }
 
     let id: String
     let kind: Kind
@@ -14,6 +14,10 @@ struct CatalogItem: Identifiable, Hashable {
     let image: URL?
     let categoryID: String?
     let ext: String
+    /// 0…1 for continue-watching rows.
+    var progress: Double? = nil
+    /// Where playback should resume, in seconds.
+    var startAt: Double? = nil
 }
 
 // MARK: - Category selection
@@ -23,6 +27,9 @@ struct CatalogItem: Identifiable, Hashable {
 enum CategorySelection: Hashable {
     case all
     case category(String)
+    case favorites
+    case continueWatching
+    case suggested
 }
 
 // MARK: - Session
@@ -86,7 +93,9 @@ final class AppState: ObservableObject {
 
     // Browsing
     @Published var section: Section = .live
-    @Published var searchText = ""
+    @Published var searchText = "" {
+        didSet { itemsCache.removeAll() }
+    }
     @Published private(set) var categorySelection: [Section: CategorySelection] = [:]
     @Published private(set) var categories: [Section: [Category]] = [:]
     @Published private(set) var categoryCounts: [Section: [String: Int]] = [:]
@@ -98,7 +107,15 @@ final class AppState: ObservableObject {
     @Published var playerItem: PlayerItem?
     @Published var seriesTarget: CatalogItem?
 
+    /// Filtered rows are recomputed per body pass otherwise; large panels ship
+    /// tens of thousands of titles, so cache by section + folder + query.
+    private var itemsCache: [String: [CatalogItem]] = [:]
+
+    /// Synthetic folder for streams the panel shipped without a category.
+    static let uncategorizedID = "xtream:uncategorized"
+
     private let defaults = UserDefaults.standard
+    private var libraryObserver: AnyCancellable?
 
     private enum Key {
         static let server = "server"
@@ -112,6 +129,14 @@ final class AppState: ObservableObject {
         username = UserDefaults.standard.string(forKey: Key.username) ?? ""
         password = UserDefaults.standard.string(forKey: Key.password) ?? ""
         rememberPassword = UserDefaults.standard.object(forKey: Key.remember) as? Bool ?? true
+
+        // Favorites and resume entries live in LibraryStore, but the sidebar,
+        // folder grid and suggestions are driven by AppState — mirror changes.
+        libraryObserver = LibraryStore.shared.objectWillChange.sink { [weak self] _ in
+            guard let self else { return }
+            self.itemsCache.removeAll()
+            self.objectWillChange.send()
+        }
     }
 
     // MARK: Login
@@ -184,6 +209,8 @@ final class AppState: ObservableObject {
         catalog = [:]
         loading = []
         errors = [:]
+        itemsCache.removeAll()
+        Task { await ArtworkLoader.shared.clear() }
     }
 
     // MARK: Navigation
@@ -202,18 +229,39 @@ final class AppState: ObservableObject {
     /// Open a provider folder.
     func openCategory(_ id: String) {
         categorySelection[section] = .category(id)
+        itemsCache.removeAll()
         searchText = ""
     }
 
     /// Show every item in the section, ignoring folders.
     func showAllItems() {
         categorySelection[section] = .all
+        itemsCache.removeAll()
         searchText = ""
     }
 
     /// Back to the folder grid.
     func backToCategories() {
         categorySelection.removeValue(forKey: section)
+        itemsCache.removeAll()
+        searchText = ""
+    }
+
+    func showFavorites() {
+        categorySelection[section] = .favorites
+        itemsCache.removeAll()
+        searchText = ""
+    }
+
+    func showContinueWatching() {
+        categorySelection[section] = .continueWatching
+        itemsCache.removeAll()
+        searchText = ""
+    }
+
+    func showSuggested() {
+        categorySelection[section] = .suggested
+        itemsCache.removeAll()
         searchText = ""
     }
 
@@ -223,6 +271,11 @@ final class AppState: ObservableObject {
 
     func isCategoryOverview(_ section: Section) -> Bool {
         categorySelection[section] == nil
+    }
+
+    /// Sections with at least one populated provider folder.
+    func hasFolders(_ section: Section) -> Bool {
+        !(categories[section] ?? []).isEmpty
     }
 
     func selectedCategoryID(for section: Section) -> String? {
@@ -239,11 +292,48 @@ final class AppState: ObservableObject {
             return "All \(section.shortTitle.lowercased())"
         case .category(let id):
             return categoryName(for: id, in: section) ?? "Category"
+        case .favorites:
+            return "Favorites"
+        case .continueWatching:
+            return "Continue Watching"
+        case .suggested:
+            return "For You"
         }
     }
 
     func categoryCount(for id: String, in section: Section) -> Int {
         categoryCounts[section]?[id] ?? 0
+    }
+
+    func favoriteCount(for section: Section) -> Int {
+        LibraryStore.shared.favoriteCount(for: section)
+    }
+
+    func resumeCount(for section: Section) -> Int {
+        LibraryStore.shared.resumeEntries(for: section).count
+    }
+
+    func suggestionCount(for section: Section) -> Int {
+        suggestions(for: section).count
+    }
+
+    /// Titles from the folder the user starred something in. Entirely local, so
+    /// it works even when the panel returns no genre or rating metadata.
+    func suggestions(for section: Section) -> [CatalogItem] {
+        let library = LibraryStore.shared
+        let categories = library.favoriteCategories(for: section)
+        guard !categories.isEmpty else { return [] }
+        let all = catalog[section] ?? []
+        var picks: [CatalogItem] = []
+        picks.reserveCapacity(60)
+        for item in all {
+            guard picks.count < 60 else { break }
+            guard let category = item.categoryID, categories.contains(category) else { continue }
+            guard !library.isFavorite(item) else { continue }
+            if library.resumeEntry(kind: item.kind, itemID: item.id)?.isFinished == true { continue }
+            picks.append(item)
+        }
+        return picks
     }
 
     func clearFilters() {
@@ -322,14 +412,40 @@ final class AppState: ObservableObject {
                 }
             }
 
-            // Count items per provider folder once, so the folder grid is cheap.
+            // Folders the provider actually fills. Empty ones are dropped so the
+            // grid is never a list of dead ends; streams without a category are
+            // collected into a single folder at the end.
             var counts: [String: Int] = [:]
+            var uncategorized = 0
             for item in catalog[section] ?? [] {
-                if let id = item.categoryID {
+                if let id = item.categoryID, !id.isEmpty, id != "0" {
                     counts[id, default: 0] += 1
+                } else {
+                    uncategorized += 1
                 }
             }
+
+            var seen = Set<String>()
+            var filled = (categories[section] ?? []).filter { category in
+                guard (counts[category.id] ?? 0) > 0, !seen.contains(category.id) else { return false }
+                seen.insert(category.id)
+                return true
+            }
+            if uncategorized > 0 {
+                counts[Self.uncategorizedID] = uncategorized
+                filled.append(Category(id: Self.uncategorizedID, name: "Uncategorized"))
+            }
+
+            categories[section] = filled
             categoryCounts[section] = counts
+
+            // A folder can disappear after a reload; don't strand the user in it.
+            if case .category(let id) = categorySelection[section],
+               !filled.contains(where: { $0.id == id }) {
+                categorySelection.removeValue(forKey: section)
+            }
+
+            itemsCache.removeAll()
         } catch {
             errors[section] = message(for: error)
         }
@@ -354,22 +470,73 @@ final class AppState: ObservableObject {
     }
 
     func items(for section: Section) -> [CatalogItem] {
-        let all = catalog[section] ?? []
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let matchesQuery: (CatalogItem) -> Bool = { item in
             query.isEmpty || item.title.lowercased().contains(query)
         }
 
         switch categorySelection[section] {
-        case .none:
-            // Folder overview shows folders, unless the user is searching.
-            guard !query.isEmpty else { return [] }
-            return all.filter(matchesQuery)
-        case .all:
-            return all.filter(matchesQuery)
-        case .category(let id):
-            return all.filter { $0.categoryID == id && matchesQuery($0) }
+        case .favorites:
+            return LibraryStore.shared.favorites(for: section)
+                .map(\.catalogItem)
+                .filter(matchesQuery)
+        case .continueWatching:
+            return LibraryStore.shared.resumeEntries(for: section)
+                .map(\.catalogItem)
+                .filter(matchesQuery)
+        case .suggested:
+            return suggestions(for: section).filter(matchesQuery)
+        default:
+            break
         }
+
+        let key = cacheKey(for: section)
+        if let cached = itemsCache[key] { return cached }
+
+        let all = catalog[section] ?? []
+        let result: [CatalogItem]
+        switch categorySelection[section] {
+        case .none:
+            // Folder overview shows folders, unless the user is searching. If the
+            // panel shipped no categories at all, fall back to a flat list.
+            if !query.isEmpty {
+                result = all.filter(matchesQuery)
+            } else {
+                result = hasFolders(section) ? [] : all
+            }
+        case .all:
+            result = all.filter(matchesQuery)
+        case .category(let id):
+            if id == Self.uncategorizedID {
+                result = all.filter { isUncategorized($0) && matchesQuery($0) }
+            } else {
+                result = all.filter { $0.categoryID == id && matchesQuery($0) }
+            }
+        case .favorites, .continueWatching, .suggested:
+            result = []
+        }
+
+        if itemsCache.count > 12 { itemsCache.removeAll() }
+        itemsCache[key] = result
+        return result
+    }
+
+    private func isUncategorized(_ item: CatalogItem) -> Bool {
+        guard let id = item.categoryID else { return true }
+        return id.isEmpty || id == "0"
+    }
+
+    private func cacheKey(for section: Section) -> String {
+        let selection: String
+        switch categorySelection[section] {
+        case .none: selection = "~"
+        case .all: selection = "*"
+        case .category(let id): selection = id
+        case .favorites: selection = "fav"
+        case .continueWatching: selection = "resume"
+        case .suggested: selection = "suggested"
+        }
+        return "\(section.rawValue)|\(selection)|\(searchText)"
     }
 
     func categoryName(for id: String?, in section: Section) -> String? {
@@ -386,21 +553,77 @@ final class AppState: ObservableObject {
         case .movie:
             play(.movie, item: item, subtitle: item.subtitle)
         case .series:
-            seriesTarget = item
+            // Continue-watching rows replay the episode directly; catalog rows
+            // open the season picker.
+            if item.startAt != nil,
+               let entry = LibraryStore.shared.resumeEntry(kind: .series, itemID: item.id) {
+                playResume(entry)
+            } else {
+                seriesTarget = item
+            }
         }
     }
 
-    func playEpisode(_ episode: Episode, seriesTitle: String) {
+    private func playResume(_ entry: ResumeEntry) {
+        guard let api = session?.api else { return }
+        let kind: XtreamAPI.StreamKind = entry.kind == .series ? .series : .movie
+        guard let url = api.streamURL(kind, id: entry.itemID, ext: entry.ext) else { return }
+        playerItem = PlayerItem(
+            kind: entry.kind,
+            itemID: entry.itemID,
+            title: entry.title,
+            subtitle: entry.subtitle,
+            url: url,
+            artwork: entry.image.flatMap(URL.init(string:)),
+            ext: entry.ext,
+            seriesID: entry.seriesID,
+            seriesTitle: entry.kind == .series ? entry.subtitle : nil,
+            season: entry.season,
+            episodeNum: entry.episodeNum,
+            startAt: entry.position
+        )
+    }
+
+    func playEpisode(_ episode: Episode, seriesTitle: String, seriesID: String?, artwork: URL?) {
         guard let api = session?.api,
               let url = api.streamURL(.series, id: episode.id, ext: episode.containerExtension) else { return }
         seriesTarget = nil
-        playerItem = PlayerItem(title: episode.title, subtitle: seriesTitle, url: url)
+        let resume = LibraryStore.shared.resumeEntry(kind: .series, itemID: episode.id)
+        let label = "S\(episode.season) · E\(episode.episodeNum)"
+        playerItem = PlayerItem(
+            kind: .series,
+            itemID: episode.id,
+            title: episode.title,
+            subtitle: seriesTitle.isEmpty ? label : "\(seriesTitle) — \(label)",
+            url: url,
+            artwork: artwork,
+            ext: episode.containerExtension,
+            seriesID: seriesID,
+            seriesTitle: seriesTitle,
+            season: episode.season,
+            episodeNum: episode.episodeNum,
+            startAt: resume?.position
+        )
     }
 
     private func play(_ kind: XtreamAPI.StreamKind, item: CatalogItem, subtitle: String?) {
         guard let api = session?.api,
               let url = api.streamURL(kind, id: item.id, ext: item.ext) else { return }
-        playerItem = PlayerItem(title: item.title, subtitle: subtitle, url: url)
+        let resume = LibraryStore.shared.resumeEntry(kind: item.kind, itemID: item.id)
+        playerItem = PlayerItem(
+            kind: item.kind,
+            itemID: item.id,
+            title: item.title,
+            subtitle: subtitle,
+            url: url,
+            artwork: item.image,
+            ext: item.ext,
+            seriesID: nil,
+            seriesTitle: nil,
+            season: nil,
+            episodeNum: nil,
+            startAt: resume?.position ?? item.startAt
+        )
     }
 
     func seriesDetail(id: String) async throws -> SeriesDetail {
@@ -414,12 +637,27 @@ final class AppState: ObservableObject {
         guard var value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
             return nil
         }
+        // Panels are sloppy: quotes, escaped slashes and stray spaces are common.
+        value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        value = value.replacingOccurrences(of: "\\/", with: "/")
+        guard value.lowercased() != "null", !value.isEmpty else { return nil }
+
         if value.hasPrefix("//"), let base = session?.api.baseURL {
             value = "\(base.scheme ?? "http"):\(value)"
         }
-        if let url = URL(string: value), url.scheme != nil, url.host != nil {
+
+        if let url = URL(string: value), let host = url.host, !host.isEmpty, url.scheme != nil {
             return url
         }
+
+        // Filenames with spaces or non-ASCII characters break URL(string:).
+        let allowed = CharacterSet(charactersIn: ":/?#[]@!$&'()*+,;=%")
+            .union(.alphanumerics).union(CharacterSet(charactersIn: "-._~"))
+        if let encoded = value.addingPercentEncoding(withAllowedCharacters: allowed),
+           let url = URL(string: encoded), let host = url.host, !host.isEmpty {
+            return url
+        }
+
         guard let base = session?.api.baseURL else { return nil }
         if value.hasPrefix("/") {
             var comps = URLComponents(url: base, resolvingAgainstBaseURL: false)

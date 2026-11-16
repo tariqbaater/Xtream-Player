@@ -1,0 +1,260 @@
+import Combine
+import Foundation
+
+// MARK: - Favorites
+
+/// A title the user starred. Stored with enough metadata to render it without
+/// waiting for the provider catalog to load.
+struct FavoriteItem: Codable, Identifiable, Hashable {
+    let id: String          // "movie:1234"
+    let kind: CatalogItem.Kind
+    let itemID: String
+    let title: String
+    let subtitle: String?
+    let image: String?
+    let categoryID: String?
+    let ext: String
+    var added: Date
+
+    var catalogItem: CatalogItem {
+        CatalogItem(
+            id: itemID,
+            kind: kind,
+            title: title,
+            subtitle: subtitle,
+            image: image.flatMap(URL.init(string:)),
+            categoryID: categoryID,
+            ext: ext
+        )
+    }
+}
+
+// MARK: - Continue watching
+
+struct ResumeEntry: Codable, Identifiable, Hashable {
+    let id: String          // "series:44" or "movie:1234"
+    let kind: CatalogItem.Kind
+    let itemID: String      // playable id (episode id for series)
+    let title: String
+    let subtitle: String?
+    let image: String?
+    let ext: String
+    let seriesID: String?
+    let season: Int?
+    let episodeNum: Int?
+    var position: Double
+    var duration: Double
+    var updated: Date
+
+    var progress: Double {
+        guard duration > 1 else { return 0 }
+        return min(max(position / duration, 0), 1)
+    }
+
+    var isFinished: Bool {
+        duration > 1 && position / duration >= 0.95
+    }
+
+    var catalogItem: CatalogItem {
+        CatalogItem(
+            id: itemID,
+            kind: kind,
+            title: title,
+            subtitle: subtitle,
+            image: image.flatMap(URL.init(string:)),
+            categoryID: nil,
+            ext: ext,
+            progress: progress,
+            startAt: position
+        )
+    }
+}
+
+// MARK: - Store
+
+/// Favorites and playback progress, persisted to Application Support.
+@MainActor
+final class LibraryStore: ObservableObject {
+    static let shared = LibraryStore()
+
+    @Published private(set) var favorites: [FavoriteItem] = []
+    @Published private(set) var resume: [ResumeEntry] = []
+
+    private struct Snapshot: Codable {
+        var favorites: [FavoriteItem]
+        var resume: [ResumeEntry]
+    }
+
+    private let fileURL: URL
+    private var saveSoon: DispatchWorkItem?
+
+    private init() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        let folder = support.appendingPathComponent("XtreamPlayer", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        fileURL = folder.appendingPathComponent("library.json")
+        load()
+    }
+
+    // MARK: Favorites
+
+    func isFavorite(kind: CatalogItem.Kind, itemID: String) -> Bool {
+        favorites.contains { $0.kind == kind && $0.itemID == itemID }
+    }
+
+    func isFavorite(_ item: CatalogItem) -> Bool {
+        isFavorite(kind: item.kind, itemID: item.id)
+    }
+
+    func toggleFavorite(_ item: CatalogItem) {
+        if isFavorite(item) {
+            favorites.removeAll { $0.kind == item.kind && $0.itemID == item.id }
+        } else {
+            favorites.insert(
+                FavoriteItem(
+                    id: Self.key(kind: item.kind, itemID: item.id),
+                    kind: item.kind,
+                    itemID: item.id,
+                    title: item.title,
+                    subtitle: item.subtitle,
+                    image: item.image?.absoluteString,
+                    categoryID: item.categoryID,
+                    ext: item.ext,
+                    added: Date()
+                ),
+                at: 0
+            )
+        }
+        scheduleSave()
+    }
+
+    func favorites(for section: AppState.Section) -> [FavoriteItem] {
+        favorites.filter { $0.kind == section.kind }
+    }
+
+    func favoriteCount(for section: AppState.Section) -> Int {
+        favorites(for: section).count
+    }
+
+    /// Categories the user has starred titles in — used for suggestions.
+    func favoriteCategories(for section: AppState.Section) -> Set<String> {
+        Set(favorites(for: section).compactMap { $0.categoryID }.filter { !$0.isEmpty })
+    }
+
+    // MARK: Resume
+
+    func resumeEntry(kind: CatalogItem.Kind, itemID: String) -> ResumeEntry? {
+        resume.first { $0.kind == kind && $0.itemID == itemID }
+    }
+
+    func resumeEntries(for section: AppState.Section) -> [ResumeEntry] {
+        resume
+            .filter { $0.kind == section.kind && !$0.isFinished }
+            .sorted { $0.updated > $1.updated }
+    }
+
+    func record(
+        kind: CatalogItem.Kind,
+        itemID: String,
+        title: String,
+        subtitle: String?,
+        image: String?,
+        ext: String,
+        seriesID: String?,
+        season: Int?,
+        episodeNum: Int?,
+        position: Double,
+        duration: Double
+    ) {
+        guard position.isFinite, position >= 0 else { return }
+        let key = Self.key(kind: kind, itemID: itemID)
+
+        if duration > 1 && position / duration >= 0.98 {
+            resume.removeAll { $0.id == key }
+            scheduleSave()
+            return
+        }
+        // Don't clutter the shelf with intros.
+        guard position > 20 else { return }
+
+        let entry = ResumeEntry(
+            id: key,
+            kind: kind,
+            itemID: itemID,
+            title: title,
+            subtitle: subtitle,
+            image: image,
+            ext: ext,
+            seriesID: seriesID,
+            season: season,
+            episodeNum: episodeNum,
+            position: position,
+            duration: duration,
+            updated: Date()
+        )
+        resume.removeAll { $0.id == key }
+        resume.insert(entry, at: 0)
+
+        // Keep the shelf short and tidy.
+        if resume.count > 40 { resume.removeLast(resume.count - 40) }
+        let cutoff = Date().addingTimeInterval(-90 * 24 * 60 * 60)
+        resume.removeAll { $0.updated < cutoff }
+        scheduleSave()
+    }
+
+    func removeResume(id: String) {
+        resume.removeAll { $0.id == id }
+        scheduleSave()
+    }
+
+    func clearAllResume() {
+        resume.removeAll()
+        scheduleSave()
+    }
+
+    // MARK: Persistence
+
+    private static func key(kind: CatalogItem.Kind, itemID: String) -> String {
+        "\(kind.rawValue):\(itemID)"
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: fileURL) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let snapshot = try? decoder.decode(Snapshot.self, from: data) else { return }
+        favorites = snapshot.favorites
+        resume = snapshot.resume
+    }
+
+    private func scheduleSave() {
+        saveSoon?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.save() }
+        }
+        saveSoon = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    private func save() {
+        let snapshot = Snapshot(favorites: favorites, resume: resume)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(snapshot) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+    }
+}
+
+// MARK: - Section bridge
+
+extension AppState.Section {
+    var kind: CatalogItem.Kind {
+        switch self {
+        case .live: return .live
+        case .movies: return .movie
+        case .series: return .series
+        }
+    }
+}

@@ -107,6 +107,11 @@ struct Category: Decodable, Identifiable, Hashable {
     let id: String
     let name: String
 
+    init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+
     enum CodingKeys: String, CodingKey {
         case id = "category_id"
         case name = "category_name"
@@ -307,7 +312,16 @@ struct SeriesDetail: Decodable {
 
 struct PlayerItem: Identifiable {
     let id = UUID()
+    let kind: CatalogItem.Kind
+    let itemID: String
     let title: String
     let subtitle: String?
     let url: URL
+    let artwork: URL?
+    let ext: String
+    let seriesID: String?
+    let seriesTitle: String?
+    let season: Int?
+    let episodeNum: Int?
+    let startAt: Double?
 }

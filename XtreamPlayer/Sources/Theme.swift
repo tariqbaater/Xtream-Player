@@ -16,53 +16,6 @@ enum Theme {
     }
 }
 
-// MARK: - Remote images
-
-struct RemoteImage: View {
-    let url: URL?
-    var contentMode: ContentMode = .fill
-
-    var body: some View {
-        AsyncImage(
-            url: url,
-            transaction: Transaction(animation: .easeOut(duration: 0.18))
-        ) { phase in
-            switch phase {
-            case .success(let image):
-                image
-                    .resizable()
-                    .aspectRatio(contentMode: contentMode)
-            case .failure:
-                placeholder(loading: false)
-            case .empty:
-                placeholder(loading: true)
-            @unknown default:
-                placeholder(loading: false)
-            }
-        }
-        .clipped()
-    }
-
-    private func placeholder(loading: Bool) -> some View {
-        ZStack {
-            LinearGradient(
-                colors: [Theme.surfaceRaised, Theme.surface],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            if loading {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(Theme.textTertiary)
-            } else {
-                Image(systemName: "photo")
-                    .font(.system(size: 20, weight: .light))
-                    .foregroundStyle(Theme.textTertiary)
-            }
-        }
-    }
-}
-
 // MARK: - Empty / error state
 
 struct StateView: View {
