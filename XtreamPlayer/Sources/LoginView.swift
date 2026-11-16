@@ -1,0 +1,217 @@
+import SwiftUI
+
+struct LoginView: View {
+    @EnvironmentObject private var state: AppState
+    @FocusState private var focus: Field?
+
+    private enum Field: Hashable { case server, username, password }
+
+    var body: some View {
+        ZStack {
+            background
+
+            ScrollView {
+                VStack(spacing: 26) {
+                    header
+                    card
+                    footnote
+                }
+                .frame(maxWidth: 440)
+                .padding(.vertical, 60)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .onAppear {
+            focus = state.server.isEmpty ? .server : .username
+        }
+        .task {
+            // The window isn't key yet when onAppear runs, so focus would be lost.
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            if focus == nil {
+                focus = state.server.isEmpty ? .server : .username
+            }
+        }
+    }
+
+    // MARK: Pieces
+
+    private var background: some View {
+        ZStack {
+            Theme.background
+            RadialGradient(
+                colors: [Theme.accent.opacity(0.16), .clear],
+                center: .init(x: 0.25, y: 0.05),
+                startRadius: 10,
+                endRadius: 620
+            )
+            RadialGradient(
+                colors: [Color(red: 0.20, green: 0.35, blue: 0.70).opacity(0.14), .clear],
+                center: .init(x: 0.9, y: 0.95),
+                startRadius: 10,
+                endRadius: 560
+            )
+        }
+        .ignoresSafeArea()
+    }
+
+    private var header: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Theme.accentGradient)
+                    .frame(width: 60, height: 60)
+                    .shadow(color: Theme.accent.opacity(0.45), radius: 18, y: 6)
+                Image(systemName: "play.tv.fill")
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+
+            VStack(spacing: 4) {
+                Text("Xtream Player")
+                    .font(.system(size: 24, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                Text("Sign in with the details from your IPTV provider")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+        }
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            fieldLabel("Server")
+            FieldShell(icon: "globe") {
+                TextField("http://example.com:8080", text: $state.server)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($focus, equals: .server)
+                    .onSubmit { focus = .username }
+            }
+
+            fieldLabel("Username")
+            FieldShell(icon: "person") {
+                TextField("username", text: $state.username)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($focus, equals: .username)
+                    .onSubmit { focus = .password }
+            }
+
+            fieldLabel("Password")
+            FieldShell(icon: "key") {
+                SecureField("password", text: $state.password)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($focus, equals: .password)
+                    .onSubmit { submit() }
+            }
+
+            if let error = state.loginError {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.accentSoft)
+                    Text(error)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.accentSoft)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 2)
+            }
+
+            Button(action: submit) {
+                HStack(spacing: 8) {
+                    if state.isLoggingIn {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(.white)
+                    }
+                    Text(state.isLoggingIn ? "Connecting…" : "Connect")
+                        .font(.system(size: 13, weight: .semibold))
+                    if !state.isLoggingIn {
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Theme.accentGradient)
+                )
+                .opacity(state.isLoggingIn ? 0.75 : 1)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(state.isLoggingIn)
+            .padding(.top, 4)
+
+            Toggle("Remember credentials on this Mac", isOn: $state.rememberPassword)
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.textSecondary)
+                .padding(.top, 2)
+        }
+        .padding(22)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Theme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Theme.stroke)
+        )
+        .shadow(color: .black.opacity(0.35), radius: 30, y: 14)
+    }
+
+    private var footnote: some View {
+        VStack(spacing: 5) {
+            Text("Your credentials go straight to your provider — nothing is sent anywhere else.")
+            Text("The address is usually the same one you use in other IPTV apps, e.g. http://host:8080")
+        }
+        .font(.system(size: 10.5))
+        .foregroundStyle(Theme.textTertiary)
+        .multilineTextAlignment(.center)
+    }
+
+    private func fieldLabel(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 9.5, weight: .semibold))
+            .tracking(1.1)
+            .foregroundStyle(Theme.textTertiary)
+            .padding(.horizontal, 1)
+    }
+
+    private func submit() {
+        focus = nil
+        Task { await state.login() }
+    }
+}
+
+/// Text field container with a leading symbol.
+private struct FieldShell<Content: View>: View {
+    let icon: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.textTertiary)
+                .frame(width: 16)
+            content
+                .foregroundStyle(Theme.textPrimary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.white.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Theme.stroke)
+        )
+    }
+}

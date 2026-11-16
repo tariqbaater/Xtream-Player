@@ -1,0 +1,313 @@
+import Foundation
+
+// MARK: - Flexible decoding
+// Xtream servers are inconsistent: IDs and numbers arrive as strings or ints.
+
+extension KeyedDecodingContainer {
+    func flexString(_ key: Key) -> String? {
+        if let s = try? decode(String.self, forKey: key) { return s }
+        if let i = try? decode(Int.self, forKey: key) { return String(i) }
+        if let d = try? decode(Double.self, forKey: key) { return String(d) }
+        if let b = try? decode(Bool.self, forKey: key) { return b ? "1" : "0" }
+        return nil
+    }
+
+    func flexInt(_ key: Key) -> Int? {
+        if let i = try? decode(Int.self, forKey: key) { return i }
+        if let s = try? decode(String.self, forKey: key) { return Int(s) ?? Int(Double(s) ?? 0) }
+        if let d = try? decode(Double.self, forKey: key) { return Int(d) }
+        return nil
+    }
+}
+
+// MARK: - Account
+
+struct Account: Decodable {
+    let user: UserInfo
+    let server: ServerInfo?
+
+    enum CodingKeys: String, CodingKey {
+        case user = "user_info"
+        case server = "server_info"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        user = try c.decode(UserInfo.self, forKey: .user)
+        server = try? c.decode(ServerInfo.self, forKey: .server)
+    }
+}
+
+struct UserInfo: Decodable {
+    let username: String
+    let auth: Int
+    let status: String
+    let expDate: String?
+    let isTrial: String?
+    let activeCons: String?
+    let maxConnections: String?
+    let createdAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case username, auth, status
+        case expDate = "exp_date"
+        case isTrial = "is_trial"
+        case activeCons = "active_cons"
+        case maxConnections = "max_connections"
+        case createdAt = "created_at"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        username = c.flexString(.username) ?? ""
+        auth = c.flexInt(.auth) ?? 0
+        status = c.flexString(.status) ?? ""
+        expDate = c.flexString(.expDate)
+        isTrial = c.flexString(.isTrial)
+        activeCons = c.flexString(.activeCons)
+        maxConnections = c.flexString(.maxConnections)
+        createdAt = c.flexString(.createdAt)
+    }
+
+    var expiryLabel: String {
+        guard let raw = expDate, let seconds = Double(raw), seconds > 0 else { return "No expiry" }
+        let date = Date(timeIntervalSince1970: seconds)
+        let f = DateFormatter()
+        f.dateStyle = .medium
+        return f.string(from: date)
+    }
+}
+
+struct ServerInfo: Decodable {
+    let url: String?
+    let port: String?
+    let httpsPort: String?
+    let protocolName: String?
+    let timezone: String?
+
+    enum CodingKeys: String, CodingKey {
+        case url, port, timezone
+        case httpsPort = "https_port"
+        case protocolName = "server_protocol"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        url = c.flexString(.url)
+        port = c.flexString(.port)
+        httpsPort = c.flexString(.httpsPort)
+        protocolName = c.flexString(.protocolName)
+        timezone = c.flexString(.timezone)
+    }
+}
+
+// MARK: - Catalog
+
+struct Category: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+
+    enum CodingKeys: String, CodingKey {
+        case id = "category_id"
+        case name = "category_name"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexString(.id) ?? UUID().uuidString
+        name = c.flexString(.name) ?? "Uncategorized"
+    }
+}
+
+struct LiveStream: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let icon: String?
+    let categoryID: String?
+    let epgChannelID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id = "stream_id"
+        case name
+        case icon = "stream_icon"
+        case categoryID = "category_id"
+        case epgChannelID = "epg_channel_id"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexString(.id) ?? UUID().uuidString
+        name = c.flexString(.name) ?? "Channel"
+        icon = c.flexString(.icon)
+        categoryID = c.flexString(.categoryID)
+        epgChannelID = c.flexString(.epgChannelID)
+    }
+}
+
+struct VODStream: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let icon: String?
+    let categoryID: String?
+    let rating: String?
+    let containerExtension: String
+
+    enum CodingKeys: String, CodingKey {
+        case id = "stream_id"
+        case name
+        case icon = "stream_icon"
+        case categoryID = "category_id"
+        case rating
+        case containerExtension = "container_extension"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexString(.id) ?? UUID().uuidString
+        name = c.flexString(.name) ?? "Movie"
+        icon = c.flexString(.icon)
+        categoryID = c.flexString(.categoryID)
+        rating = c.flexString(.rating)
+        containerExtension = c.flexString(.containerExtension) ?? "mp4"
+    }
+}
+
+struct SeriesItem: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let cover: String?
+    let plot: String?
+    let genre: String?
+    let rating: String?
+    let categoryID: String?
+    let backdropPath: String?
+    let episodeRunTime: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id = "series_id"
+        case name, cover, plot, genre, rating
+        case categoryID = "category_id"
+        case backdropPath = "backdrop_path"
+        case episodeRunTime = "episode_run_time"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexString(.id) ?? UUID().uuidString
+        name = c.flexString(.name) ?? "Series"
+        cover = c.flexString(.cover)
+        plot = c.flexString(.plot)
+        genre = c.flexString(.genre)
+        rating = c.flexString(.rating)
+        categoryID = c.flexString(.categoryID)
+        backdropPath = c.flexString(.backdropPath)
+        episodeRunTime = c.flexString(.episodeRunTime)
+    }
+}
+
+// MARK: - Series detail
+
+struct SeriesMeta: Decodable {
+    let name: String?
+    let cover: String?
+    let plot: String?
+    let cast: String?
+    let genre: String?
+    let releaseDate: String?
+    let rating: String?
+    let backdropPath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case name, cover, plot, cast, genre, rating
+        case releaseDate = "releaseDate"
+        case backdropPath = "backdrop_path"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = c.flexString(.name)
+        cover = c.flexString(.cover)
+        plot = c.flexString(.plot)
+        cast = c.flexString(.cast)
+        genre = c.flexString(.genre)
+        releaseDate = c.flexString(.releaseDate)
+        rating = c.flexString(.rating)
+        backdropPath = c.flexString(.backdropPath)
+    }
+}
+
+struct EpisodeInfo: Decodable {
+    let duration: String?
+    let plot: String?
+    let image: String?
+
+    enum CodingKeys: String, CodingKey {
+        case duration, plot
+        case image = "movie_image"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        duration = c.flexString(.duration)
+        plot = c.flexString(.plot)
+        image = c.flexString(.image)
+    }
+}
+
+struct Episode: Decodable, Identifiable, Hashable {
+    let id: String
+    let title: String
+    let season: Int
+    let episodeNum: Int
+    let containerExtension: String
+    let info: EpisodeInfo?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, season, info
+        case episodeNum = "episode_num"
+        case containerExtension = "container_extension"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexString(.id) ?? UUID().uuidString
+        title = c.flexString(.title) ?? "Episode"
+        season = c.flexInt(.season) ?? 1
+        episodeNum = c.flexInt(.episodeNum) ?? 0
+        containerExtension = c.flexString(.containerExtension) ?? "mp4"
+        info = try? c.decode(EpisodeInfo.self, forKey: .info)
+    }
+
+    static func == (lhs: Episode, rhs: Episode) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+struct SeriesDetail: Decodable {
+    let info: SeriesMeta?
+    let episodes: [String: [Episode]]
+
+    enum CodingKeys: String, CodingKey { case info, episodes }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        info = try? c.decode(SeriesMeta.self, forKey: .info)
+        episodes = (try? c.decode([String: [Episode]].self, forKey: .episodes)) ?? [:]
+    }
+
+    var sortedSeasons: [Int] {
+        episodes.keys.compactMap(Int.init).sorted()
+    }
+
+    func episodes(in season: Int) -> [Episode] {
+        (episodes[String(season)] ?? []).sorted { $0.episodeNum < $1.episodeNum }
+    }
+}
+
+// MARK: - Playback
+
+struct PlayerItem: Identifiable {
+    let id = UUID()
+    let title: String
+    let subtitle: String?
+    let url: URL
+}

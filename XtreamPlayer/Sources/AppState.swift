@@ -1,0 +1,454 @@
+import Foundation
+import Combine
+
+// MARK: - Display model
+
+/// A single row in the grid, normalised across Live / Movies / Series.
+struct CatalogItem: Identifiable, Hashable {
+    enum Kind: Hashable { case live, movie, series }
+
+    let id: String
+    let kind: Kind
+    let title: String
+    let subtitle: String?
+    let image: URL?
+    let categoryID: String?
+    let ext: String
+}
+
+// MARK: - Category selection
+
+/// Provider categories behave like folders: the section opens on the folder
+/// grid, and a category is entered explicitly.
+enum CategorySelection: Hashable {
+    case all
+    case category(String)
+}
+
+// MARK: - Session
+
+struct Session {
+    let api: XtreamAPI
+    let username: String
+    let status: String
+    let expiry: String
+    let maxConnections: String
+    let activeConnections: String
+    let host: String
+}
+
+// MARK: - App state
+
+@MainActor
+final class AppState: ObservableObject {
+
+    enum Section: String, CaseIterable, Identifiable, Hashable {
+        case live, movies, series
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .live: return "Live TV"
+            case .movies: return "Movies"
+            case .series: return "Series"
+            }
+        }
+
+        var shortTitle: String {
+            switch self {
+            case .live: return "Live"
+            case .movies: return "Movies"
+            case .series: return "Series"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .live: return "dot.radiowaves.left.and.right"
+            case .movies: return "film.fill"
+            case .series: return "rectangle.stack.fill"
+            }
+        }
+    }
+
+    // Login form
+    @Published var server: String
+    @Published var username: String
+    @Published var password: String
+    @Published var rememberPassword: Bool
+
+    @Published private(set) var isLoggingIn = false
+    @Published private(set) var loginError: String?
+
+    // Session
+    @Published private(set) var session: Session?
+
+    // Browsing
+    @Published var section: Section = .live
+    @Published var searchText = ""
+    @Published private(set) var categorySelection: [Section: CategorySelection] = [:]
+    @Published private(set) var categories: [Section: [Category]] = [:]
+    @Published private(set) var categoryCounts: [Section: [String: Int]] = [:]
+    @Published private(set) var catalog: [Section: [CatalogItem]] = [:]
+    @Published private(set) var loading: Set<Section> = []
+    @Published private(set) var errors: [Section: String] = [:]
+
+    // Presentation
+    @Published var playerItem: PlayerItem?
+    @Published var seriesTarget: CatalogItem?
+
+    private let defaults = UserDefaults.standard
+
+    private enum Key {
+        static let server = "server"
+        static let username = "username"
+        static let password = "password"
+        static let remember = "rememberPassword"
+    }
+
+    init() {
+        server = UserDefaults.standard.string(forKey: Key.server) ?? ""
+        username = UserDefaults.standard.string(forKey: Key.username) ?? ""
+        password = UserDefaults.standard.string(forKey: Key.password) ?? ""
+        rememberPassword = UserDefaults.standard.object(forKey: Key.remember) as? Bool ?? true
+    }
+
+    // MARK: Login
+
+    func login() async {
+        guard !isLoggingIn else { return }
+        loginError = nil
+
+        let trimmedServer = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !trimmedUser.isEmpty else {
+            loginError = "Enter the username your provider gave you."
+            return
+        }
+        guard let api = XtreamAPI(server: trimmedServer, username: trimmedUser, password: password) else {
+            loginError = "That server address doesn't look valid. Try something like http://example.com:8080"
+            return
+        }
+
+        isLoggingIn = true
+        defer { isLoggingIn = false }
+
+        do {
+            let account = try await api.account()
+            let user = account.user
+
+            session = Session(
+                api: api,
+                username: user.username.isEmpty ? trimmedUser : user.username,
+                status: user.status,
+                expiry: user.expiryLabel,
+                maxConnections: user.maxConnections ?? "—",
+                activeConnections: user.activeCons ?? "—",
+                host: api.baseURL.host ?? trimmedServer
+            )
+
+            defaults.set(trimmedServer, forKey: Key.server)
+            defaults.set(trimmedUser, forKey: Key.username)
+            defaults.set(rememberPassword, forKey: Key.remember)
+            if rememberPassword {
+                defaults.set(password, forKey: Key.password)
+            } else {
+                defaults.removeObject(forKey: Key.password)
+            }
+
+            // Fresh catalog for the new session.
+            section = .live
+            searchText = ""
+            categorySelection = [:]
+            categoryCounts = [:]
+            categories = [:]
+            catalog = [:]
+            errors = [:]
+
+            await load(.live)
+        } catch {
+            loginError = message(for: error)
+        }
+    }
+
+    func logout() {
+        session = nil
+        playerItem = nil
+        seriesTarget = nil
+        searchText = ""
+        categorySelection = [:]
+        categoryCounts = [:]
+        categories = [:]
+        catalog = [:]
+        loading = []
+        errors = [:]
+    }
+
+    // MARK: Navigation
+
+    func select(_ section: Section) {
+        guard self.section != section else { return }
+        self.section = section
+        searchText = ""
+        // Sections open on their provider folders.
+        categorySelection.removeValue(forKey: section)
+        if catalog[section] == nil && errors[section] == nil {
+            Task { await load(section) }
+        }
+    }
+
+    /// Open a provider folder.
+    func openCategory(_ id: String) {
+        categorySelection[section] = .category(id)
+        searchText = ""
+    }
+
+    /// Show every item in the section, ignoring folders.
+    func showAllItems() {
+        categorySelection[section] = .all
+        searchText = ""
+    }
+
+    /// Back to the folder grid.
+    func backToCategories() {
+        categorySelection.removeValue(forKey: section)
+        searchText = ""
+    }
+
+    func selection(for section: Section) -> CategorySelection? {
+        categorySelection[section]
+    }
+
+    func isCategoryOverview(_ section: Section) -> Bool {
+        categorySelection[section] == nil
+    }
+
+    func selectedCategoryID(for section: Section) -> String? {
+        if case .category(let id) = categorySelection[section] { return id }
+        return nil
+    }
+
+    /// Title for the content header: the folder name, or nil in the overview.
+    func browsingTitle(for section: Section) -> String? {
+        switch categorySelection[section] {
+        case .none:
+            return nil
+        case .all:
+            return "All \(section.shortTitle.lowercased())"
+        case .category(let id):
+            return categoryName(for: id, in: section) ?? "Category"
+        }
+    }
+
+    func categoryCount(for id: String, in section: Section) -> Int {
+        categoryCounts[section]?[id] ?? 0
+    }
+
+    func clearFilters() {
+        searchText = ""
+        categorySelection.removeValue(forKey: section)
+    }
+
+    func reloadCurrentSection() {
+        Task { await load(section, force: true) }
+    }
+
+    // MARK: Loading
+
+    func load(_ section: Section, force: Bool = false) async {
+        guard let session else { return }
+        guard !loading.contains(section) else { return }
+        if !force, catalog[section] != nil { return }
+
+        loading.insert(section)
+        errors[section] = nil
+        defer { loading.remove(section) }
+
+        let api = session.api
+
+        do {
+            switch section {
+            case .live:
+                async let categoriesTask = api.liveCategories()
+                async let streamsTask = api.liveStreams()
+                let (cats, streams) = try await (categoriesTask, streamsTask)
+                categories[.live] = cats
+                catalog[.live] = streams.map { stream in
+                    CatalogItem(
+                        id: stream.id,
+                        kind: .live,
+                        title: stream.name,
+                        subtitle: nil,
+                        image: mediaURL(stream.icon),
+                        categoryID: stream.categoryID,
+                        ext: "m3u8"
+                    )
+                }
+
+            case .movies:
+                async let categoriesTask = api.vodCategories()
+                async let streamsTask = api.vodStreams()
+                let (cats, streams) = try await (categoriesTask, streamsTask)
+                categories[.movies] = cats
+                catalog[.movies] = streams.map { stream in
+                    CatalogItem(
+                        id: stream.id,
+                        kind: .movie,
+                        title: stream.name,
+                        subtitle: stream.rating,
+                        image: mediaURL(stream.icon),
+                        categoryID: stream.categoryID,
+                        ext: stream.containerExtension
+                    )
+                }
+
+            case .series:
+                async let categoriesTask = api.seriesCategories()
+                async let streamsTask = api.seriesList()
+                let (cats, list) = try await (categoriesTask, streamsTask)
+                categories[.series] = cats
+                catalog[.series] = list.map { series in
+                    CatalogItem(
+                        id: series.id,
+                        kind: .series,
+                        title: series.name,
+                        subtitle: series.genre ?? series.rating,
+                        image: mediaURL(series.cover),
+                        categoryID: series.categoryID,
+                        ext: "mp4"
+                    )
+                }
+            }
+
+            // Count items per provider folder once, so the folder grid is cheap.
+            var counts: [String: Int] = [:]
+            for item in catalog[section] ?? [] {
+                if let id = item.categoryID {
+                    counts[id, default: 0] += 1
+                }
+            }
+            categoryCounts[section] = counts
+        } catch {
+            errors[section] = message(for: error)
+        }
+    }
+
+    // MARK: Queries
+
+    func categoryList(for section: Section) -> [Category] {
+        categories[section] ?? []
+    }
+
+    func isLoading(_ section: Section) -> Bool {
+        loading.contains(section)
+    }
+
+    func error(for section: Section) -> String? {
+        errors[section]
+    }
+
+    func itemCount(for section: Section) -> Int {
+        catalog[section]?.count ?? 0
+    }
+
+    func items(for section: Section) -> [CatalogItem] {
+        let all = catalog[section] ?? []
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matchesQuery: (CatalogItem) -> Bool = { item in
+            query.isEmpty || item.title.lowercased().contains(query)
+        }
+
+        switch categorySelection[section] {
+        case .none:
+            // Folder overview shows folders, unless the user is searching.
+            guard !query.isEmpty else { return [] }
+            return all.filter(matchesQuery)
+        case .all:
+            return all.filter(matchesQuery)
+        case .category(let id):
+            return all.filter { $0.categoryID == id && matchesQuery($0) }
+        }
+    }
+
+    func categoryName(for id: String?, in section: Section) -> String? {
+        guard let id else { return nil }
+        return categoryList(for: section).first { $0.id == id }?.name
+    }
+
+    // MARK: Playback
+
+    func activate(_ item: CatalogItem) {
+        switch item.kind {
+        case .live:
+            play(.live, item: item, subtitle: "Live TV")
+        case .movie:
+            play(.movie, item: item, subtitle: item.subtitle)
+        case .series:
+            seriesTarget = item
+        }
+    }
+
+    func playEpisode(_ episode: Episode, seriesTitle: String) {
+        guard let api = session?.api,
+              let url = api.streamURL(.series, id: episode.id, ext: episode.containerExtension) else { return }
+        seriesTarget = nil
+        playerItem = PlayerItem(title: episode.title, subtitle: seriesTitle, url: url)
+    }
+
+    private func play(_ kind: XtreamAPI.StreamKind, item: CatalogItem, subtitle: String?) {
+        guard let api = session?.api,
+              let url = api.streamURL(kind, id: item.id, ext: item.ext) else { return }
+        playerItem = PlayerItem(title: item.title, subtitle: subtitle, url: url)
+    }
+
+    func seriesDetail(id: String) async throws -> SeriesDetail {
+        guard let api = session?.api else { throw APIError.auth("You're not signed in.") }
+        return try await api.seriesInfo(id: id)
+    }
+
+    // MARK: Helpers
+
+    func mediaURL(_ raw: String?) -> URL? {
+        guard var value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
+            return nil
+        }
+        if value.hasPrefix("//"), let base = session?.api.baseURL {
+            value = "\(base.scheme ?? "http"):\(value)"
+        }
+        if let url = URL(string: value), url.scheme != nil, url.host != nil {
+            return url
+        }
+        guard let base = session?.api.baseURL else { return nil }
+        if value.hasPrefix("/") {
+            var comps = URLComponents(url: base, resolvingAgainstBaseURL: false)
+            comps?.path = value
+            comps?.query = nil
+            return comps?.url
+        }
+        return URL(string: value, relativeTo: base)?.absoluteURL
+    }
+
+    func message(for error: Error) -> String {
+        if let apiError = error as? APIError, let description = apiError.errorDescription {
+            return description
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            switch nsError.code {
+            case NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed:
+                return "Couldn't reach the server. Check the address and that you're on the same network."
+            case NSURLErrorTimedOut:
+                return "The server took too long to respond."
+            case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost:
+                return "No internet connection."
+            case NSURLErrorAppTransportSecurityRequiresSecureConnection:
+                return "The server requires a secure connection this build doesn't allow."
+            default:
+                break
+            }
+        }
+        return error.localizedDescription
+    }
+}

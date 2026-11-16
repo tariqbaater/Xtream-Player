@@ -1,0 +1,263 @@
+import SwiftUI
+
+struct SeriesDetailView: View {
+    let item: CatalogItem
+
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var detail: SeriesDetail?
+    @State private var error: String?
+    @State private var isLoading = true
+    @State private var season: Int?
+
+    private var title: String {
+        detail?.info?.name ?? item.title
+    }
+
+    private var currentSeason: Int? {
+        if let season { return season }
+        return detail?.sortedSeasons.first
+    }
+
+    private var episodes: [Episode] {
+        guard let detail, let currentSeason else { return [] }
+        return detail.episodes(in: currentSeason)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider().overlay(Theme.stroke)
+            content
+        }
+        .frame(width: 880, height: 640)
+        .background(Theme.background)
+        .preferredColorScheme(.dark)
+        .task { await load() }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 18) {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Theme.surfaceRaised)
+                .frame(width: 116, height: 174)
+                .overlay {
+                    RemoteImage(url: item.image, contentMode: .fill)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Theme.stroke)
+                )
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(2)
+
+                HStack(spacing: 6) {
+                    if let rating = detail?.info?.rating ?? item.subtitle, !rating.isEmpty {
+                        chip("star.fill", rating)
+                    }
+                    if let genre = detail?.info?.genre, !genre.isEmpty {
+                        chip(nil, genre)
+                    }
+                    if let release = detail?.info?.releaseDate, !release.isEmpty {
+                        chip(nil, String(release.prefix(4)))
+                    }
+                    if let seasons = detail?.sortedSeasons.count, seasons > 0 {
+                        chip(nil, "\(seasons) season\(seasons == 1 ? "" : "s")")
+                    }
+                }
+
+                ScrollView {
+                    Text(plotText)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 76)
+
+                Spacer(minLength: 0)
+            }
+
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: 26, height: 26)
+                    .background(Theme.surfaceRaised, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Close")
+        }
+        .padding(20)
+    }
+
+    private var plotText: String {
+        if let plot = detail?.info?.plot, !plot.isEmpty { return plot }
+        return "No description available for this series."
+    }
+
+    private func chip(_ icon: String?, _ text: String) -> some View {
+        HStack(spacing: 4) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(Theme.accentSoft)
+            }
+            Text(text)
+                .font(.system(size: 10, weight: .medium))
+                .lineLimit(1)
+        }
+        .foregroundStyle(Theme.textSecondary)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Color.white.opacity(0.06), in: Capsule())
+    }
+
+    // MARK: Body
+
+    @ViewBuilder
+    private var content: some View {
+        if isLoading {
+            StateView(
+                icon: nil,
+                title: "Loading series…",
+                message: "Fetching seasons and episodes.",
+                spinner: true
+            )
+        } else if let error {
+            StateView(
+                icon: "exclamationmark.triangle",
+                title: "Couldn't load episodes",
+                message: error,
+                actionTitle: "Try Again"
+            ) {
+                Task { await load() }
+            }
+        } else if let detail, !detail.sortedSeasons.isEmpty {
+            VStack(spacing: 0) {
+                seasonPicker(detail)
+                Divider().overlay(Theme.stroke)
+                episodeList
+            }
+        } else {
+            StateView(
+                icon: "tray",
+                title: "No episodes",
+                message: "This provider didn't return any episodes for this series."
+            )
+        }
+    }
+
+    private func seasonPicker(_ detail: SeriesDetail) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(detail.sortedSeasons, id: \.self) { value in
+                    let selected = currentSeason == value
+                    Button {
+                        season = value
+                    } label: {
+                        Text("Season \(value)")
+                            .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? .white : Theme.textSecondary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(
+                                Capsule()
+                                    .fill(selected ? AnyShapeStyle(Theme.accentGradient)
+                                                   : AnyShapeStyle(Color.white.opacity(0.06)))
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private var episodeList: some View {
+        ScrollView {
+            LazyVStack(spacing: 4) {
+                ForEach(episodes) { episode in
+                    episodeRow(episode)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private func episodeRow(_ episode: Episode) -> some View {
+        Button {
+            state.playEpisode(episode, seriesTitle: title)
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                Text(String(format: "%02d", episode.episodeNum))
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.textTertiary)
+                    .frame(width: 24, alignment: .trailing)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(episode.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    if let plot = episode.info?.plot, !plot.isEmpty {
+                        Text(plot)
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if let duration = episode.info?.duration, !duration.isEmpty {
+                    Text(duration)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(Theme.accent)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.white.opacity(0.03))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Loading
+
+    private func load() async {
+        isLoading = true
+        error = nil
+        do {
+            let result = try await state.seriesDetail(id: item.id)
+            detail = result
+            season = result.sortedSeasons.first
+        } catch {
+            self.error = state.message(for: error)
+        }
+        isLoading = false
+    }
+}
