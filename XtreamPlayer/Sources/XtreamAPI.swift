@@ -87,6 +87,10 @@ struct XtreamAPI {
         try await get(action: "get_series_info", extra: [URLQueryItem(name: "series_id", value: id)])
     }
 
+    func movieInfo(id: String) async throws -> MovieDetail {
+        try await get(action: "get_vod_info", extra: [URLQueryItem(name: "vod_id", value: id)])
+    }
+
     // MARK: Streams
 
     enum StreamKind { case live, movie, series }

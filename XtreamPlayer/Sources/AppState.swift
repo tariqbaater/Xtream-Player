@@ -631,6 +631,11 @@ final class AppState: ObservableObject {
         return try await api.seriesInfo(id: id)
     }
 
+    func movieDetail(id: String) async throws -> MovieDetail {
+        guard let api = session?.api else { throw APIError.auth("You're not signed in.") }
+        return try await api.movieInfo(id: id)
+    }
+
     // MARK: Helpers
 
     func mediaURL(_ raw: String?) -> URL? {

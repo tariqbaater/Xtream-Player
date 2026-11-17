@@ -1,0 +1,380 @@
+import AVFoundation
+import AVKit
+import Combine
+import SwiftUI
+import VLCKit
+
+/// Which engine is driving playback.
+///
+/// AVFoundation is preferred whenever it can handle the container: it gives
+/// native transport controls, picture-in-picture and full-screen. VLCKit covers
+/// everything else (MKV, MPEG-TS, AVI, …), which is what most IPTV panels serve
+/// for movies and series.
+enum PlaybackEngine {
+    case av
+    case vlc
+}
+
+enum PlayerEnginePicker {
+    /// Containers AVFoundation cannot open, but libVLC can.
+    private static let vlcExtensions: Set<String> = [
+        "mkv", "mk3d", "ts", "m2ts", "mts", "avi", "wmv", "asf", "flv",
+        "mpg", "mpeg", "m2v", "vob", "divx", "ogm", "rm", "rmvb", "webm"
+    ]
+
+    static func engine(for url: URL) -> PlaybackEngine {
+        let ext = url.pathExtension.lowercased()
+        if vlcExtensions.contains(ext) { return .vlc }
+        // HLS and progressive MP4/MOV are native.
+        return .av
+    }
+}
+
+/// One playback session, backed by either AVPlayer or VLCMediaPlayer.
+final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
+    let engine: PlaybackEngine
+    let avPlayer: AVPlayer?
+    let vlcPlayer: VLCMediaPlayer?
+
+    @Published var error: String?
+    @Published var position: Double = 0
+    @Published var duration: Double = 0
+    @Published var isPlaying: Bool = false
+    @Published var isMuted: Bool = false
+
+    var onProgress: ((Double, Double) -> Void)?
+
+    private let url: URL
+
+    private var statusObservation: NSKeyValueObservation?
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
+    private var progressTimer: Timer?
+    /// Where to jump once the engine can actually seek. Held until the demuxer
+    /// reports a duration; seeking earlier is silently ignored by libVLC.
+    private var pendingResume: Double?
+    private var resumeAttempts = 0
+    private var lastPosition: Double = 0
+    private var lastDuration: Double = 0
+    private var stopped = false
+
+    init(url: URL, startAt: Double?) {
+        self.url = url
+        self.pendingResume = (startAt ?? 0) > 20 ? startAt : nil
+
+        if PlayerEnginePicker.engine(for: url) == .vlc {
+            engine = .vlc
+            avPlayer = nil
+            vlcPlayer = VLCMediaPlayer()
+        } else {
+            engine = .av
+            let asset = AVURLAsset(url: url)
+            let item = AVPlayerItem(asset: asset)
+            avPlayer = AVPlayer(playerItem: item)
+            vlcPlayer = nil
+        }
+
+        super.init()
+
+        switch engine {
+        case .av:
+            configureAV()
+        case .vlc:
+            configureVLC()
+        }
+    }
+
+    // MARK: AVFoundation
+
+    private func configureAV() {
+        guard let player = avPlayer, let item = player.currentItem else { return }
+        player.allowsExternalPlayback = true
+
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch item.status {
+                case .readyToPlay:
+                    self.applyAVResumeIfNeeded()
+                case .failed:
+                    let description = item.error?.localizedDescription ?? "The player could not open this stream."
+                    self.error = description
+                default:
+                    break
+                }
+            }
+        }
+
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 1, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            guard let self, let player = self.avPlayer else { return }
+            let position = time.seconds
+            let duration = player.currentItem?.duration.seconds ?? 0
+            guard position.isFinite, position > 0 else { return }
+            self.position = position
+            self.lastPosition = position
+            if duration.isFinite, duration > 1 {
+                self.duration = duration
+                self.lastDuration = duration
+            }
+            self.isPlaying = player.rate > 0
+        }
+
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            let duration = self.avPlayer?.currentItem?.duration.seconds ?? self.lastDuration
+            self.isPlaying = false
+            self.onProgress?(duration.isFinite ? duration : self.lastPosition, duration)
+        }
+    }
+
+    // MARK: VLC
+
+    private func configureVLC() {
+        guard let player = vlcPlayer else { return }
+        player.delegate = self
+        player.media = VLCMedia(url: url)
+        // Keep network streams from dying on slow starts.
+        player.media?.addOption(":network-caching=1500")
+        player.media?.addOption(":live-caching=1500")
+    }
+
+    func mediaPlayerStateChanged(_ aNotification: Notification) {
+        guard let player = vlcPlayer else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            switch player.state {
+            case .playing:
+                self.isPlaying = true
+                self.applyVLCResumeIfNeeded()
+            case .paused, .stopped, .ended:
+                self.isPlaying = false
+                if player.state == .ended {
+                    self.onProgress?(self.lastDuration > 1 ? self.lastDuration : self.lastPosition,
+                                     self.lastDuration)
+                }
+            case .error:
+                self.error = "VLC couldn't open this stream. It may be offline, or the provider may already be using this connection."
+            default:
+                break
+            }
+        }
+    }
+
+    func mediaPlayerTimeChanged(_ aNotification: Notification) {
+        guard let player = vlcPlayer else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let milliseconds = Double(player.time.intValue)
+            if milliseconds >= 0 {
+                self.position = milliseconds / 1000
+                self.lastPosition = self.position
+            }
+            let length = Double(player.media?.length.intValue ?? 0)
+            if length > 0 {
+                self.duration = length / 1000
+                self.lastDuration = self.duration
+            }
+            self.isPlaying = player.isPlaying
+            self.applyVLCResumeIfNeeded()
+        }
+    }
+
+    /// libVLC drops seeks issued before the demuxer knows the media length, so
+    /// retry on each time tick until the jump actually lands.
+    private func applyVLCResumeIfNeeded() {
+        guard let target = pendingResume, let player = vlcPlayer else { return }
+        // Stop once playback is at (or past) the saved spot.
+        if position > target - 5 {
+            pendingResume = nil
+            return
+        }
+        let length = player.media?.length.intValue ?? 0
+        guard length > 0, player.isSeekable, resumeAttempts < 20 else { return }
+        resumeAttempts += 1
+        player.time = VLCTime(int: Int32(target * 1000))
+    }
+
+    private func applyAVResumeIfNeeded() {
+        guard let target = pendingResume, let player = avPlayer else { return }
+        pendingResume = nil
+        player.seek(
+            to: CMTime(seconds: target, preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+        )
+    }
+
+    // MARK: Transport
+
+    func start() {
+        error = nil
+        stopped = false
+
+        switch engine {
+        case .av:
+            guard let player = avPlayer else { return }
+            player.play()
+            isPlaying = true
+        case .vlc:
+            vlcPlayer?.play()
+        }
+
+        progressTimer?.invalidate()
+        progressTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            guard let self, !self.stopped else { return }
+            self.emitProgressIfUseful()
+        }
+    }
+
+    func stop() {
+        stopped = true
+        progressTimer?.invalidate()
+        progressTimer = nil
+
+        switch engine {
+        case .av:
+            guard let player = avPlayer else { return }
+            player.pause()
+            emitProgressIfUseful()
+            if let timeObserver {
+                player.removeTimeObserver(timeObserver)
+                self.timeObserver = nil
+            }
+            if let endObserver {
+                NotificationCenter.default.removeObserver(endObserver)
+                self.endObserver = nil
+            }
+            player.replaceCurrentItem(with: nil)
+        case .vlc:
+            emitProgressIfUseful()
+            vlcPlayer?.stop()
+            vlcPlayer?.delegate = nil
+            vlcPlayer?.drawable = nil
+        }
+    }
+
+    private func emitProgressIfUseful() {
+        guard lastPosition > 0 else { return }
+        onProgress?(lastPosition, lastDuration)
+    }
+
+    func togglePlayPause() {
+        switch engine {
+        case .av:
+            guard let player = avPlayer else { return }
+            if player.rate > 0 {
+                player.pause()
+                isPlaying = false
+            } else {
+                player.play()
+                isPlaying = true
+            }
+        case .vlc:
+            guard let player = vlcPlayer else { return }
+            if player.isPlaying {
+                player.pause()
+                isPlaying = false
+            } else {
+                player.play()
+                isPlaying = true
+            }
+        }
+    }
+
+    func seek(to seconds: Double) {
+        let clamped = max(0, seconds)
+        switch engine {
+        case .av:
+            avPlayer?.seek(
+                to: CMTime(seconds: clamped, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
+            )
+        case .vlc:
+            vlcPlayer?.time = VLCTime(int: Int32(clamped * 1000))
+        }
+        position = clamped
+        lastPosition = clamped
+    }
+
+    /// Relative seek used by the skip buttons. Clamps at both ends.
+    func skip(by delta: Double) {
+        var target = position + delta
+        if delta > 0, duration > 1 {
+            target = min(target, max(0, duration - 2))
+        }
+        seek(to: target)
+    }
+
+    func toggleMute() {
+        isMuted.toggle()
+        switch engine {
+        case .av:
+            avPlayer?.isMuted = isMuted
+        case .vlc:
+            vlcPlayer?.audio?.isMuted = isMuted
+        }
+    }
+
+    deinit {
+        statusObservation?.invalidate()
+        progressTimer?.invalidate()
+    }
+}
+
+// MARK: - Surfaces
+
+struct AVPlayerSurface: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.player = player
+        view.controlsStyle = .floating
+        view.videoGravity = .resizeAspect
+        view.allowsPictureInPicturePlayback = true
+        view.showsFullScreenToggleButton = true
+        return view
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        if nsView.player !== player {
+            nsView.player = player
+        }
+    }
+}
+
+/// Plain NSView the VLC engine draws into.
+private final class VLCDrawableView: NSView {
+    override var isOpaque: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.setFill()
+        dirtyRect.fill()
+    }
+}
+
+struct VLCVideoSurface: NSViewRepresentable {
+    let player: VLCMediaPlayer
+
+    func makeNSView(context: Context) -> NSView {
+        let view = VLCDrawableView()
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.black.cgColor
+        player.drawable = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if (player.drawable as? NSView) !== nsView {
+            player.drawable = nsView
+        }
+    }
+}

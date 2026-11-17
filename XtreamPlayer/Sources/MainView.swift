@@ -472,6 +472,7 @@ private struct TopBarView: View {
 
 private struct CatalogContentView: View {
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var library: LibraryStore
 
     private var columns: [GridItem] {
         if state.section == .live {
@@ -679,21 +680,44 @@ private struct CatalogContentView: View {
             ScrollView {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
                     ForEach(items) { item in
-                        Button {
-                            state.activate(item)
-                        } label: {
-                            if state.section == .live {
+                        let canRemove = state.selection(for: state.section) == .continueWatching
+                        if state.section == .live {
+                            Button {
+                                state.activate(item)
+                            } label: {
                                 LiveCard(item: item)
-                            } else {
-                                PosterCard(item: item)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            // A plain tap gesture instead of a Button wrapper: the
+                            // star and ✕ controls live inside the card, and nested
+                            // buttons inside a Button label never receive clicks.
+                            PosterCard(
+                                item: item,
+                                onRemoveFromResume: canRemove ? { removeFromResume(item) } : nil
+                            )
+                            .contentShape(Rectangle())
+                            .onTapGesture { state.activate(item) }
+                            .accessibilityElement(children: .contain)
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { state.activate(item) }
+                            .contextMenu {
+                                if canRemove {
+                                    Button("Remove from Continue Watching", role: .destructive) {
+                                        removeFromResume(item)
+                                    }
+                                }
                             }
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(20)
             }
         }
+    }
+
+    private func removeFromResume(_ item: CatalogItem) {
+        library.removeResume(id: "\(item.kind.rawValue):\(item.id)")
     }
 }
 
@@ -783,6 +807,8 @@ private struct FolderCard: View {
 
 private struct PosterCard: View {
     let item: CatalogItem
+    /// Set only on Continue Watching cards: shows a ✕ to drop the entry.
+    var onRemoveFromResume: (() -> Void)? = nil
     @EnvironmentObject private var library: LibraryStore
     @State private var hover = false
 
@@ -807,8 +833,23 @@ private struct PosterCard: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    FavoriteButton(item: item, revealed: hover || library.isFavorite(item))
-                        .padding(6)
+                    HStack(spacing: 5) {
+                        if let onRemoveFromResume, hover {
+                            Button(action: onRemoveFromResume) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 22, height: 22)
+                                    .background(.black.opacity(0.62), in: Circle())
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove from Continue Watching")
+                            .accessibilityLabel("Remove from Continue Watching")
+                        }
+                        FavoriteButton(item: item, revealed: hover || library.isFavorite(item))
+                    }
+                    .padding(6)
                 }
                 .overlay(alignment: .bottom) {
                     ProgressBar(progress: item.progress)

@@ -308,6 +308,63 @@ struct SeriesDetail: Decodable {
     }
 }
 
+// MARK: - Movie detail
+
+/// Metadata block returned by `get_vod_info` for movies. Panels are
+/// inconsistent here, so every field is optional and several aliases are read.
+struct MovieMeta: Decodable {
+    let name: String?
+    let plot: String?
+    let cast: String?
+    let director: String?
+    let genre: String?
+    let releaseDate: String?
+    let year: String?
+    let rating: String?
+    let duration: String?
+    let poster: String?
+
+    enum CodingKeys: String, CodingKey {
+        case name, plot, cast, director, genre, year, rating, duration
+        case poster = "movie_image"
+        case coverBig = "cover_big"
+        case released = "releasedate"
+        case releaseDateCamel = "releaseDate"
+        case backdrop = "backdrop_path"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = c.flexString(.name)
+        plot = c.flexString(.plot)
+        cast = c.flexString(.cast)
+        director = c.flexString(.director)
+        genre = c.flexString(.genre)
+        year = c.flexString(.year)
+        rating = c.flexString(.rating)
+        duration = c.flexString(.duration)
+        let primaryPoster = c.flexString(.poster) ?? c.flexString(.coverBig)
+        releaseDate = c.flexString(.released) ?? c.flexString(.releaseDateCamel)
+        // `backdrop_path` is a string on some panels and an array on others.
+        var backdrop = c.flexString(.backdrop)
+        if backdrop == nil, let array = try? c.decode([String].self, forKey: .backdrop) {
+            backdrop = array.first
+        }
+        poster = primaryPoster ?? backdrop
+    }
+}
+
+struct MovieDetail: Decodable {
+    let info: MovieMeta?
+
+    enum CodingKeys: String, CodingKey { case info }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        info = try? c.decode(MovieMeta.self, forKey: .info)
+    }
+}
+
 // MARK: - Playback
 
 struct PlayerItem: Identifiable {
@@ -324,4 +381,12 @@ struct PlayerItem: Identifiable {
     let season: Int?
     let episodeNum: Int?
     let startAt: Double?
+}
+
+extension String {
+    /// The trimmed value, or `nil` when the provider sent only whitespace.
+    var nonEmpty: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
 }

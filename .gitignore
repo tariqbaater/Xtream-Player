@@ -12,3 +12,7 @@ xcuserdata/
 
 # Swift Package Manager
 .swiftpm/
+
+# Vendored playback engine (download per XtreamPlayer/README.md)
+XtreamPlayer/Vendor/
+*.tar.xz

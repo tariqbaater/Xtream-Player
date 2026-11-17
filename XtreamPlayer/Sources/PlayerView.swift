@@ -10,12 +10,16 @@ struct PlayerView: View {
     @EnvironmentObject private var library: LibraryStore
 
     @StateObject private var model: PlayerModel
-    @State private var showURL = false
+    @State private var showInfo = false
     @State private var showEpisodes = false
     @State private var series: SeriesDetail?
     @State private var seriesError: String?
     @State private var seriesLoading = false
     @State private var season: Int?
+    @State private var scrubbing = false
+    @State private var scrubPosition: Double = 0
+    @State private var meta: Meta?
+    @State private var metaLoading = false
 
     init(item: PlayerItem, onClose: @escaping () -> Void) {
         self.item = item
@@ -29,7 +33,16 @@ struct PlayerView: View {
         ZStack {
             Color.black
 
-            PlayerSurface(player: model.player)
+            switch model.engine {
+            case .av:
+                if let player = model.avPlayer {
+                    AVPlayerSurface(player: player)
+                }
+            case .vlc:
+                if let player = model.vlcPlayer {
+                    VLCVideoSurface(player: player)
+                }
+            }
 
             VStack(spacing: 0) {
                 topBar
@@ -38,6 +51,9 @@ struct PlayerView: View {
                     errorCard(error)
                 }
                 Spacer()
+                if model.engine == .vlc, model.error == nil {
+                    transportBar
+                }
             }
 
             if showEpisodes {
@@ -50,15 +66,21 @@ struct PlayerView: View {
                         .transition(.move(edge: .trailing))
                 }
             }
+
+            if showInfo {
+                infoOverlay
+            }
         }
         .onAppear {
             model.onProgress = recordProgress
             model.start()
             if isSeriesEpisode { Task { await loadSeries() } }
+            if item.kind == .movie { Task { await loadMovieInfo() } }
         }
         .onDisappear { model.stop() }
         .onExitCommand(perform: onClose)
         .animation(.easeInOut(duration: 0.2), value: showEpisodes)
+        .animation(.easeInOut(duration: 0.16), value: showInfo)
     }
 
     // MARK: Top bar
@@ -132,17 +154,17 @@ struct PlayerView: View {
             }
 
             Button {
-                showURL.toggle()
+                showInfo.toggle()
             } label: {
-                Image(systemName: "info.circle")
+                Image(systemName: showInfo ? "info.circle.fill" : "info.circle")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
                     .frame(width: 26, height: 26)
-                    .background(.white.opacity(0.14), in: Circle())
+                    .background(.white.opacity(showInfo ? 0.28 : 0.14), in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help("Stream URL")
+            .help("Details")
         }
         .padding(.horizontal, 14)
         .padding(.top, 12)
@@ -154,24 +176,414 @@ struct PlayerView: View {
                 endPoint: .bottom
             )
         )
-        .overlay(alignment: .bottom) {
-            if showURL {
-                Text(item.url.absoluteString)
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.75))
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 4)
-            }
-        }
     }
 
     private var isLiveItem: Bool { item.kind == .live }
 
     private var isFavorite: Bool {
         library.isFavorite(kind: item.kind, itemID: item.itemID)
+    }
+
+    // MARK: VLC transport
+
+    /// libVLC has no built-in control bar, so the VLC engine gets its own.
+    /// Skip, episode stepping and full screen are here because VLC provides no
+    /// native equivalents when it draws into a plain NSView.
+    private var transportBar: some View {
+        VStack(spacing: 6) {
+            if model.duration > 1, !isLiveItem {
+                Slider(
+                    value: Binding(
+                        get: { scrubbing ? scrubPosition : model.position },
+                        set: { scrubPosition = $0 }
+                    ),
+                    in: 0...max(model.duration, 1),
+                    onEditingChanged: { editing in
+                        scrubbing = editing
+                        if !editing {
+                            model.seek(to: scrubPosition)
+                        }
+                    }
+                )
+                .tint(Theme.accent)
+            }
+
+            HStack(spacing: 6) {
+                if isSeriesEpisode {
+                    transportButton("backward.end.fill", help: "Previous episode",
+                                    enabled: previousEpisode != nil) {
+                        if let episode = previousEpisode { play(episode) }
+                    }
+                }
+
+                if !isLiveItem {
+                    transportButton("gobackward.10", help: "Back 10 seconds") {
+                        model.skip(by: -10)
+                    }
+                }
+
+                Button {
+                    model.togglePlayPause()
+                } label: {
+                    Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(.white.opacity(0.14), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(model.isPlaying ? "Pause" : "Play")
+                .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
+
+                if !isLiveItem {
+                    transportButton("goforward.10", help: "Forward 10 seconds") {
+                        model.skip(by: 10)
+                    }
+                }
+
+                if isSeriesEpisode {
+                    transportButton("forward.end.fill", help: "Next episode",
+                                    enabled: nextEpisode != nil) {
+                        if let episode = nextEpisode { play(episode) }
+                    }
+                }
+
+                if !isLiveItem {
+                    Text(timeLabel(scrubbing ? scrubPosition : model.position))
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(.leading, 6)
+                    Text("/")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.35))
+                    Text(timeLabel(model.duration))
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.55))
+                } else {
+                    HStack(spacing: 4) {
+                        Circle().fill(Theme.accent).frame(width: 5, height: 5)
+                        Text("LIVE")
+                            .font(.system(size: 9.5, weight: .heavy))
+                            .tracking(0.6)
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    .padding(.leading, 8)
+                }
+
+                Spacer()
+
+                transportButton("arrow.up.left.and.arrow.down.right", help: "Full screen") {
+                    NSApp.keyWindow?.toggleFullScreen(nil)
+                }
+
+                transportButton(
+                    model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    help: model.isMuted ? "Unmute" : "Mute"
+                ) {
+                    model.toggleMute()
+                }
+
+                Text("VLC")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .tracking(0.5)
+                    .foregroundStyle(.white.opacity(0.35))
+                    .padding(.leading, 2)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 18)
+        .padding(.bottom, 14)
+        .background(
+            LinearGradient(
+                colors: [.black.opacity(0.0), .black.opacity(0.85)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+    }
+
+    private func transportButton(
+        _ symbol: String,
+        help: String,
+        size: CGFloat = 12,
+        enabled: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(.white.opacity(enabled ? 0.85 : 0.28))
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    // MARK: Episode stepping
+
+    /// Every episode of the series, in season/episode order.
+    private var allEpisodes: [Episode] {
+        guard let series else { return [] }
+        return series.sortedSeasons.flatMap { series.episodes(in: $0) }
+    }
+
+    private var episodeIndex: Int? {
+        allEpisodes.firstIndex { $0.id == item.itemID }
+    }
+
+    private var previousEpisode: Episode? {
+        guard let index = episodeIndex, index > 0 else { return nil }
+        return allEpisodes[index - 1]
+    }
+
+    private var nextEpisode: Episode? {
+        guard let index = episodeIndex, index + 1 < allEpisodes.count else { return nil }
+        return allEpisodes[index + 1]
+    }
+
+    private var currentEpisode: Episode? {
+        guard let index = episodeIndex else { return nil }
+        return allEpisodes[index]
+    }
+
+    private func play(_ episode: Episode) {
+        state.playEpisode(
+            episode,
+            seriesTitle: item.seriesTitle ?? "",
+            seriesID: item.seriesID,
+            artwork: item.artwork
+        )
+    }
+
+    // MARK: Details
+
+    /// Normalised description shown by the ⓘ panel. Series, movies and live
+    /// channels all land in this shape so the panel has one code path.
+    private struct Meta {
+        var plot: String?
+        var genres: String?
+        var cast: String?
+        var director: String?
+        var year: String?
+        var released: String?
+        var rating: String?
+        var duration: String?
+        var poster: URL?
+
+        init(series: SeriesMeta?, episode: Episode?, fallbackArtwork: URL?) {
+            plot = episode?.info?.plot?.nonEmpty ?? series?.plot?.nonEmpty
+            genres = series?.genre?.nonEmpty
+            cast = series?.cast?.nonEmpty
+            released = series?.releaseDate?.nonEmpty
+            rating = series?.rating?.nonEmpty
+            year = Self.year(from: series?.releaseDate)
+            duration = episode?.info?.duration?.nonEmpty
+            poster = (series?.cover ?? series?.backdropPath).flatMap(URL.init(string:)) ?? fallbackArtwork
+        }
+
+        init(movie: MovieMeta?, fallbackArtwork: URL?) {
+            plot = movie?.plot?.nonEmpty
+            genres = movie?.genre?.nonEmpty
+            cast = movie?.cast?.nonEmpty
+            director = movie?.director?.nonEmpty
+            released = movie?.releaseDate?.nonEmpty
+            rating = movie?.rating?.nonEmpty
+            year = movie?.year?.nonEmpty ?? Self.year(from: movie?.releaseDate)
+            duration = movie?.duration?.nonEmpty
+            poster = (movie?.poster).flatMap(URL.init(string:)) ?? fallbackArtwork
+        }
+
+        init() {}
+
+        private static func year(from date: String?) -> String? {
+            guard let date, date.count >= 4 else { return nil }
+            let prefix = date.prefix(4)
+            return prefix.allSatisfy(\.isNumber) ? String(prefix) : nil
+        }
+    }
+
+    private var infoOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.55)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { showInfo = false }
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    Text("Details")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button { showInfo = false } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .frame(width: 22, height: 22)
+                            .background(.white.opacity(0.12), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+                Divider().overlay(.white.opacity(0.1))
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .top, spacing: 14) {
+                            poster
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(item.title)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                if let subtitle = item.subtitle, !subtitle.isEmpty,
+                                   subtitle != item.title {
+                                    Text(subtitle)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.white.opacity(0.5))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+
+                                HStack(spacing: 8) {
+                                    if let year = meta?.year { chip(year) }
+                                    if let rating = meta?.rating, let value = Double(rating) {
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "star.fill")
+                                                .font(.system(size: 8))
+                                                .foregroundStyle(Color(red: 0.98, green: 0.82, blue: 0.31))
+                                            Text(String(format: "%.1f", value))
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(.white.opacity(0.85))
+                                        }
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(.white.opacity(0.1), in: Capsule())
+                                    }
+                                    if let duration = meta?.duration?.nonEmpty ?? (isLiveItem ? nil : timeLabel(model.duration)) {
+                                        chip(duration)
+                                    }
+                                    if isLiveItem { chip("LIVE") }
+                                }
+
+                                if let genres = meta?.genres {
+                                    Text(genres)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(Theme.accentSoft)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+
+                            Spacer(minLength: 0)
+                        }
+
+                        if (metaLoading || (isSeriesEpisode && seriesLoading)) && meta == nil {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small).tint(.white)
+                                Text("Loading details…")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.white.opacity(0.55))
+                            }
+                        } else if let plot = meta?.plot {
+                            Text(plot)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.white.opacity(0.8))
+                                .lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("Your provider didn't include a description for this title.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+
+                        if let cast = meta?.cast, !cast.isEmpty {
+                            detailRow("Cast", cast)
+                        }
+                        if let director = meta?.director, !director.isEmpty {
+                            detailRow("Director", director)
+                        }
+                        if let released = meta?.released, !released.isEmpty {
+                            detailRow("Released", released)
+                        }
+
+                        detailRow("Stream", item.url.absoluteString, monospaced: true)
+                    }
+                    .padding(16)
+                }
+            }
+            .frame(width: 600, height: 520)
+            .background(Theme.background.opacity(0.98), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(.white.opacity(0.12))
+            )
+            .shadow(color: .black.opacity(0.5), radius: 30, y: 12)
+        }
+        .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private var poster: some View {
+        if let url = meta?.poster {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().aspectRatio(contentMode: .fill)
+                default:
+                    posterPlaceholder
+                }
+            }
+            .frame(width: 130, height: 195)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        } else {
+            posterPlaceholder
+                .frame(width: 130, height: 195)
+        }
+    }
+
+    private var posterPlaceholder: some View {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(.white.opacity(0.07))
+            .overlay {
+                Image(systemName: "film")
+                    .font(.system(size: 20))
+                    .foregroundStyle(.white.opacity(0.25))
+            }
+    }
+
+    private func chip(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.white.opacity(0.8))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(.white.opacity(0.1), in: Capsule())
+    }
+
+    private func detailRow(_ label: String, _ value: String, monospaced: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label.uppercased())
+                .font(.system(size: 9, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(.white.opacity(0.35))
+            Text(value)
+                .font(monospaced
+                      ? .system(size: 9.5, design: .monospaced)
+                      : .system(size: 11))
+                .foregroundStyle(.white.opacity(0.75))
+                .textSelection(.enabled)
+                .lineLimit(monospaced ? 2 : nil)
+                .truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     // MARK: Episodes
@@ -341,9 +753,23 @@ struct PlayerView: View {
         seriesError = nil
         defer { seriesLoading = false }
         do {
-            series = try await state.seriesDetail(id: id)
+            let detail = try await state.seriesDetail(id: id)
+            series = detail
+            meta = Meta(series: detail.info, episode: currentEpisode, fallbackArtwork: item.artwork)
         } catch {
             seriesError = state.message(for: error)
+        }
+    }
+
+    private func loadMovieInfo() async {
+        metaLoading = true
+        defer { metaLoading = false }
+        do {
+            let detail = try await state.movieDetail(id: item.itemID)
+            meta = Meta(movie: detail.info, fallbackArtwork: item.artwork)
+        } catch {
+            // Details are a nicety: playback must not depend on them.
+            meta = Meta(movie: nil, fallbackArtwork: item.artwork)
         }
     }
 
@@ -379,7 +805,7 @@ struct PlayerView: View {
                 .foregroundStyle(.white.opacity(0.65))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
-            Text("AVFoundation plays HLS and MP4. Streams in MPEG-TS or MKV need a VLC-based player.")
+            Text("The stream may be offline, or your provider may already be using your one allowed connection.")
                 .font(.system(size: 10.5))
                 .foregroundStyle(.white.opacity(0.4))
                 .multilineTextAlignment(.center)
@@ -391,111 +817,5 @@ struct PlayerView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(.white.opacity(0.12))
         )
-    }
-}
-
-// MARK: - AVPlayer hosting
-
-private struct PlayerSurface: NSViewRepresentable {
-    let player: AVPlayer
-
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.player = player
-        view.controlsStyle = .floating
-        view.videoGravity = .resizeAspect
-        view.allowsPictureInPicturePlayback = true
-        view.showsFullScreenToggleButton = true
-        return view
-    }
-
-    func updateNSView(_ nsView: AVPlayerView, context: Context) {
-        if nsView.player !== player {
-            nsView.player = player
-        }
-    }
-}
-
-// MARK: - Playback model
-
-final class PlayerModel: ObservableObject {
-    let player: AVPlayer
-    @Published var error: String?
-    var onProgress: ((Double, Double) -> Void)?
-
-    private var statusObservation: NSKeyValueObservation?
-    private var timeObserver: Any?
-    private var endObserver: NSObjectProtocol?
-    private var lastPosition: Double = 0
-    private var lastDuration: Double = 0
-    private let startAt: Double?
-
-    init(url: URL, startAt: Double?) {
-        self.startAt = startAt
-        let asset = AVURLAsset(url: url)
-        let item = AVPlayerItem(asset: asset)
-        player = AVPlayer(playerItem: item)
-
-        statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
-            guard item.status == .failed else { return }
-            let description = item.error?.localizedDescription ?? "The player could not open this stream."
-            DispatchQueue.main.async {
-                self?.error = description
-            }
-        }
-
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 10, preferredTimescale: 600),
-            queue: .main
-        ) { [weak self] time in
-            guard let self else { return }
-            let position = time.seconds
-            let duration = self.player.currentItem?.duration.seconds ?? 0
-            guard position.isFinite, position > 0 else { return }
-            self.lastPosition = position
-            if duration.isFinite, duration > 1 { self.lastDuration = duration }
-        }
-
-        endObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime,
-            object: item,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self else { return }
-            let duration = self.player.currentItem?.duration.seconds ?? self.lastDuration
-            self.onProgress?(duration.isFinite ? duration : self.lastPosition, duration)
-        }
-    }
-
-    func start() {
-        error = nil
-        if let startAt, startAt > 20 {
-            player.seek(
-                to: CMTime(seconds: startAt, preferredTimescale: 600),
-                toleranceBefore: .zero,
-                toleranceAfter: .zero
-            )
-        }
-        player.play()
-    }
-
-    func stop() {
-        player.pause()
-        if lastPosition > 0 {
-            onProgress?(lastPosition, lastDuration)
-        }
-        if let timeObserver {
-            player.removeTimeObserver(timeObserver)
-            self.timeObserver = nil
-        }
-        if let endObserver {
-            NotificationCenter.default.removeObserver(endObserver)
-            self.endObserver = nil
-        }
-        player.replaceCurrentItem(with: nil)
-    }
-
-    deinit {
-        statusObservation?.invalidate()
     }
 }

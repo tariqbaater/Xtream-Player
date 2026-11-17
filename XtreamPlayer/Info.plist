@@ -31,14 +31,16 @@
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 	<!-- IPTV providers frequently serve the panel and streams over plain HTTP,
-	     and many serve artwork from arbitrary hosts. ATS would block both. -->
+	     and many serve artwork from arbitrary hosts. ATS would block both.
+
+	     Important: keep this dictionary to this single key. On macOS 10.12+
+	     NSAllowsArbitraryLoads is IGNORED when any of
+	     NSAllowsArbitraryLoadsForMedia / NSAllowsArbitraryLoadsInWebContent /
+	     NSAllowsLocalNetworking is also present, which silently re-enables
+	     HTTPS enforcement (NSURLErrorAppTransportSecurityRequiresSecureConnection). -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
-		<true/>
-		<key>NSAllowsArbitraryLoadsForMedia</key>
-		<true/>
-		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
 </dict>

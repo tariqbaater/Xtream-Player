@@ -20,6 +20,26 @@ ad-hoc signs it, and launches it. Use `./build.sh --no-launch` to build only.
 
 Requirements: macOS 14+, Command Line Tools (`xcode-select --install`). No Xcode.
 
+### VLCKit (required)
+
+MKV and MPEG-TS playback comes from VLCKit, which is **not** checked in (the
+framework binary alone is ~79 MB). Download the macOS build once and unpack it
+next to the sources:
+
+```bash
+cd XtreamPlayer
+mkdir -p Vendor && cd Vendor
+curl -LO https://download.videolan.org/pub/cocoapods/prod/VLCKit-3.7.3-319ed2c0-79128878.tar.xz
+tar xf VLCKit-3.7.3-*.tar.xz
+mv "VLCKit - binary package/VLCKit.xcframework/macos-arm64_x86_64/VLCKit.framework" .
+rm -rf "VLCKit - binary package" VLCKit-*.tar.xz
+```
+
+That leaves `Vendor/VLCKit.framework` (universal arm64 + x86_64), which is the
+only path `build.sh` looks for. It embeds the framework under
+`Contents/Frameworks`, adds an `@executable_path/../Frameworks` rpath and
+re-signs it ad-hoc. Newer 3.7.x archives from the same directory work too.
+
 ## Sign in
 
 Enter the same details you use in any other IPTV app:
@@ -57,14 +77,18 @@ seasons/episodes, and playback of live and VOD streams.
 - **Adaptive grid** — posters for VOD, 16:9 tiles for channels — that reflows
   from a narrow window up to full screen.
 - **Series detail** with season picker and episode list.
-- **Playback** with the native AVPlayer surface (floating controls, picture in
-  picture, full-screen button). `Esc` or the close button returns to the grid.
+- **Dual-engine playback**: AVFoundation for HLS/MP4, VLCKit for MKV/TS/AVI, with
+  skip ±10 s, previous/next episode, mute and full screen. `Esc` or the close
+  button returns to the grid.
+- **Details panel** (ⓘ) with artwork, year, rating, genres, plot, cast, director,
+  release date and stream URL from the panel's VOD/series metadata.
 - **Session panel** with expiry, max connections and "Sign out".
 - **Favorites**: star overlay on any channel/movie/poster; click to star/unstar.
   Favorites appear as a sidebar row and folder card, and are persisted in
   `library.json`. The "For You" (Suggested) row picks from favorited categories.
 - **Continue Watching**: sidebar row with red folder card; poster shows a progress
   bar; resume seek on playback restart; direct episode replay from the shelf.
+  Hovering a card reveals a ✕ to remove the entry (also on the right-click menu).
 - **For You**: purple sidebar row, picks items from favorited categories (cap 60),
   excludes favorites/finished, derived locally.
 
@@ -80,13 +104,15 @@ XtreamPlayer/
 │   ├── AppState.swift       session, catalogs, filters, playback state
 │   ├── LoginView.swift      login form
 │   ├── MainView.swift       sidebar, top bar, adaptive grid, cards
-│   ├── PlayerView.swift     AVPlayerView host + overlay chrome
+│   ├── Playback.swift       engine picker, AVPlayer/VLC models and surfaces
+│   ├── PlayerView.swift     player chrome: transport bar, details, episodes
 │   ├── SeriesDetailView.swift  seasons and episodes sheet
 │   ├── Models.swift         Xtream models with tolerant decoding
 │   ├── XtreamAPI.swift      panel endpoints and stream URL builder
 │   └── Theme.swift          palette, image/state components
+├── Vendor/                  VLCKit.framework (downloaded, git-ignored)
 ├── Info.plist               bundle metadata + ATS exception for HTTP panels
-├── build.sh                 compile → bundle → ad-hoc sign → launch
+├── build.sh                 compile → bundle → embed/sign VLCKit → launch
 └── mock/                    local test panel (server.py + generated media)
 ```
 
@@ -110,19 +136,31 @@ http://host:port/series/{user}/{pass}/{episode_id}.{ext}
 Decoding is deliberately lenient: IDs, ratings and numbers arrive as either
 strings or integers depending on the panel.
 
-## Playback limits (important)
+## Playback engines
 
-AVFoundation handles **HLS (`.m3u8`) and MP4** well. It cannot play:
+Two engines are chosen per stream:
 
-- **MPEG-TS** live streams (`/live/{user}/{pass}/{id}.ts`) — only the HLS
-  variant of a live channel works.
-- **MKV** and other containers — many providers serve VOD as `.mkv`, and those
-  streams will show an error card.
+| Engine | Used for | Controls |
+|---|---|---|
+| **AVFoundation** | HLS (`.m3u8`) and MP4 | AVKit's floating bar: scrub, PiP, full screen |
+| **VLCKit** | MKV, MPEG-TS, AVI — anything AVFoundation refuses | Custom transport bar |
 
-When that happens the app says so explicitly. Adding a VLC-based engine
-(libVLC / MobileVLCKit's macOS counterpart) would cover everything the App
-Store app supports. That's the next significant piece if your provider uses TS
-or MKV heavily.
+The VLC transport bar adds what libVLC does not provide when it draws into a
+plain `NSView`: previous/next episode (`backward.end` / `forward.end`), −10 s and
++10 s skip, play/pause, a scrub bar with elapsed/total time, full screen, mute,
+and a `LIVE` badge for streams with no duration.
+
+The ⓘ button in the top-right opens a details panel with the provider's metadata
+for the title: artwork, year, ★ rating, duration, genres, plot, cast, director,
+release date and the stream URL. Movies come from `get_vod_info`, series from
+`get_series_info` (the current episode's plot wins over the series plot) and
+live channels from their stream name.
+
+Resume seeks are **not** applied optimistically. libVLC silently ignores a seek
+issued before the demuxer knows the media length, so the player holds the saved
+position and retries on each time tick until `isSeekable` is true and the seek
+lands; AVPlayer seeks on `.readyToPlay`. That is why resuming continues where you
+left off instead of restarting.
 
 ## Artwork cache
 
@@ -164,8 +202,10 @@ defaults delete com.tariq.XtreamPlayer
   run = 'layout floating'
   ```
 - `NSAppTransportSecurity → NSAllowsArbitraryLoads` is enabled because IPTV
-  panels and artwork are commonly served over plain HTTP. If you ever ship the
-  app, tighten that and prefer HTTPS panels.
+  panels and artwork are commonly served over plain HTTP. Keep it as the **only**
+  key in that dictionary: pairing it with `NSAllowsArbitraryLoadsInWebContent` or
+  per-domain exceptions cancels the blanket exception and requests fail with
+  `-1022`. If you ever ship the app, tighten that and prefer HTTPS panels.
 - For personal use, ad-hoc signing is enough. Distribution to others would need
   a Developer ID certificate and notarization.
 
