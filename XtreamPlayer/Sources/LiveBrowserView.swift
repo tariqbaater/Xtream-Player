@@ -1,0 +1,468 @@
+import SwiftUI
+
+/// The Live TV pane.
+///
+/// There is no folder grid here: the sidebar categories are the folders, so the
+/// right side is a preview player plus the channel list of the selected
+/// category. Clicking the preview (or Watch) hands the channel to the full
+/// player; while that player is open the preview is torn down so only one
+/// provider connection is in use.
+struct LiveBrowserView: View {
+    @EnvironmentObject private var state: AppState
+
+    /// Muted previews are a preference, not per-channel state.
+    @AppStorage("livePreviewMuted") private var muted = false
+    /// Collapses the channel list so the preview can fill the pane.
+    @AppStorage("liveListCollapsed") private var listCollapsed = false
+
+    private var channels: [CatalogItem] { state.liveChannels() }
+    private var preview: CatalogItem? { state.livePreview }
+    private var previewURL: URL? { preview.flatMap(state.streamURL(for:)) }
+    private var title: String { state.browsingTitle(for: .live) ?? "All live" }
+
+    private var previewPosition: (index: Int, count: Int)? {
+        guard let id = preview?.id, let index = channels.firstIndex(where: { $0.id == id }) else { return nil }
+        return (index + 1, channels.count)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            if channels.isEmpty {
+                emptyState
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if proxy.size.width >= 900 {
+                HStack(spacing: 0) {
+                    previewColumn
+                        .frame(maxWidth: .infinity)
+                    if !listCollapsed {
+                        Divider().overlay(Theme.stroke)
+                        channelList
+                            .frame(width: 338)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+            } else {
+                VStack(spacing: 0) {
+                    previewColumn
+                    if !listCollapsed {
+                        Divider().overlay(Theme.stroke)
+                        channelList
+                            .frame(maxHeight: 260)
+                            .transition(.opacity)
+                    }
+                }
+            }
+        }
+        .background(Theme.background)
+    }
+
+    // MARK: Preview
+
+    private var previewColumn: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            previewStage
+
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(preview?.title ?? "No channel selected")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    Text(previewCaption)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Theme.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                previewControls
+
+                Button {
+                    watch()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 9, weight: .bold))
+                        Text("Watch")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 7)
+                    .background(Theme.accentGradient, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Open this channel in the player")
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+    }
+
+    private var previewStage: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.black)
+
+            if state.playerItem == nil, let preview, let url = previewURL {
+                // Keyed on the channel so a container change (AV ↔ VLC) gets a
+                // fresh engine; same-container changes reuse it via `load`.
+                LivePreviewSurface(url: url, muted: muted, engine: .vlc)
+                    .id(preview.id)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else if state.playerItem != nil {
+                // Full player is on top: releasing the preview frees the single
+                // provider connection for it.
+                VStack(spacing: 8) {
+                    Image(systemName: "play.rectangle.on.rectangle")
+                        .font(.system(size: 26))
+                        .foregroundStyle(.white.opacity(0.3))
+                    Text("Playing in the player")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+            } else if preview == nil {
+                Text("Pick a channel")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
+
+            // Transparent click target: AVPlayerView swallows mouse events.
+            Color.black.opacity(0.001)
+                .contentShape(Rectangle())
+                .onTapGesture { watch() }
+
+            LinearGradient(
+                colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.65)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+
+            VStack {
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        Circle().fill(Theme.accent).frame(width: 5, height: 5)
+                        Text("LIVE")
+                            .font(.system(size: 8.5, weight: .heavy))
+                            .tracking(0.6)
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(.black.opacity(0.55), in: Capsule())
+
+                    if let position = previewPosition {
+                        Text("\(position.index) / \(position.count)")
+                            .font(.system(size: 9, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+
+                    Spacer()
+
+                    previewToolButton("list.bullet",
+                                      help: listCollapsed ? "Show channels" : "Hide channels",
+                                      active: !listCollapsed) {
+                        withAnimation(.easeInOut(duration: 0.2)) { listCollapsed.toggle() }
+                    }
+
+                    previewToolButton(muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                                      help: muted ? "Unmute preview" : "Mute preview") {
+                        muted.toggle()
+                    }
+
+                    previewToolButton("arrow.up.left.and.arrow.down.right",
+                                      help: "Watch full screen") {
+                        watch()
+                    }
+                }
+
+                Spacer()
+            }
+            .padding(12)
+        }
+        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Theme.stroke)
+        )
+        .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+        .help("Click to watch this channel")
+    }
+
+    private var previewCaption: String {
+        var parts: [String] = []
+        parts.append(title)
+        if let position = previewPosition {
+            parts.append("channel \(position.index) of \(position.count)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var previewControls: some View {
+        HStack(spacing: 4) {
+            previewToolButton("backward.end.fill", help: "Previous channel") {
+                state.stepLivePreview(by: -1)
+            }
+            previewToolButton("playpause.fill", help: "Preview this channel") {
+                if let preview { state.selectLiveChannel(preview) }
+            }
+            previewToolButton("forward.end.fill", help: "Next channel") {
+                state.stepLivePreview(by: 1)
+            }
+        }
+        .padding(3)
+        .background(Theme.surfaceRaised, in: Capsule())
+    }
+
+    private func previewToolButton(_ symbol: String, help: String,
+                                   active: Bool = false,
+                                   action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(active ? Theme.accentSoft : .white.opacity(0.9))
+                .frame(width: 26, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    // MARK: Channel list
+
+    private var channelList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    Text("\(channels.count) channel\(channels.count == 1 ? "" : "s")")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { listCollapsed = true }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 22, height: 22)
+                        .background(Theme.surfaceRaised, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Hide channels")
+                .accessibilityLabel("Hide channels")
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+
+            Divider().overlay(Theme.stroke)
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(channels) { channel in
+                            LiveChannelRow(
+                                channel: channel,
+                                selected: channel.id == preview?.id,
+                                onSelect: { state.selectLiveChannel(channel) },
+                                onPlay: { state.playLive(channel) }
+                            )
+                            .id(channel.id)
+                        }
+                    }
+                    .padding(8)
+                }
+                .onChange(of: preview?.id) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
+                }
+            }
+        }
+        .background(Theme.surface.opacity(0.35))
+    }
+
+    // MARK: Empty
+
+    private var emptyState: some View {
+        Group {
+            if state.isLoading(.live) {
+                StateView(
+                    icon: nil,
+                    title: "Loading live TV…",
+                    message: "Fetching channels from your provider.",
+                    spinner: true
+                )
+            } else if let error = state.error(for: .live) {
+                StateView(
+                    icon: "wifi.exclamationmark",
+                    title: "Couldn't load Live TV",
+                    message: error,
+                    actionTitle: "Try Again"
+                ) {
+                    state.reloadCurrentSection()
+                }
+            } else if !state.searchText.isEmpty {
+                StateView(
+                    icon: "magnifyingglass",
+                    title: "No matches",
+                    message: "No channel in this folder matches “\(state.searchText)”.",
+                    actionTitle: "Clear Search"
+                ) {
+                    state.searchText = ""
+                }
+            } else {
+                StateView(
+                    icon: "dot.radiowaves.left.and.right",
+                    title: "No channels here",
+                    message: "Pick another folder on the left, or reload the section.",
+                    actionTitle: "Reload"
+                ) {
+                    state.reloadCurrentSection()
+                }
+            }
+        }
+    }
+
+    private func watch() {
+        guard let preview else { return }
+        state.playLive(preview)
+    }
+}
+
+// MARK: - Preview surface
+
+/// Owns a player for the previewed channel. Channel changes reuse the engine;
+/// only a change of container (AV ↔ VLC) rebuilds the view via `.id`.
+private struct LivePreviewSurface: View {
+    let url: URL
+    let muted: Bool
+    let engine: PlaybackEngine
+
+    @StateObject private var model: PlayerModel
+
+    init(url: URL, muted: Bool, engine: PlaybackEngine) {
+        self.url = url
+        self.muted = muted
+        self.engine = engine
+        _model = StateObject(wrappedValue: PlayerModel(url: url, startAt: nil, preferredEngine: engine))
+    }
+
+    var body: some View {
+        ZStack {
+            switch model.engine {
+            case .av:
+                if let player = model.avPlayer {
+                    AVPlayerSurface(player: player, showsControls: false)
+                }
+            case .vlc:
+                if let player = model.vlcPlayer {
+                    VLCVideoSurface(player: player)
+                }
+            }
+
+            if let error = model.error {
+                VStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.white.opacity(0.5))
+                    Text(error)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 20)
+                }
+            }
+        }
+        .onAppear {
+            model.setMuted(muted)
+            model.start()
+        }
+        .onDisappear { model.stop() }
+        .onChange(of: muted) { _, value in model.setMuted(value) }
+        .onChange(of: url) { _, value in model.load(url: value) }
+    }
+}
+
+// MARK: - Channel row
+
+private struct LiveChannelRow: View {
+    let channel: CatalogItem
+    let selected: Bool
+    var onSelect: () -> Void
+    var onPlay: () -> Void
+
+    @EnvironmentObject private var library: LibraryStore
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 9) {
+            RemoteImage(url: channel.image, contentMode: .fit)
+                .padding(3)
+                .frame(width: 52, height: 34)
+                .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(channel.title)
+                    .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
+                    .lineLimit(1)
+                if selected {
+                    Text("Previewing")
+                        .font(.system(size: 9))
+                        .foregroundStyle(Theme.accentSoft)
+                }
+            }
+
+            Spacer(minLength: 2)
+
+            if hover || selected {
+                Button(action: onPlay) {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Watch in the player")
+                .accessibilityLabel("Watch \(channel.title)")
+            }
+
+            FavoriteButton(item: channel, revealed: hover || library.isFavorite(channel))
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(selected ? Theme.accent.opacity(0.18)
+                               : (hover ? Color.white.opacity(0.05) : .clear))
+        )
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(Theme.accent)
+                .frame(width: 2.5, height: 16)
+                .padding(.leading, 1)
+                .opacity(selected ? 1 : 0)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) { hover = hovering }
+        }
+        .help(channel.title)
+    }
+}

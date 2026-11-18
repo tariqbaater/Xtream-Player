@@ -22,6 +22,11 @@ if [ ! -d "$FRAMEWORK" ]; then
     exit 1
 fi
 
+# Quit a running copy first: `open` would only re-activate it, and it would keep
+# running from the bundle this script is about to delete. That copy then loses
+# its embedded VLCKit and can't open MKV/TS streams until it is restarted.
+pkill -f "XtreamPlayer.app/Contents/MacOS/XtreamPlayer" 2>/dev/null || true
+
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 

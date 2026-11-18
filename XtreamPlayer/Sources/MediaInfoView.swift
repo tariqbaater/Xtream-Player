@@ -1,0 +1,323 @@
+import SwiftUI
+
+/// Normalised description of a title.
+///
+/// The panel's VOD, series and live payloads all differ, so every field is
+/// optional and the views render whatever made it through. Shared by the
+/// in-player ⓘ panel and the details sheet on movie/series cards.
+struct MediaInfo {
+    var plot: String?
+    var genres: String?
+    var cast: String?
+    var director: String?
+    var year: String?
+    var released: String?
+    var rating: String?
+    var duration: String?
+    var poster: URL?
+
+    init() {}
+
+    init(series: SeriesMeta?, episode: Episode?, fallbackArtwork: URL?) {
+        // An episode's own plot is more useful than the series blurb.
+        plot = episode?.info?.plot?.nonEmpty ?? series?.plot?.nonEmpty
+        genres = series?.genre?.nonEmpty
+        cast = series?.cast?.nonEmpty
+        released = series?.releaseDate?.nonEmpty
+        rating = series?.rating?.nonEmpty
+        year = Self.year(from: series?.releaseDate)
+        duration = episode?.info?.duration?.nonEmpty
+        poster = (series?.cover ?? series?.backdropPath).flatMap(URL.init(string:)) ?? fallbackArtwork
+    }
+
+    init(movie: MovieMeta?, fallbackArtwork: URL?) {
+        plot = movie?.plot?.nonEmpty
+        genres = movie?.genre?.nonEmpty
+        cast = movie?.cast?.nonEmpty
+        director = movie?.director?.nonEmpty
+        released = movie?.releaseDate?.nonEmpty
+        rating = movie?.rating?.nonEmpty
+        year = movie?.year?.nonEmpty ?? Self.year(from: movie?.releaseDate)
+        duration = movie?.duration?.nonEmpty
+        poster = movie?.poster.flatMap(URL.init(string:)) ?? fallbackArtwork
+    }
+
+    private static func year(from date: String?) -> String? {
+        guard let date, date.count >= 4 else { return nil }
+        let prefix = date.prefix(4)
+        return prefix.allSatisfy(\.isNumber) ? String(prefix) : nil
+    }
+}
+
+/// The body of the details panel: artwork, rating, plot, credits and the stream.
+struct MediaInfoCard: View {
+    let title: String
+    var subtitle: String?
+    var info: MediaInfo?
+    var isLoading = false
+    var streamURL: URL?
+    var isLive = false
+    /// Shown when the panel sent no runtime and playback knows the real length.
+    var durationFallback: String?
+    var posterPlaceholderSymbol = "film"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 14) {
+                poster
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let subtitle, !subtitle.isEmpty, subtitle != title {
+                        Text(subtitle)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.5))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    HStack(spacing: 8) {
+                        if let year = info?.year { chip(year) }
+                        if let rating = info?.rating, let value = Double(rating) {
+                            HStack(spacing: 3) {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: 8))
+                                    .foregroundStyle(Color(red: 0.98, green: 0.82, blue: 0.31))
+                                Text(String(format: "%.1f", value))
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.85))
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(.white.opacity(0.1), in: Capsule())
+                        }
+                        if let duration = info?.duration?.nonEmpty ?? durationFallback {
+                            chip(duration)
+                        }
+                        if isLive { chip("LIVE") }
+                    }
+
+                    if let genres = info?.genres {
+                        Text(genres)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Theme.accentSoft)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            if isLoading && info == nil {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(.white)
+                    Text("Loading details…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            } else if let plot = info?.plot {
+                Text(plot)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Your provider didn't include a description for this title.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+
+            if let cast = info?.cast, !cast.isEmpty {
+                detailRow("Cast", cast)
+            }
+            if let director = info?.director, !director.isEmpty {
+                detailRow("Director", director)
+            }
+            if let released = info?.released, !released.isEmpty {
+                detailRow("Released", released)
+            }
+            if let streamURL {
+                detailRow("Stream", streamURL.absoluteString, monospaced: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var poster: some View {
+        if let url = info?.poster {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().aspectRatio(contentMode: .fill)
+                default:
+                    posterPlaceholder
+                }
+            }
+            .frame(width: 130, height: 195)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        } else {
+            posterPlaceholder
+                .frame(width: 130, height: 195)
+        }
+    }
+
+    private var posterPlaceholder: some View {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(.white.opacity(0.07))
+            .overlay {
+                Image(systemName: posterPlaceholderSymbol)
+                    .font(.system(size: 20))
+                    .foregroundStyle(.white.opacity(0.25))
+            }
+    }
+
+    private func chip(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.white.opacity(0.8))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(.white.opacity(0.1), in: Capsule())
+    }
+
+    private func detailRow(_ label: String, _ value: String, monospaced: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label.uppercased())
+                .font(.system(size: 9, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(.white.opacity(0.35))
+            Text(value)
+                .font(monospaced
+                      ? .system(size: 9.5, design: .monospaced)
+                      : .system(size: 11))
+                .foregroundStyle(.white.opacity(0.75))
+                .textSelection(.enabled)
+                .lineLimit(monospaced ? 2 : nil)
+                .truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Details sheet opened from a movie/series card, so the metadata can be read
+/// before committing to a stream.
+struct MediaInfoSheet: View {
+    let target: InfoTarget
+
+    @EnvironmentObject private var state: AppState
+    @State private var info: MediaInfo?
+    @State private var isLoading = true
+    @State private var error: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Details")
+                        .font(.system(size: 11, weight: .semibold))
+                        .tracking(0.4)
+                        .foregroundStyle(Theme.textTertiary)
+                    Text(target.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button("Close") { state.infoTarget = nil }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Theme.surfaceRaised, in: Capsule())
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            Divider().overlay(Theme.stroke)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    MediaInfoCard(
+                        title: target.title,
+                        subtitle: target.subtitle,
+                        info: info,
+                        isLoading: isLoading,
+                        streamURL: target.url
+                    )
+
+                    if let error {
+                        Text(error)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color(red: 0.95, green: 0.55, blue: 0.45))
+                    }
+                }
+                .padding(16)
+            }
+
+            Divider().overlay(Theme.stroke)
+
+            HStack(spacing: 10) {
+                Text(target.kind == .series ? "Opens the season list" : "Starts the stream")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Theme.textTertiary)
+                Spacer()
+                Button {
+                    let item = CatalogItem(
+                        id: target.itemID,
+                        kind: target.kind,
+                        title: target.title,
+                        subtitle: target.subtitle,
+                        image: target.artwork,
+                        categoryID: nil,
+                        ext: target.ext
+                    )
+                    state.infoTarget = nil
+                    state.activate(item)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 9, weight: .bold))
+                        Text(target.kind == .series ? "Choose Episode" : "Play")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Theme.accentGradient, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+        }
+        .frame(width: 620, height: 580)
+        .background(Theme.background)
+        .preferredColorScheme(.dark)
+        .task { await load() }
+    }
+
+    private func load() async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            switch target.kind {
+            case .movie:
+                let detail = try await state.movieDetail(id: target.itemID)
+                info = MediaInfo(movie: detail.info, fallbackArtwork: target.artwork)
+            case .series:
+                let detail = try await state.seriesDetail(id: target.itemID)
+                info = MediaInfo(series: detail.info, episode: nil, fallbackArtwork: target.artwork)
+            case .live:
+                info = MediaInfo()
+            }
+        } catch let failure {
+            error = state.message(for: failure)
+            info = MediaInfo()
+        }
+    }
+}

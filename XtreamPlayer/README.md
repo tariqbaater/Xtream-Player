@@ -73,15 +73,25 @@ seasons/episodes, and playback of live and VOD streams.
 - **Login** against `player_api.php`, with clear errors for bad credentials,
   unreachable hosts and timeouts.
 - **Live TV / Movies / Series** loaded from the panel, each with its categories.
+- **Live browser**: the right pane is an inline preview of the selected channel
+  plus the channel list of the folder picked in the sidebar. Click the
+  preview (or **Watch**) to hand the channel to the full player; the preview is
+  torn down so the panel's single connection belongs to the player.
+- **Channel stepping**: previous/next move through the folder the channel was
+  opened from, with a `12 / 81` position readout.
 - **Search** across the current section, plus a category filter in the sidebar.
 - **Adaptive grid** — posters for VOD, 16:9 tiles for channels — that reflows
   from a narrow window up to full screen.
+- **Collapsible chrome**: the sidebar hides from the top bar, and the channel
+  list hides from the preview overlay or its header, so video can fill the
+  window. Both states persist.
 - **Series detail** with season picker and episode list.
-- **Dual-engine playback**: AVFoundation for HLS/MP4, VLCKit for MKV/TS/AVI, with
-  skip ±10 s, previous/next episode, mute and full screen. `Esc` or the close
-  button returns to the grid.
+- **Dual-engine playback**: AVFoundation for MP4/MOV, VLCKit for live and for
+  MKV/TS/AVI, with skip ±10 s, previous/next episode or channel, mute and full
+  screen. `Esc` or the close button returns to the grid.
 - **Details panel** (ⓘ) with artwork, year, rating, genres, plot, cast, director,
-  release date and stream URL from the panel's VOD/series metadata.
+  release date and stream URL from the panel's VOD/series metadata. Available in
+  the player and, on a movie/series card, before committing to playback.
 - **Session panel** with expiry, max connections and "Sign out".
 - **Favorites**: star overlay on any channel/movie/poster; click to star/unstar.
   Favorites appear as a sidebar row and folder card, and are persisted in
@@ -94,6 +104,8 @@ seasons/episodes, and playback of live and VOD streams.
 
 Keyboard shortcuts: `⌘1` Live, `⌘2` Movies, `⌘3` Series, `⌘R` reload section,
 `⌘W` close player, `⇧⌘Q` sign out, `⌘D` Favorites, `⇧⌘L` Continue Watching.
+`⌘F` focuses search. `Esc` closes the player, the details sheet or the episode
+panel.
 
 ## Layout
 
@@ -103,6 +115,8 @@ XtreamPlayer/
 │   ├── App.swift            WindowGroup, menu commands, root view
 │   ├── AppState.swift       session, catalogs, filters, playback state
 │   ├── LoginView.swift      login form
+│   ├── LiveBrowserView.swift  preview player + channel list for Live TV
+│   ├── MediaInfoView.swift  normalised metadata, details card and sheet
 │   ├── MainView.swift       sidebar, top bar, adaptive grid, cards
 │   ├── Playback.swift       engine picker, AVPlayer/VLC models and surfaces
 │   ├── PlayerView.swift     player chrome: transport bar, details, episodes
@@ -142,8 +156,14 @@ Two engines are chosen per stream:
 
 | Engine | Used for | Controls |
 |---|---|---|
-| **AVFoundation** | HLS (`.m3u8`) and MP4 | AVKit's floating bar: scrub, PiP, full screen |
-| **VLCKit** | MKV, MPEG-TS, AVI — anything AVFoundation refuses | Custom transport bar |
+| **AVFoundation** | MP4/MOV VOD | AVKit's floating bar: scrub, PiP, full screen |
+| **VLCKit** | Live channels, MKV, MPEG-TS, AVI | Custom transport bar |
+
+Live always uses VLCKit even though panels serve it as HLS: the 4K tier is
+HEVC in MPEG-TS, which AVFoundation happily plays the audio of while rendering
+no video. libVLC decodes H.264 and HEVC alike, and the custom transport bar
+already covers what live needs (pause, mute, previous/next channel, full
+screen), so the engine choice costs nothing.
 
 The VLC transport bar adds what libVLC does not provide when it draws into a
 plain `NSView`: previous/next episode (`backward.end` / `forward.end`), −10 s and

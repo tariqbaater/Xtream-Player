@@ -49,6 +49,8 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private var statusObservation: NSKeyValueObservation?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    /// Item the observers above are attached to, so `load(url:)` can move them.
+    private var observedItem: AVPlayerItem?
     private var progressTimer: Timer?
     /// Where to jump once the engine can actually seek. Held until the demuxer
     /// reports a duration; seeking earlier is silently ignored by libVLC.
@@ -58,11 +60,11 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private var lastDuration: Double = 0
     private var stopped = false
 
-    init(url: URL, startAt: Double?) {
+    init(url: URL, startAt: Double?, preferredEngine: PlaybackEngine? = nil) {
         self.url = url
         self.pendingResume = (startAt ?? 0) > 20 ? startAt : nil
 
-        if PlayerEnginePicker.engine(for: url) == .vlc {
+        if (preferredEngine ?? PlayerEnginePicker.engine(for: url)) == .vlc {
             engine = .vlc
             avPlayer = nil
             vlcPlayer = VLCMediaPlayer()
@@ -89,21 +91,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private func configureAV() {
         guard let player = avPlayer, let item = player.currentItem else { return }
         player.allowsExternalPlayback = true
-
-        statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                switch item.status {
-                case .readyToPlay:
-                    self.applyAVResumeIfNeeded()
-                case .failed:
-                    let description = item.error?.localizedDescription ?? "The player could not open this stream."
-                    self.error = description
-                default:
-                    break
-                }
-            }
-        }
+        observeAVItem(item)
 
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 1, preferredTimescale: 600),
@@ -120,6 +108,32 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 self.lastDuration = duration
             }
             self.isPlaying = player.rate > 0
+        }
+    }
+
+    /// (Re)attach the status and end observers to the item currently played.
+    /// `load(url:)` replaces the item, which invalidates observers on the old one.
+    private func observeAVItem(_ item: AVPlayerItem) {
+        statusObservation?.invalidate()
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
+        observedItem = item
+
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch item.status {
+                case .readyToPlay:
+                    self.applyAVResumeIfNeeded()
+                case .failed:
+                    let description = item.error?.localizedDescription ?? "The player could not open this stream."
+                    self.error = description
+                default:
+                    break
+                }
+            }
         }
 
         endObserver = NotificationCenter.default.addObserver(
@@ -251,12 +265,48 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 NotificationCenter.default.removeObserver(endObserver)
                 self.endObserver = nil
             }
+            statusObservation?.invalidate()
+            statusObservation = nil
             player.replaceCurrentItem(with: nil)
         case .vlc:
             emitProgressIfUseful()
             vlcPlayer?.stop()
             vlcPlayer?.delegate = nil
             vlcPlayer?.drawable = nil
+        }
+    }
+
+    /// Swap the stream without rebuilding the engine — used by the live preview
+    /// when the user moves through channels. The engine class must match the
+    /// new container; callers key the view on `PlayerEnginePicker.engine(for:)`
+    /// so a switch between AV and VLC gets a fresh model instead.
+    func load(url: URL) {
+        error = nil
+        pendingResume = nil
+        resumeAttempts = 0
+        position = 0
+        duration = 0
+        lastPosition = 0
+        lastDuration = 0
+
+        switch engine {
+        case .av:
+            guard let player = avPlayer else { return }
+            let item = AVPlayerItem(asset: AVURLAsset(url: url))
+            player.replaceCurrentItem(with: item)
+            observeAVItem(item)
+            player.isMuted = isMuted
+            player.play()
+            isPlaying = true
+        case .vlc:
+            guard let player = vlcPlayer else { return }
+            player.stop()
+            let media = VLCMedia(url: url)
+            media.addOption(":network-caching=1500")
+            media.addOption(":live-caching=1500")
+            player.media = media
+            player.audio?.isMuted = isMuted
+            player.play()
         }
     }
 
@@ -313,19 +363,25 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         seek(to: target)
     }
 
-    func toggleMute() {
-        isMuted.toggle()
+    func toggleMute() { setMuted(!isMuted) }
+
+    func setMuted(_ muted: Bool) {
+        isMuted = muted
         switch engine {
         case .av:
-            avPlayer?.isMuted = isMuted
+            avPlayer?.isMuted = muted
         case .vlc:
-            vlcPlayer?.audio?.isMuted = isMuted
+            vlcPlayer?.audio?.isMuted = muted
         }
     }
 
     deinit {
         statusObservation?.invalidate()
         progressTimer?.invalidate()
+        if let timeObserver { avPlayer?.removeTimeObserver(timeObserver) }
+        avPlayer?.pause()
+        vlcPlayer?.stop()
+        vlcPlayer?.drawable = nil
     }
 }
 
@@ -333,20 +389,26 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
 struct AVPlayerSurface: NSViewRepresentable {
     let player: AVPlayer
+    /// Native AVKit chrome. Off for the live preview, which has its own overlay.
+    var showsControls: Bool = true
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
         view.player = player
-        view.controlsStyle = .floating
+        view.controlsStyle = showsControls ? .floating : .none
         view.videoGravity = .resizeAspect
         view.allowsPictureInPicturePlayback = true
-        view.showsFullScreenToggleButton = true
+        view.showsFullScreenToggleButton = showsControls
         return view
     }
 
     func updateNSView(_ nsView: AVPlayerView, context: Context) {
         if nsView.player !== player {
             nsView.player = player
+        }
+        let style: AVPlayerViewControlsStyle = showsControls ? .floating : .none
+        if nsView.controlsStyle != style {
+            nsView.controlsStyle = style
         }
     }
 }

@@ -32,6 +32,20 @@ enum CategorySelection: Hashable {
     case suggested
 }
 
+/// A movie or series the user wants to read about before deciding to play it.
+/// The catalog row only carries the panel's summary, so the details sheet
+/// fetches `get_vod_info` / `get_series_info` for the full metadata.
+struct InfoTarget: Identifiable {
+    let id = UUID()
+    let kind: CatalogItem.Kind
+    let itemID: String
+    let title: String
+    let subtitle: String?
+    let artwork: URL?
+    let url: URL?
+    let ext: String
+}
+
 // MARK: - Session
 
 struct Session {
@@ -106,6 +120,15 @@ final class AppState: ObservableObject {
     // Presentation
     @Published var playerItem: PlayerItem?
     @Published var seriesTarget: CatalogItem?
+    /// Movie/series card that the user asked to inspect before playing.
+    @Published var infoTarget: InfoTarget?
+
+    // Live browsing
+    /// Channel shown in the right-pane preview. nil falls back to the first row.
+    @Published var livePreviewID: String?
+    /// Channels the running live player was started from, for channel stepping.
+    @Published private(set) var liveQueue: [CatalogItem] = []
+    @Published private(set) var liveQueueTitle = "All live"
 
     /// Filtered rows are recomputed per body pass otherwise; large panels ship
     /// tens of thousands of titles, so cache by section + folder + query.
@@ -202,6 +225,9 @@ final class AppState: ObservableObject {
         session = nil
         playerItem = nil
         seriesTarget = nil
+        infoTarget = nil
+        livePreviewID = nil
+        liveQueue = []
         searchText = ""
         categorySelection = [:]
         categoryCounts = [:]
@@ -221,6 +247,7 @@ final class AppState: ObservableObject {
         searchText = ""
         // Sections open on their provider folders.
         categorySelection.removeValue(forKey: section)
+        resetLivePreview()
         if catalog[section] == nil && errors[section] == nil {
             Task { await load(section) }
         }
@@ -231,6 +258,7 @@ final class AppState: ObservableObject {
         categorySelection[section] = .category(id)
         itemsCache.removeAll()
         searchText = ""
+        resetLivePreview()
     }
 
     /// Show every item in the section, ignoring folders.
@@ -238,6 +266,7 @@ final class AppState: ObservableObject {
         categorySelection[section] = .all
         itemsCache.removeAll()
         searchText = ""
+        resetLivePreview()
     }
 
     /// Back to the folder grid.
@@ -245,12 +274,20 @@ final class AppState: ObservableObject {
         categorySelection.removeValue(forKey: section)
         itemsCache.removeAll()
         searchText = ""
+        resetLivePreview()
     }
 
     func showFavorites() {
         categorySelection[section] = .favorites
         itemsCache.removeAll()
         searchText = ""
+        resetLivePreview()
+    }
+
+    /// A different channel list means a different preview channel: drop the
+    /// explicit choice so the pane falls back to the list's first row.
+    private func resetLivePreview() {
+        if section == .live { livePreviewID = nil }
     }
 
     func showContinueWatching() {
@@ -526,6 +563,60 @@ final class AppState: ObservableObject {
         return id.isEmpty || id == "0"
     }
 
+    // MARK: Live browsing
+
+    /// Channels for the live pane. Unlike the VOD sections there is no folder
+    /// grid here — the sidebar categories are the folders — so an explicit
+    /// "no selection" means every channel rather than nothing.
+    func liveChannels() -> [CatalogItem] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matches: (CatalogItem) -> Bool = { item in
+            query.isEmpty || item.title.lowercased().contains(query)
+        }
+        let all = catalog[.live] ?? []
+
+        switch categorySelection[.live] {
+        case .favorites:
+            return LibraryStore.shared.favorites(for: .live)
+                .map(\.catalogItem)
+                .filter(matches)
+        case .category(let id):
+            if id == Self.uncategorizedID {
+                return all.filter { isUncategorized($0) && matches($0) }
+            }
+            return all.filter { $0.categoryID == id && matches($0) }
+        default:
+            return all.filter(matches)
+        }
+    }
+
+    /// Channel shown in the preview: the explicit choice, else the list's head.
+    var livePreview: CatalogItem? {
+        let channels = liveChannels()
+        return channels.first { $0.id == livePreviewID } ?? channels.first
+    }
+
+    func selectLiveChannel(_ item: CatalogItem) {
+        livePreviewID = item.id
+    }
+
+    /// Move the preview by `delta` rows inside the current channel list.
+    func stepLivePreview(by delta: Int) {
+        let channels = liveChannels()
+        let currentID = livePreview?.id
+        guard let index = channels.firstIndex(where: { $0.id == currentID }) else { return }
+        let target = index + delta
+        guard channels.indices.contains(target) else { return }
+        livePreviewID = channels[target].id
+    }
+
+    func canStepLivePreview(by delta: Int) -> Bool {
+        let channels = liveChannels()
+        let currentID = livePreview?.id
+        guard let index = channels.firstIndex(where: { $0.id == currentID }) else { return false }
+        return channels.indices.contains(index + delta)
+    }
+
     private func cacheKey(for section: Section) -> String {
         let selection: String
         switch categorySelection[section] {
@@ -549,7 +640,7 @@ final class AppState: ObservableObject {
     func activate(_ item: CatalogItem) {
         switch item.kind {
         case .live:
-            play(.live, item: item, subtitle: "Live TV")
+            playLive(item)
         case .movie:
             play(.movie, item: item, subtitle: item.subtitle)
         case .series:
@@ -562,6 +653,59 @@ final class AppState: ObservableObject {
                 seriesTarget = item
             }
         }
+    }
+
+    /// Start a live channel with the list it was chosen from, so the player's
+    /// previous/next buttons walk the same category.
+    func playLive(_ item: CatalogItem) {
+        liveQueue = liveChannels()
+        liveQueueTitle = browsingTitle(for: .live) ?? "All live"
+        livePreviewID = item.id
+        play(.live, item: item, subtitle: liveQueueTitle)
+    }
+
+    func stepLive(by delta: Int) {
+        guard let playing = playerItem?.itemID,
+              let index = liveQueue.firstIndex(where: { $0.id == playing }) else { return }
+        let target = index + delta
+        guard liveQueue.indices.contains(target) else { return }
+        playLive(liveQueue[target])
+    }
+
+    func canStepLive(by delta: Int) -> Bool {
+        guard let playing = playerItem?.itemID,
+              let index = liveQueue.firstIndex(where: { $0.id == playing }) else { return false }
+        return liveQueue.indices.contains(index + delta)
+    }
+
+    /// 1-based position of the playing channel inside its list, for "12 / 81".
+    func livePosition() -> (index: Int, count: Int)? {
+        guard let playing = playerItem?.itemID,
+              let index = liveQueue.firstIndex(where: { $0.id == playing }) else { return nil }
+        return (index + 1, liveQueue.count)
+    }
+
+    func streamURL(for item: CatalogItem) -> URL? {
+        guard let api = session?.api else { return nil }
+        switch item.kind {
+        case .live: return api.streamURL(.live, id: item.id)
+        case .movie: return api.streamURL(.movie, id: item.id, ext: item.ext)
+        case .series: return api.streamURL(.series, id: item.id, ext: item.ext)
+        }
+    }
+
+    /// Open the details sheet for a card without starting playback.
+    func showInfo(for item: CatalogItem) {
+        guard item.kind != .live else { return }
+        infoTarget = InfoTarget(
+            kind: item.kind,
+            itemID: item.id,
+            title: item.title,
+            subtitle: item.subtitle,
+            artwork: item.image,
+            url: streamURL(for: item),
+            ext: item.ext
+        )
     }
 
     private func playResume(_ entry: ResumeEntry) {

@@ -16,3 +16,6 @@ xcuserdata/
 # Vendored playback engine (download per XtreamPlayer/README.md)
 XtreamPlayer/Vendor/
 *.tar.xz
+
+# Artwork cache written next to the app bundle
+XtreamPlayer/XtreamArtwork/

@@ -2,17 +2,35 @@ import SwiftUI
 
 struct MainView: View {
     @EnvironmentObject private var state: AppState
+    @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
 
     var body: some View {
-        HStack(spacing: 0) {
-            SidebarView()
-            Divider().overlay(Theme.stroke)
-            VStack(spacing: 0) {
-                TopBarView()
-                Divider().overlay(Theme.stroke)
-                CatalogContentView()
+        ZStack {
+            if let item = state.playerItem {
+                // The player replaces the browser rather than covering it: the
+                // provider allows one connection, and a covered-but-alive
+                // preview would keep it busy (and leak its controls into the
+                // accessibility tree).
+                PlayerView(item: item) {
+                    state.playerItem = nil
+                }
+                .id(item.id)
+                .transition(.opacity)
+            } else {
+                HStack(spacing: 0) {
+                    if !sidebarCollapsed {
+                        SidebarView()
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+                        Divider().overlay(Theme.stroke)
+                    }
+                    VStack(spacing: 0) {
+                        TopBarView()
+                        Divider().overlay(Theme.stroke)
+                        CatalogContentView()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Theme.background)
         .preferredColorScheme(.dark)
@@ -20,15 +38,10 @@ struct MainView: View {
             SeriesDetailView(item: item)
                 .environmentObject(state)
         }
-        .overlay {
-            if let item = state.playerItem {
-                PlayerView(item: item) {
-                    state.playerItem = nil
-                }
-                .id(item.id)
-                .transition(.opacity)
-                .zIndex(10)
-            }
+        .sheet(item: $state.infoTarget) { target in
+            MediaInfoSheet(target: target)
+                .environmentObject(state)
+                .environmentObject(LibraryStore.shared)
         }
         .animation(.easeInOut(duration: 0.18), value: state.playerItem?.id)
     }
@@ -311,10 +324,25 @@ private struct SidebarView: View {
 private struct TopBarView: View {
     @EnvironmentObject private var state: AppState
     @FocusState private var searchFocused: Bool
+    @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
 
     var body: some View {
         HStack(spacing: 12) {
-            if state.browsingTitle(for: state.section) != nil {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { sidebarCollapsed.toggle() }
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(sidebarCollapsed ? Theme.textTertiary : Theme.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .background(Theme.surfaceRaised, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(sidebarCollapsed ? "Show sidebar" : "Hide sidebar")
+            .accessibilityLabel(sidebarCollapsed ? "Show sidebar" : "Hide sidebar")
+
+            if state.section != .live, state.browsingTitle(for: state.section) != nil {
                 Button {
                     state.backToCategories()
                 } label: {
@@ -378,6 +406,14 @@ private struct TopBarView: View {
     }
 
     private var subtitle: String {
+        if state.section == .live {
+            let count = state.liveChannels().count
+            if !state.searchText.isEmpty {
+                return "\(count) result\(count == 1 ? "" : "s")"
+            }
+            return "\(count) channel\(count == 1 ? "" : "s") · click the preview to watch"
+        }
+
         if !state.searchText.isEmpty {
             let count = state.items(for: state.section).count
             return "\(count) result\(count == 1 ? "" : "s")"
@@ -486,8 +522,10 @@ private struct CatalogContentView: View {
     }
 
     /// Sections open on their provider folders, until a folder is entered.
+    /// Live is excluded: its pane is the preview browser instead.
     private var showsFolders: Bool {
-        state.isCategoryOverview(state.section)
+        state.section != .live
+            && state.isCategoryOverview(state.section)
             && state.searchText.isEmpty
             && !state.categoryList(for: state.section).isEmpty
     }
@@ -502,7 +540,9 @@ private struct CatalogContentView: View {
 
     var body: some View {
         ZStack {
-            if showsFolders {
+            if state.section == .live {
+                LiveBrowserView()
+            } else if showsFolders {
                 folderGrid
             } else {
                 itemArea
@@ -694,13 +734,11 @@ private struct CatalogContentView: View {
                             // buttons inside a Button label never receive clicks.
                             PosterCard(
                                 item: item,
-                                onRemoveFromResume: canRemove ? { removeFromResume(item) } : nil
+                                onRemoveFromResume: canRemove ? { removeFromResume(item) } : nil,
+                                onShowInfo: { state.showInfo(for: item) },
+                                onOpen: { state.activate(item) }
                             )
-                            .contentShape(Rectangle())
-                            .onTapGesture { state.activate(item) }
                             .accessibilityElement(children: .contain)
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { state.activate(item) }
                             .contextMenu {
                                 if canRemove {
                                     Button("Remove from Continue Watching", role: .destructive) {
@@ -809,11 +847,38 @@ private struct PosterCard: View {
     let item: CatalogItem
     /// Set only on Continue Watching cards: shows a ✕ to drop the entry.
     var onRemoveFromResume: (() -> Void)? = nil
+    /// Opens the details sheet so the metadata can be read before playing.
+    var onShowInfo: (() -> Void)? = nil
+    /// Plays the title. The poster is the tap target; the hover controls are
+    /// siblings above it, so pressing ⓘ or ★ never also starts playback.
+    var onOpen: (() -> Void)? = nil
     @EnvironmentObject private var library: LibraryStore
     @State private var hover = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
+            ZStack(alignment: .topTrailing) {
+                poster
+                controls
+                    .padding(6)
+            }
+
+            Text(item.title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { onOpen?() }
+        }
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.15)) { hover = hovering }
+        }
+        .help(item.title)
+    }
+
+    private var poster: some View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Theme.surfaceRaised)
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
@@ -831,25 +896,6 @@ private struct PosterCard: View {
                             .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 4))
                             .padding(6)
                     }
-                }
-                .overlay(alignment: .topTrailing) {
-                    HStack(spacing: 5) {
-                        if let onRemoveFromResume, hover {
-                            Button(action: onRemoveFromResume) {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 22, height: 22)
-                                    .background(.black.opacity(0.62), in: Circle())
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("Remove from Continue Watching")
-                            .accessibilityLabel("Remove from Continue Watching")
-                        }
-                        FavoriteButton(item: item, revealed: hover || library.isFavorite(item))
-                    }
-                    .padding(6)
                 }
                 .overlay(alignment: .bottom) {
                     ProgressBar(progress: item.progress)
@@ -870,18 +916,40 @@ private struct PosterCard: View {
                 )
                 .shadow(color: .black.opacity(hover ? 0.5 : 0.2), radius: hover ? 12 : 5, y: hover ? 6 : 3)
                 .scaleEffect(hover ? 1.015 : 1)
+                .contentShape(Rectangle())
+                .onTapGesture { onOpen?() }
+    }
 
-            Text(item.title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    private var controls: some View {
+        HStack(spacing: 5) {
+            if let onRemoveFromResume, hover {
+                Button(action: onRemoveFromResume) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(.black.opacity(0.62), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Remove from Continue Watching")
+                .accessibilityLabel("Remove from Continue Watching")
+            }
+            if let onShowInfo, hover {
+                Button(action: onShowInfo) {
+                    Image(systemName: "info.circle.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(.black.opacity(0.62), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Details")
+                .accessibilityLabel("Details for \(item.title)")
+            }
+            FavoriteButton(item: item, revealed: hover || library.isFavorite(item))
         }
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.15)) { hover = hovering }
-        }
-        .help(item.title)
     }
 }
 
@@ -951,7 +1019,7 @@ private struct LiveCard: View {
 
 // MARK: - Card accessories
 
-private struct FavoriteButton: View {
+struct FavoriteButton: View {
     let item: CatalogItem
     let revealed: Bool
 

@@ -18,13 +18,20 @@ struct PlayerView: View {
     @State private var season: Int?
     @State private var scrubbing = false
     @State private var scrubPosition: Double = 0
-    @State private var meta: Meta?
+    @State private var meta: MediaInfo?
     @State private var metaLoading = false
 
     init(item: PlayerItem, onClose: @escaping () -> Void) {
         self.item = item
         self.onClose = onClose
-        _model = StateObject(wrappedValue: PlayerModel(url: item.url, startAt: item.startAt))
+        // Live channels are MPEG-TS over HLS, and the 4K tier is HEVC-in-TS,
+        // which AVFoundation plays as audio only. libVLC decodes every codec the
+        // panels serve, so live always goes through it.
+        _model = StateObject(wrappedValue: PlayerModel(
+            url: item.url,
+            startAt: item.startAt,
+            preferredEngine: item.kind == .live ? .vlc : nil
+        ))
     }
 
     private var isSeriesEpisode: Bool { item.seriesID != nil }
@@ -36,7 +43,7 @@ struct PlayerView: View {
             switch model.engine {
             case .av:
                 if let player = model.avPlayer {
-                    AVPlayerSurface(player: player)
+                    AVPlayerSurface(player: player, showsControls: !isLiveItem)
                 }
             case .vlc:
                 if let player = model.vlcPlayer {
@@ -51,7 +58,7 @@ struct PlayerView: View {
                     errorCard(error)
                 }
                 Spacer()
-                if model.engine == .vlc, model.error == nil {
+                if model.error == nil, model.engine == .vlc || isLiveItem {
                     transportBar
                 }
             }
@@ -209,6 +216,13 @@ struct PlayerView: View {
             }
 
             HStack(spacing: 6) {
+                if isLiveItem {
+                    transportButton("backward.end.fill", help: "Previous channel",
+                                    enabled: state.canStepLive(by: -1)) {
+                        state.stepLive(by: -1)
+                    }
+                }
+
                 if isSeriesEpisode {
                     transportButton("backward.end.fill", help: "Previous episode",
                                     enabled: previousEpisode != nil) {
@@ -242,6 +256,13 @@ struct PlayerView: View {
                     }
                 }
 
+                if isLiveItem {
+                    transportButton("forward.end.fill", help: "Next channel",
+                                    enabled: state.canStepLive(by: 1)) {
+                        state.stepLive(by: 1)
+                    }
+                }
+
                 if isSeriesEpisode {
                     transportButton("forward.end.fill", help: "Next episode",
                                     enabled: nextEpisode != nil) {
@@ -269,6 +290,13 @@ struct PlayerView: View {
                             .foregroundStyle(.white.opacity(0.85))
                     }
                     .padding(.leading, 8)
+
+                    if let position = state.livePosition(), position.count > 1 {
+                        Text("\(position.index) / \(position.count)")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .padding(.leading, 2)
+                    }
                 }
 
                 Spacer()
@@ -284,7 +312,7 @@ struct PlayerView: View {
                     model.toggleMute()
                 }
 
-                Text("VLC")
+                Text(model.engine == .vlc ? "VLC" : "HLS")
                     .font(.system(size: 8.5, weight: .bold))
                     .tracking(0.5)
                     .foregroundStyle(.white.opacity(0.35))
@@ -361,51 +389,6 @@ struct PlayerView: View {
 
     // MARK: Details
 
-    /// Normalised description shown by the ⓘ panel. Series, movies and live
-    /// channels all land in this shape so the panel has one code path.
-    private struct Meta {
-        var plot: String?
-        var genres: String?
-        var cast: String?
-        var director: String?
-        var year: String?
-        var released: String?
-        var rating: String?
-        var duration: String?
-        var poster: URL?
-
-        init(series: SeriesMeta?, episode: Episode?, fallbackArtwork: URL?) {
-            plot = episode?.info?.plot?.nonEmpty ?? series?.plot?.nonEmpty
-            genres = series?.genre?.nonEmpty
-            cast = series?.cast?.nonEmpty
-            released = series?.releaseDate?.nonEmpty
-            rating = series?.rating?.nonEmpty
-            year = Self.year(from: series?.releaseDate)
-            duration = episode?.info?.duration?.nonEmpty
-            poster = (series?.cover ?? series?.backdropPath).flatMap(URL.init(string:)) ?? fallbackArtwork
-        }
-
-        init(movie: MovieMeta?, fallbackArtwork: URL?) {
-            plot = movie?.plot?.nonEmpty
-            genres = movie?.genre?.nonEmpty
-            cast = movie?.cast?.nonEmpty
-            director = movie?.director?.nonEmpty
-            released = movie?.releaseDate?.nonEmpty
-            rating = movie?.rating?.nonEmpty
-            year = movie?.year?.nonEmpty ?? Self.year(from: movie?.releaseDate)
-            duration = movie?.duration?.nonEmpty
-            poster = (movie?.poster).flatMap(URL.init(string:)) ?? fallbackArtwork
-        }
-
-        init() {}
-
-        private static func year(from date: String?) -> String? {
-            guard let date, date.count >= 4 else { return nil }
-            let prefix = date.prefix(4)
-            return prefix.allSatisfy(\.isNumber) ? String(prefix) : nil
-        }
-    }
-
     private var infoOverlay: some View {
         ZStack {
             Color.black.opacity(0.55)
@@ -435,87 +418,15 @@ struct PlayerView: View {
                 Divider().overlay(.white.opacity(0.1))
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(alignment: .top, spacing: 14) {
-                            poster
-
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(item.title)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .fixedSize(horizontal: false, vertical: true)
-
-                                if let subtitle = item.subtitle, !subtitle.isEmpty,
-                                   subtitle != item.title {
-                                    Text(subtitle)
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(.white.opacity(0.5))
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-
-                                HStack(spacing: 8) {
-                                    if let year = meta?.year { chip(year) }
-                                    if let rating = meta?.rating, let value = Double(rating) {
-                                        HStack(spacing: 3) {
-                                            Image(systemName: "star.fill")
-                                                .font(.system(size: 8))
-                                                .foregroundStyle(Color(red: 0.98, green: 0.82, blue: 0.31))
-                                            Text(String(format: "%.1f", value))
-                                                .font(.system(size: 10, weight: .semibold))
-                                                .foregroundStyle(.white.opacity(0.85))
-                                        }
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(.white.opacity(0.1), in: Capsule())
-                                    }
-                                    if let duration = meta?.duration?.nonEmpty ?? (isLiveItem ? nil : timeLabel(model.duration)) {
-                                        chip(duration)
-                                    }
-                                    if isLiveItem { chip("LIVE") }
-                                }
-
-                                if let genres = meta?.genres {
-                                    Text(genres)
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(Theme.accentSoft)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-
-                            Spacer(minLength: 0)
-                        }
-
-                        if (metaLoading || (isSeriesEpisode && seriesLoading)) && meta == nil {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small).tint(.white)
-                                Text("Loading details…")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.white.opacity(0.55))
-                            }
-                        } else if let plot = meta?.plot {
-                            Text(plot)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.white.opacity(0.8))
-                                .lineSpacing(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } else {
-                            Text("Your provider didn't include a description for this title.")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.white.opacity(0.45))
-                        }
-
-                        if let cast = meta?.cast, !cast.isEmpty {
-                            detailRow("Cast", cast)
-                        }
-                        if let director = meta?.director, !director.isEmpty {
-                            detailRow("Director", director)
-                        }
-                        if let released = meta?.released, !released.isEmpty {
-                            detailRow("Released", released)
-                        }
-
-                        detailRow("Stream", item.url.absoluteString, monospaced: true)
-                    }
+                    MediaInfoCard(
+                        title: item.title,
+                        subtitle: item.subtitle,
+                        info: meta,
+                        isLoading: metaLoading || (isSeriesEpisode && seriesLoading),
+                        streamURL: item.url,
+                        isLive: isLiveItem,
+                        durationFallback: isLiveItem ? nil : timeLabel(model.duration)
+                    )
                     .padding(16)
                 }
             }
@@ -528,62 +439,6 @@ struct PlayerView: View {
             .shadow(color: .black.opacity(0.5), radius: 30, y: 12)
         }
         .transition(.opacity)
-    }
-
-    @ViewBuilder
-    private var poster: some View {
-        if let url = meta?.poster {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().aspectRatio(contentMode: .fill)
-                default:
-                    posterPlaceholder
-                }
-            }
-            .frame(width: 130, height: 195)
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        } else {
-            posterPlaceholder
-                .frame(width: 130, height: 195)
-        }
-    }
-
-    private var posterPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .fill(.white.opacity(0.07))
-            .overlay {
-                Image(systemName: "film")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.white.opacity(0.25))
-            }
-    }
-
-    private func chip(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.white.opacity(0.8))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(.white.opacity(0.1), in: Capsule())
-    }
-
-    private func detailRow(_ label: String, _ value: String, monospaced: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label.uppercased())
-                .font(.system(size: 9, weight: .semibold))
-                .tracking(0.6)
-                .foregroundStyle(.white.opacity(0.35))
-            Text(value)
-                .font(monospaced
-                      ? .system(size: 9.5, design: .monospaced)
-                      : .system(size: 11))
-                .foregroundStyle(.white.opacity(0.75))
-                .textSelection(.enabled)
-                .lineLimit(monospaced ? 2 : nil)
-                .truncationMode(.middle)
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 
     // MARK: Episodes
@@ -755,7 +610,7 @@ struct PlayerView: View {
         do {
             let detail = try await state.seriesDetail(id: id)
             series = detail
-            meta = Meta(series: detail.info, episode: currentEpisode, fallbackArtwork: item.artwork)
+            meta = MediaInfo(series: detail.info, episode: currentEpisode, fallbackArtwork: item.artwork)
         } catch {
             seriesError = state.message(for: error)
         }
@@ -766,10 +621,10 @@ struct PlayerView: View {
         defer { metaLoading = false }
         do {
             let detail = try await state.movieDetail(id: item.itemID)
-            meta = Meta(movie: detail.info, fallbackArtwork: item.artwork)
+            meta = MediaInfo(movie: detail.info, fallbackArtwork: item.artwork)
         } catch {
             // Details are a nicety: playback must not depend on them.
-            meta = Meta(movie: nil, fallbackArtwork: item.artwork)
+            meta = MediaInfo(movie: nil, fallbackArtwork: item.artwork)
         }
     }
 
