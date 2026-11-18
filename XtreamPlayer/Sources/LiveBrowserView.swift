@@ -398,9 +398,12 @@ private struct LivePreviewSurface: View {
 
 // MARK: - Channel row
 
-private struct LiveChannelRow: View {
+struct LiveChannelRow: View {
     let channel: CatalogItem
     let selected: Bool
+    /// Caption under the title while the row is the active channel. The browser
+    /// previews, the full player is already playing, so each says its own thing.
+    var selectedLabel: String = "Previewing"
     var onSelect: () -> Void
     var onPlay: () -> Void
 
@@ -421,7 +424,7 @@ private struct LiveChannelRow: View {
                     .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
                     .lineLimit(1)
                 if selected {
-                    Text("Previewing")
+                    Text(selectedLabel)
                         .font(.system(size: 9))
                         .foregroundStyle(Theme.accentSoft)
                 }

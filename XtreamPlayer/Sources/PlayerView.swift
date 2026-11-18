@@ -21,6 +21,16 @@ struct PlayerView: View {
     @State private var meta: MediaInfo?
     @State private var metaLoading = false
 
+    /// Channels stay browsable during playback, so the panel outlives channel
+    /// switches (which rebuild this view) in AppStorage.
+    @AppStorage("playerChannelsOpen") private var showChannels = false
+    /// Top bar and transport hide themselves while a stream plays untouched.
+    @State private var chromeVisible = true
+    @State private var lastActivity = Date()
+    @State private var pointerInChrome = false
+    @State private var chromeTask: Task<Void, Never>?
+    @State private var mouseMonitor: Any?
+
     init(item: PlayerItem, onClose: @escaping () -> Void) {
         self.item = item
         self.onClose = onClose
@@ -51,16 +61,13 @@ struct PlayerView: View {
                 }
             }
 
-            VStack(spacing: 0) {
-                topBar
-                Spacer()
-                if let error = model.error {
-                    errorCard(error)
-                }
-                Spacer()
-                if model.error == nil, model.engine == .vlc || isLiveItem {
-                    transportBar
-                }
+            chrome
+                .opacity(chromeVisible ? 1 : 0)
+                .allowsHitTesting(chromeVisible)
+                .animation(.easeInOut(duration: 0.22), value: chromeVisible)
+
+            if isLiveItem, showChannels {
+                liveChannelPanel
             }
 
             if showEpisodes {
@@ -83,11 +90,88 @@ struct PlayerView: View {
             model.start()
             if isSeriesEpisode { Task { await loadSeries() } }
             if item.kind == .movie { Task { await loadMovieInfo() } }
+            startChromeTracking()
         }
-        .onDisappear { model.stop() }
+        .onDisappear {
+            model.stop()
+            stopChromeTracking()
+        }
         .onExitCommand(perform: onClose)
         .animation(.easeInOut(duration: 0.2), value: showEpisodes)
+        .animation(.easeInOut(duration: 0.2), value: showChannels)
         .animation(.easeInOut(duration: 0.16), value: showInfo)
+    }
+
+    /// Everything that floats over the video, grouped so it can fade as a unit.
+    private var chrome: some View {
+        VStack(spacing: 0) {
+            topBar
+                .trackingChromePointer($pointerInChrome, lastActivity: $lastActivity)
+            Spacer()
+            if let error = model.error {
+                errorCard(error)
+            }
+            Spacer()
+            if model.error == nil, model.engine == .vlc || isLiveItem {
+                transportBar
+                    .trackingChromePointer($pointerInChrome, lastActivity: $lastActivity)
+            }
+        }
+        // Keep the bars clear of a trailing panel so its controls stay usable.
+        .padding(.trailing, trailingPanelWidth)
+    }
+
+    private var trailingPanelWidth: CGFloat {
+        if isLiveItem && showChannels { return 340 }
+        if showEpisodes { return 340 }
+        return 0
+    }
+
+    // MARK: Chrome auto-hide
+
+    /// Hide the bars once a stream has played undisturbed for a couple of
+    /// seconds: pointer movement, a click or a key brings them back. The channel
+    /// panel and the details overlay keep their own chrome, so they don't pin
+    /// the bars in place.
+    private var shouldAutoHideChrome: Bool {
+        model.error == nil
+            && model.isPlaying
+            && !pointerInChrome
+            && !showInfo && !showEpisodes
+    }
+
+    private func startChromeTracking() {
+        NSApp.keyWindow?.acceptsMouseMovedEvents = true
+        lastActivity = Date()
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]
+        ) { event in
+            noteActivity()
+            return event
+        }
+        chromeTask = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled else { return }
+                if chromeVisible, shouldAutoHideChrome,
+                   Date().timeIntervalSince(lastActivity) > 2.5 {
+                    withAnimation(.easeInOut(duration: 0.25)) { chromeVisible = false }
+                }
+            }
+        }
+    }
+
+    private func stopChromeTracking() {
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
+        chromeTask?.cancel()
+        chromeTask = nil
+    }
+
+    private func noteActivity() {
+        lastActivity = Date()
+        guard !chromeVisible else { return }
+        withAnimation(.easeInOut(duration: 0.2)) { chromeVisible = true }
     }
 
     // MARK: Top bar
@@ -158,6 +242,22 @@ struct PlayerView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Episodes")
+            }
+
+            if isLiveItem {
+                Button {
+                    showChannels.toggle()
+                } label: {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 26, height: 26)
+                        .background(.white.opacity(showChannels ? 0.28 : 0.14), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(showChannels ? "Hide channels" : "Show channels")
+                .accessibilityLabel(showChannels ? "Hide channels" : "Show channels")
             }
 
             Button {
@@ -349,6 +449,71 @@ struct PlayerView: View {
         .disabled(!enabled)
         .help(help)
         .accessibilityLabel(help)
+    }
+
+    // MARK: Live channels
+
+    /// The list the player is stepping through, so another channel can be picked
+    /// without leaving playback. Tapping a row switches the stream in place.
+    private var liveChannelPanel: some View {
+        HStack(spacing: 0) {
+            Spacer()
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.liveQueueTitle)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text("\(state.liveQueue.count) channel\(state.liveQueue.count == 1 ? "" : "s")")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+                    Spacer(minLength: 6)
+                    Button { showChannels = false } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .frame(width: 22, height: 22)
+                            .background(.white.opacity(0.12), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Hide channels")
+                    .accessibilityLabel("Hide channels")
+                }
+                .padding(14)
+
+                Divider().overlay(.white.opacity(0.1))
+
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(state.liveQueue) { channel in
+                                LiveChannelRow(
+                                    channel: channel,
+                                    selected: channel.id == item.itemID,
+                                    selectedLabel: "Playing",
+                                    onSelect: { state.playLive(channel) },
+                                    onPlay: { state.playLive(channel) }
+                                )
+                                .id(channel.id)
+                            }
+                        }
+                        .padding(8)
+                    }
+                    .task {
+                        // One tick for the lazy stack to exist before scrolling.
+                        try? await Task.sleep(nanoseconds: 80_000_000)
+                        proxy.scrollTo(item.itemID, anchor: .center)
+                    }
+                }
+            }
+            .frame(width: 340)
+            .background(.black.opacity(0.92))
+            .overlay(alignment: .leading) { Divider().overlay(.white.opacity(0.1)) }
+            .transition(.move(edge: .trailing))
+        }
     }
 
     // MARK: Episode stepping
@@ -672,5 +837,29 @@ struct PlayerView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(.white.opacity(0.12))
         )
+    }
+}
+
+/// Marks the pointer as resting on a control bar, which holds the auto-hide
+/// off. Applied per bar rather than to the whole overlay: a container that
+/// fills the player would report "hovering" everywhere.
+private struct ChromePointerTracking: ViewModifier {
+    @Binding var hovering: Bool
+    @Binding var lastActivity: Date
+
+    func body(content: Content) -> some View {
+        content.onHover { inside in
+            hovering = inside
+            if inside { lastActivity = Date() }
+        }
+    }
+}
+
+private extension View {
+    func trackingChromePointer(
+        _ hovering: Binding<Bool>,
+        lastActivity: Binding<Date>
+    ) -> some View {
+        modifier(ChromePointerTracking(hovering: hovering, lastActivity: lastActivity))
     }
 }
