@@ -85,6 +85,15 @@ seasons/episodes, and playback of live and VOD streams.
 - **Collapsible chrome**: the sidebar hides from the top bar, and the channel
   list hides from the preview overlay or its header, so video can fill the
   window. Both states persist.
+- **Bars that get out of the way**: while a stream plays, the player's top bar
+  and transport fade out after a couple of idle seconds and come back on any
+  pointer move, click, scroll or key press. They stay put while the pointer
+  rests on them, while playback is paused, and while a panel is open.
+- **Channels inside the player**: a live stream can open the channel list of
+  the folder it came from, switch channels in place and keep playing, without
+  going back to the browser. The state persists across channel switches.
+- **Sorting** for Movies and Series: provider order, name, provider rating,
+  release year, or recently added. Applied per section and remembered.
 - **Series detail** with season picker and episode list.
 - **Dual-engine playback**: AVFoundation for MP4/MOV, VLCKit for live and for
   MKV/TS/AVI, with skip ±10 s, previous/next episode or channel, mute and full
@@ -141,6 +150,7 @@ GET /player_api.php?…&action=get_vod_streams                   movies
 GET /player_api.php?…&action=get_series_categories             categories
 GET /player_api.php?…&action=get_series                        series
 GET /player_api.php?…&action=get_series_info&series_id=…       seasons/episodes
+GET /player_api.php?…&action=get_vod_info&vod_id=…             movie details/year
 
 http://host:port/live/{user}/{pass}/{stream_id}.m3u8
 http://host:port/movie/{user}/{pass}/{stream_id}.{ext}
@@ -182,6 +192,34 @@ position and retries on each time tick until `isSeekable` is true and the seek
 lands; AVPlayer seeks on `.readyToPlay`. That is why resuming continues where you
 left off instead of restarting.
 
+## Sorting
+
+Movies and Series have a sort chip next to the search field. It shows up once
+you are inside a folder (or showing all items / search results); provider
+folders themselves keep their own order. The choice is stored per section, so
+Movies can be "Year: Newest First" while Series stays in provider order.
+
+| Order | Where the data comes from |
+|---|---|
+| Provider Order | the panel's own ordering (`num`) |
+| Name A–Z / Z–A | title, `localizedStandardCompare` |
+| Rating | `rating` from `get_vod_streams` / `get_series` (0–10) |
+| Year | series: `releaseDate`; movies: a year in the title, then `get_vod_info` |
+| Recently Added | `added` for movies, `last_modified` for series |
+
+Titles the panel didn't rate or date are collected at the bottom instead of
+being ranked as zero.
+
+Series carry a `releaseDate` in the list endpoint, so their year sort is instant.
+Movies do not: the list only exposes a rating. A year sort therefore reads
+`get_vod_info` for the movies currently in view — four at a time, in the
+background, while a `Years 120 / 740` counter shows progress and the grid
+settles into order as the answers arrive. Results are cached in
+`movie-years.json`, so the same folder is instant next time, and the fetch stops
+when you leave the listing or start playback (the panel's single connection
+belongs to the stream). Listings are capped at 2,000 lookups; anything left
+keeps its title-derived year or sorts last.
+
 ## Artwork cache
 
 The app caches poster/artwork in an in-memory NSCache with a 512 MB on-disk
@@ -192,7 +230,11 @@ spaces/non-ASCII are percent‑encoded tolerant. The cache lives at:
 ~/Library/Application Support/XtreamPlayer/
 ```
 
-To clear it (e.g. to force a fresh download):
+The same folder holds `library.json` (favorites, resume points) and
+`movie-years.json` (cached release years); sort choices live in
+`UserDefaults` under `sort.movies` / `sort.series`.
+
+To clear everything (e.g. to force a fresh download):
 
 ```bash
 rm -rf ~/Library/Application\ Support/XtreamPlayer

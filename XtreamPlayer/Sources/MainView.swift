@@ -369,6 +369,22 @@ private struct TopBarView: View {
 
             Spacer()
 
+            if let lookup = state.yearLookup {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Years \(lookup.done)/\(lookup.total)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.textTertiary)
+                        .monospacedDigit()
+                }
+                .help("Reading release years from your provider. Sorting settles as they arrive.")
+            }
+
+            if canSort {
+                sortMenu
+            }
+
             searchField
 
             Button {
@@ -402,6 +418,69 @@ private struct TopBarView: View {
                 .keyboardShortcut("f", modifiers: .command)
                 .opacity(0)
                 .accessibilityHidden(true)
+        }
+    }
+
+    private var canSort: Bool {
+        state.supportsSorting(state.section)
+            && !(state.isCategoryOverview(state.section) && state.searchText.isEmpty)
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            sortOption(.provider)
+            Divider()
+            sortOption(.nameAscending)
+            sortOption(.nameDescending)
+            Divider()
+            sortOption(.ratingDescending)
+            sortOption(.ratingAscending)
+            Divider()
+            sortOption(.yearDescending)
+            sortOption(.yearAscending)
+            Divider()
+            sortOption(.recentlyAdded)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(state.sortOrder(for: state.section).chipTitle)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(
+                state.sortOrder(for: state.section) == .provider
+                    ? Theme.textSecondary
+                    : Theme.accentSoft
+            )
+            .padding(.horizontal, 9)
+            .frame(height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Theme.surfaceRaised)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(Theme.stroke)
+            )
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Sort \(state.section.title.lowercased())")
+        .accessibilityLabel("Sort by \(state.sortOrder(for: state.section).title)")
+    }
+
+    private func sortOption(_ order: SortOrder) -> some View {
+        Button {
+            state.setSort(order, for: state.section)
+        } label: {
+            if state.sortOrder(for: state.section) == order {
+                Label(order.title, systemImage: "checkmark")
+            } else {
+                Text(order.title)
+            }
         }
     }
 
@@ -550,6 +629,11 @@ private struct CatalogContentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
+        // Year sorting needs `get_vod_info` per movie; the task restarts when
+        // the listing, search or sort changes, and cancels when it does.
+        .task(id: state.yearLookupTrigger) {
+            await state.prepareMovieYears()
+        }
     }
 
     // MARK: Provider folders

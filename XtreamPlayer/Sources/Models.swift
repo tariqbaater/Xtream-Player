@@ -155,6 +155,7 @@ struct VODStream: Decodable, Identifiable, Hashable {
     let icon: String?
     let categoryID: String?
     let rating: String?
+    let added: String?
     let containerExtension: String
 
     enum CodingKeys: String, CodingKey {
@@ -163,6 +164,7 @@ struct VODStream: Decodable, Identifiable, Hashable {
         case icon = "stream_icon"
         case categoryID = "category_id"
         case rating
+        case added
         case containerExtension = "container_extension"
     }
 
@@ -173,6 +175,7 @@ struct VODStream: Decodable, Identifiable, Hashable {
         icon = c.flexString(.icon)
         categoryID = c.flexString(.categoryID)
         rating = c.flexString(.rating)
+        added = c.flexString(.added)
         containerExtension = c.flexString(.containerExtension) ?? "mp4"
     }
 }
@@ -187,6 +190,8 @@ struct SeriesItem: Decodable, Identifiable, Hashable {
     let categoryID: String?
     let backdropPath: String?
     let episodeRunTime: String?
+    let releaseDate: String?
+    let lastModified: String?
 
     enum CodingKeys: String, CodingKey {
         case id = "series_id"
@@ -194,6 +199,8 @@ struct SeriesItem: Decodable, Identifiable, Hashable {
         case categoryID = "category_id"
         case backdropPath = "backdrop_path"
         case episodeRunTime = "episode_run_time"
+        case releaseDate
+        case lastModified = "last_modified"
     }
 
     init(from decoder: Decoder) throws {
@@ -207,6 +214,8 @@ struct SeriesItem: Decodable, Identifiable, Hashable {
         categoryID = c.flexString(.categoryID)
         backdropPath = c.flexString(.backdropPath)
         episodeRunTime = c.flexString(.episodeRunTime)
+        releaseDate = c.flexString(.releaseDate)
+        lastModified = c.flexString(.lastModified)
     }
 }
 

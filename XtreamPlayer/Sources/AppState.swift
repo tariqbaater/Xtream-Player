@@ -18,6 +18,56 @@ struct CatalogItem: Identifiable, Hashable {
     var progress: Double? = nil
     /// Where playback should resume, in seconds.
     var startAt: Double? = nil
+    /// Provider rating on the usual 0…10 scale, when the panel ships one.
+    var rating: Double? = nil
+    /// Release year: parsed from `releaseDate` for series, from the title (and
+    /// later `get_vod_info`) for movies.
+    var year: Int? = nil
+    /// Provider "added"/"last modified" stamp, for recently-added ordering.
+    var addedAt: TimeInterval? = nil
+}
+
+// MARK: - Sorting
+
+/// Order applied to a VOD listing. Live channels keep the provider's order:
+/// they are browsed by folder, not ranked by anything.
+enum SortOrder: String, CaseIterable, Identifiable {
+    case provider
+    case nameAscending
+    case nameDescending
+    case ratingDescending
+    case ratingAscending
+    case yearDescending
+    case yearAscending
+    case recentlyAdded
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .provider: return "Provider Order"
+        case .nameAscending: return "Name A–Z"
+        case .nameDescending: return "Name Z–A"
+        case .ratingDescending: return "Rating: High to Low"
+        case .ratingAscending: return "Rating: Low to High"
+        case .yearDescending: return "Year: Newest First"
+        case .yearAscending: return "Year: Oldest First"
+        case .recentlyAdded: return "Recently Added"
+        }
+    }
+
+    var needsYears: Bool { self == .yearAscending || self == .yearDescending }
+
+    /// Compact label for the top-bar chip.
+    var chipTitle: String {
+        switch self {
+        case .provider: return "Sort"
+        case .nameAscending, .nameDescending: return "Name"
+        case .ratingDescending, .ratingAscending: return "Rating"
+        case .yearDescending, .yearAscending: return "Year"
+        case .recentlyAdded: return "Recent"
+        }
+    }
 }
 
 // MARK: - Category selection
@@ -30,6 +80,17 @@ enum CategorySelection: Hashable {
     case favorites
     case continueWatching
     case suggested
+
+    /// Short stable tag for cache keys and task identities.
+    var cacheTag: String {
+        switch self {
+        case .all: return "*"
+        case .category(let id): return id
+        case .favorites: return "fav"
+        case .continueWatching: return "resume"
+        case .suggested: return "suggested"
+        }
+    }
 }
 
 /// A movie or series the user wants to read about before deciding to play it.
@@ -123,6 +184,14 @@ final class AppState: ObservableObject {
     /// Movie/series card that the user asked to inspect before playing.
     @Published var infoTarget: InfoTarget?
 
+    // Sorting
+    @Published private(set) var sortOrders: [Section: SortOrder] = [:]
+    /// Release years read from `get_vod_info`, keyed by stream id. The catalog
+    /// list endpoint doesn't carry a year for movies.
+    @Published private(set) var movieYears: [String: Int] = [:]
+    /// Non-nil while a movie listing is still being annotated with years.
+    @Published private(set) var yearLookup: YearLookup?
+
     // Live browsing
     /// Channel shown in the right-pane preview. nil falls back to the first row.
     @Published var livePreviewID: String?
@@ -139,12 +208,15 @@ final class AppState: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private var libraryObserver: AnyCancellable?
+    private let yearsFileURL: URL
+    private var yearTask: Task<Void, Never>?
 
     private enum Key {
         static let server = "server"
         static let username = "username"
         static let password = "password"
         static let remember = "rememberPassword"
+        static func sort(_ section: Section) -> String { "sort.\(section.rawValue)" }
     }
 
     init() {
@@ -152,6 +224,26 @@ final class AppState: ObservableObject {
         username = UserDefaults.standard.string(forKey: Key.username) ?? ""
         password = UserDefaults.standard.string(forKey: Key.password) ?? ""
         rememberPassword = UserDefaults.standard.object(forKey: Key.remember) as? Bool ?? true
+
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        let folder = support.appendingPathComponent("XtreamPlayer", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        yearsFileURL = folder.appendingPathComponent("movie-years.json")
+
+        var orders: [Section: SortOrder] = [:]
+        for section in Section.allCases {
+            if let raw = UserDefaults.standard.string(forKey: Key.sort(section)),
+               let order = SortOrder(rawValue: raw) {
+                orders[section] = order
+            }
+        }
+        sortOrders = orders
+
+        if let data = try? Data(contentsOf: yearsFileURL),
+           let stored = try? JSONDecoder().decode([String: Int].self, from: data) {
+            movieYears = stored
+        }
 
         // Favorites and resume entries live in LibraryStore, but the sidebar,
         // folder grid and suggestions are driven by AppState — mirror changes.
@@ -427,7 +519,10 @@ final class AppState: ObservableObject {
                         subtitle: stream.rating,
                         image: mediaURL(stream.icon),
                         categoryID: stream.categoryID,
-                        ext: stream.containerExtension
+                        ext: stream.containerExtension,
+                        rating: Self.ratingValue(stream.rating),
+                        year: Self.year(in: stream.name),
+                        addedAt: Self.timestamp(stream.added)
                     )
                 }
 
@@ -444,7 +539,10 @@ final class AppState: ObservableObject {
                         subtitle: series.genre ?? series.rating,
                         image: mediaURL(series.cover),
                         categoryID: series.categoryID,
-                        ext: "mp4"
+                        ext: "mp4",
+                        rating: Self.ratingValue(series.rating),
+                        year: Self.year(in: series.releaseDate),
+                        addedAt: Self.timestamp(series.lastModified)
                     )
                 }
             }
@@ -554,8 +652,207 @@ final class AppState: ObservableObject {
         }
 
         if itemsCache.count > 12 { itemsCache.removeAll() }
-        itemsCache[key] = result
-        return result
+        let ordered = sorted(result, for: section)
+        itemsCache[key] = ordered
+        return ordered
+    }
+
+    // MARK: Sorting
+
+    /// Non-nil while a movie listing is being annotated with release years.
+    struct YearLookup: Equatable {
+        var done: Int
+        var total: Int
+
+        var isComplete: Bool { done >= total }
+    }
+
+    func sortOrder(for section: Section) -> SortOrder {
+        sortOrders[section] ?? .provider
+    }
+
+    /// Sorting is for browsable catalog listings. Favorites and Continue
+    /// Watching carry their own meaningful order, and live is folder-driven.
+    func supportsSorting(_ section: Section) -> Bool {
+        guard section != .live else { return false }
+        switch categorySelection[section] {
+        case .favorites, .continueWatching, .suggested:
+            return false
+        case .none, .all, .category:
+            return true
+        }
+    }
+
+    func setSort(_ order: SortOrder, for section: Section) {
+        guard sortOrder(for: section) != order else { return }
+        sortOrders[section] = order
+        defaults.set(order.rawValue, forKey: Key.sort(section))
+        itemsCache.removeAll()
+        objectWillChange.send()
+    }
+
+    /// Release year for an item, preferring what the provider's detail endpoint
+    /// returned for movies.
+    func year(for item: CatalogItem) -> Int? {
+        if item.kind == .movie, let known = movieYears[item.id] { return known }
+        return item.year
+    }
+
+    /// Identity for the current listing so a `.task` can restart the year
+    /// lookup when the user changes folder, search or sort.
+    var yearLookupTrigger: String {
+        "\(section.rawValue)|\(sortOrder(for: .movies).rawValue)|\(categorySelection[.movies]?.cacheTag ?? "-")|\(searchText)"
+    }
+
+    private func sorted(_ items: [CatalogItem], for section: Section) -> [CatalogItem] {
+        let order = sortOrder(for: section)
+        guard order != .provider else { return items }
+
+        /// Titles the provider didn't rate or date sink below the rest instead
+        /// of ranking as zero.
+        func ranked<T: Comparable>(_ value: (CatalogItem) -> T?, ascending: Bool) -> [CatalogItem] {
+            items.sorted { lhs, rhs in
+                switch (value(lhs), value(rhs)) {
+                case let (left?, right?):
+                    if left != right { return ascending ? left < right : left > right }
+                    return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+                case (nil, nil):
+                    return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+                case (nil, _):
+                    return false
+                case (_, nil):
+                    return true
+                }
+            }
+        }
+
+        switch order {
+        case .provider:
+            return items
+        case .nameAscending:
+            return items.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .nameDescending:
+            return items.sorted { $0.title.localizedStandardCompare($1.title) == .orderedDescending }
+        case .ratingDescending:
+            return ranked({ $0.rating }, ascending: false)
+        case .ratingAscending:
+            return ranked({ $0.rating }, ascending: true)
+        case .yearDescending:
+            return ranked({ self.year(for: $0) }, ascending: false)
+        case .yearAscending:
+            return ranked({ self.year(for: $0) }, ascending: true)
+        case .recentlyAdded:
+            return ranked({ $0.addedAt }, ascending: false)
+        }
+    }
+
+    // MARK: Movie years
+
+    /// The catalog list endpoint has no year for movies, so a year sort asks
+    /// `get_vod_info` item by item. That is slow, so it runs in the background
+    /// for the visible listing only, four at a time, and the answers are cached
+    /// on disk. Cancelled as soon as the user leaves the listing or plays
+    /// something (the panel's single connection belongs to playback).
+    func prepareMovieYears() async {
+        guard section == .movies, sortOrder(for: .movies).needsYears else {
+            yearLookup = nil
+            return
+        }
+        guard let api = session?.api else { yearLookup = nil; return }
+
+        let pending = items(for: .movies)
+            .map(\.id)
+            .filter { movieYears[$0] == nil }
+            .prefix(2000)
+        guard !pending.isEmpty else { yearLookup = nil; return }
+
+        let total = pending.count
+        var done = 0
+        var batch: [String: Int] = [:]
+        yearLookup = YearLookup(done: 0, total: total)
+
+        await withTaskGroup(of: (String, Int?).self) { group in
+            let concurrency = 4
+            var iterator = pending.makeIterator()
+            var inFlight = 0
+            while inFlight < concurrency, let id = iterator.next() {
+                group.addTask { (id, await Self.fetchYear(api: api, id: id)) }
+                inFlight += 1
+            }
+
+            while inFlight > 0, let (id, year) = await group.next() {
+                inFlight -= 1
+                if Task.isCancelled { group.cancelAll(); break }
+                done += 1
+                if let year { batch[id] = year }
+
+                if batch.count >= 12 {
+                    movieYears.merge(batch) { _, new in new }
+                    batch.removeAll()
+                    itemsCache.removeAll()
+                    yearLookup = YearLookup(done: done, total: total)
+                }
+                if done % 120 == 0 { saveMovieYears() }
+
+                if playerItem != nil { group.cancelAll(); break }
+
+                if let next = iterator.next() {
+                    group.addTask { (next, await Self.fetchYear(api: api, id: next)) }
+                    inFlight += 1
+                }
+            }
+        }
+
+        if !batch.isEmpty {
+            movieYears.merge(batch) { _, new in new }
+            itemsCache.removeAll()
+        }
+        yearLookup = nil
+        saveMovieYears()
+    }
+
+    private nonisolated static func fetchYear(api: XtreamAPI, id: String) async -> Int? {
+        guard let detail = try? await api.movieInfo(id: id) else { return nil }
+        return year(in: detail.info?.year) ?? year(in: detail.info?.releaseDate)
+    }
+
+    private func saveMovieYears() {
+        guard let data = try? JSONEncoder().encode(movieYears) else { return }
+        try? data.write(to: yearsFileURL, options: .atomic)
+    }
+
+    // MARK: Parsing
+
+    nonisolated static func ratingValue(_ raw: String?) -> Double? {
+        guard let text = raw?.trimmingCharacters(in: .whitespaces),
+              let value = Double(text), value > 0 else { return nil }
+        return value
+    }
+
+    /// First plausible year in a string: "Dune (2021)", "2021-10-22", "Show 2019".
+    nonisolated static func year(in text: String?) -> Int? {
+        guard let text, !text.isEmpty else { return nil }
+        var digits = ""
+        for character in text {
+            if character.isNumber {
+                digits.append(character)
+            } else {
+                if digits.count == 4, let value = Int(digits), (1900...2100).contains(value) {
+                    return value
+                }
+                digits = ""
+            }
+        }
+        if digits.count == 4, let value = Int(digits), (1900...2100).contains(value) {
+            return value
+        }
+        return nil
+    }
+
+    nonisolated static func timestamp(_ raw: String?) -> TimeInterval? {
+        guard let text = raw?.trimmingCharacters(in: .whitespaces),
+              let value = TimeInterval(text), value > 0 else { return nil }
+        return value
     }
 
     private func isUncategorized(_ item: CatalogItem) -> Bool {
@@ -627,7 +924,7 @@ final class AppState: ObservableObject {
         case .continueWatching: selection = "resume"
         case .suggested: selection = "suggested"
         }
-        return "\(section.rawValue)|\(selection)|\(searchText)"
+        return "\(section.rawValue)|\(selection)|\(sortOrder(for: section).rawValue)|\(searchText)"
     }
 
     func categoryName(for id: String?, in section: Section) -> String? {
