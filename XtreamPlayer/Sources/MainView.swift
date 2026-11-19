@@ -325,6 +325,7 @@ private struct TopBarView: View {
     @EnvironmentObject private var state: AppState
     @FocusState private var searchFocused: Bool
     @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
+    @AppStorage("livePreviewAutoplay") private var livePreviewAutoplay = true
 
     var body: some View {
         HStack(spacing: 12) {
@@ -566,9 +567,14 @@ private struct TopBarView: View {
             if let session = state.session {
                 Text("\(session.username) — expires \(session.expiry)")
                 Text("Connections: \(session.activeConnections) / \(session.maxConnections)")
+                if !catalogStatus.isEmpty {
+                    Text("Lists: \(catalogStatus)")
+                }
                 Divider()
             }
             Button("Reload Section") { state.reloadCurrentSection() }
+            Toggle("Sign in automatically", isOn: $state.staySignedIn)
+            Toggle("Auto-play live preview", isOn: $livePreviewAutoplay)
             Divider()
             Button("Sign Out") { state.logout() }
         } label: {
@@ -580,6 +586,26 @@ private struct TopBarView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Account")
+    }
+
+    /// "Live 2 h ago · Movies 1 d ago" — which listings are stored on disk and
+    /// how old they are, so a stale grid is never a mystery.
+    private var catalogStatus: String {
+        AppState.Section.allCases.compactMap { section -> String? in
+            guard let date = state.catalogUpdatedAt[section] else { return nil }
+            return "\(section.shortTitle) \(Self.ageLabel(date))"
+        }
+        .joined(separator: " · ")
+    }
+
+    private static func ageLabel(_ date: Date) -> String {
+        let seconds = max(0, Date().timeIntervalSince(date))
+        if seconds < 90 { return "just now" }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return "\(minutes) min ago" }
+        let hours = Int(seconds / 3600)
+        if hours < 24 { return "\(hours) h ago" }
+        return "\(hours / 24) d ago"
     }
 }
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 /// The Live TV pane.
 ///
@@ -14,11 +15,21 @@ struct LiveBrowserView: View {
     @AppStorage("livePreviewMuted") private var muted = false
     /// Collapses the channel list so the preview can fill the pane.
     @AppStorage("liveListCollapsed") private var listCollapsed = false
+    /// A preview is a full stream, so playing one on arrival is optional.
+    @AppStorage("livePreviewAutoplay") private var autoplay = true
+    /// Set by "Play preview" when autoplay is off.
+    @State private var manualPreview = false
+    /// Streaming behind another app or a minimised window is pure data.
+    @State private var hostVisible = true
 
     private var channels: [CatalogItem] { state.liveChannels() }
     private var preview: CatalogItem? { state.livePreview }
     private var previewURL: URL? { preview.flatMap(state.streamURL(for:)) }
     private var title: String { state.browsingTitle(for: .live) ?? "All live" }
+
+    private var isStreaming: Bool {
+        hostVisible && (autoplay || manualPreview) && preview != nil && state.playerItem == nil
+    }
 
     private var previewPosition: (index: Int, count: Int)? {
         guard let id = preview?.id, let index = channels.firstIndex(where: { $0.id == id }) else { return nil }
@@ -54,6 +65,19 @@ struct LiveBrowserView: View {
             }
         }
         .background(Theme.background)
+        // A muted preview nobody can see is still a full stream on the wire.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didHideNotification)) { _ in
+            hostVisible = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didUnhideNotification)) { _ in
+            hostVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) { _ in
+            hostVisible = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didDeminiaturizeNotification)) { _ in
+            hostVisible = true
+        }
     }
 
     // MARK: Preview
@@ -107,7 +131,7 @@ struct LiveBrowserView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.black)
 
-            if state.playerItem == nil, let preview, let url = previewURL {
+            if isStreaming, let preview, let url = previewURL {
                 // Keyed on the channel so a container change (AV ↔ VLC) gets a
                 // fresh engine; same-container changes reuse it via `load`.
                 LivePreviewSurface(url: url, muted: muted, engine: .vlc)
@@ -124,7 +148,11 @@ struct LiveBrowserView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.45))
                 }
-            } else if preview == nil {
+            } else if let preview {
+                // Not streaming: show the channel's artwork instead of paying
+                // for a stream the user didn't ask for.
+                idlePreview(preview)
+            } else {
                 Text("Pick a channel")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.4))
@@ -133,7 +161,13 @@ struct LiveBrowserView: View {
             // Transparent click target: AVPlayerView swallows mouse events.
             Color.black.opacity(0.001)
                 .contentShape(Rectangle())
-                .onTapGesture { watch() }
+                .onTapGesture {
+                    if isStreaming {
+                        watch()
+                    } else {
+                        manualPreview = true
+                    }
+                }
 
             LinearGradient(
                 colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.65)],
@@ -190,7 +224,34 @@ struct LiveBrowserView: View {
                 .stroke(Theme.stroke)
         )
         .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
-        .help("Click to watch this channel")
+        .help(isStreaming ? "Click to watch this channel" : "Click to start the preview")
+    }
+
+    /// Autoplay off, or the app is in the background: the channel's logo stands
+    /// in for the stream, and a click starts it.
+    private func idlePreview(_ channel: CatalogItem) -> some View {
+        VStack(spacing: 10) {
+            RemoteImage(url: channel.image, contentMode: .fit, showsProgress: false)
+                .frame(maxWidth: 150, maxHeight: 110)
+                .opacity(0.9)
+
+            Text(hostVisible ? "Preview paused" : "Paused in the background")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.55))
+
+            HStack(spacing: 5) {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 8, weight: .bold))
+                Text("Play preview")
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(Theme.accentGradient, in: Capsule())
+            .allowsHitTesting(false)
+        }
+        .padding(16)
     }
 
     private var previewCaption: String {
@@ -207,8 +268,12 @@ struct LiveBrowserView: View {
             previewToolButton("backward.end.fill", help: "Previous channel") {
                 state.stepLivePreview(by: -1)
             }
-            previewToolButton("playpause.fill", help: "Preview this channel") {
-                if let preview { state.selectLiveChannel(preview) }
+            previewToolButton("playpause.fill", help: isStreaming ? "Watch this channel" : "Start the preview") {
+                if isStreaming {
+                    watch()
+                } else {
+                    manualPreview = true
+                }
             }
             previewToolButton("forward.end.fill", help: "Next channel") {
                 state.stepLivePreview(by: 1)

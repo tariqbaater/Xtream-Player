@@ -103,7 +103,7 @@ struct ServerInfo: Decodable {
 
 // MARK: - Catalog
 
-struct Category: Decodable, Identifiable, Hashable {
+struct Category: Codable, Identifiable, Hashable {
     let id: String
     let name: String
 

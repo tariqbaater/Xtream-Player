@@ -4,7 +4,7 @@ import Combine
 // MARK: - Display model
 
 /// A single row in the grid, normalised across Live / Movies / Series.
-struct CatalogItem: Identifiable, Hashable {
+struct CatalogItem: Identifiable, Hashable, Codable {
     enum Kind: String, Codable, Hashable { case live, movie, series }
 
     let id: String
@@ -160,6 +160,12 @@ final class AppState: ObservableObject {
     @Published var password: String
     @Published var rememberPassword: Bool
 
+    /// Reuse the saved sign-in on the next launch. Sign Out clears it, as does
+    /// turning it off here.
+    @Published var staySignedIn: Bool {
+        didSet { UserDefaults.standard.set(staySignedIn, forKey: Key.staySignedIn) }
+    }
+
     @Published private(set) var isLoggingIn = false
     @Published private(set) var loginError: String?
 
@@ -199,6 +205,16 @@ final class AppState: ObservableObject {
     @Published private(set) var liveQueue: [CatalogItem] = []
     @Published private(set) var liveQueueTitle = "All live"
 
+    // Session restore
+    /// True while a saved sign-in is being checked against the provider, so the
+    /// login form doesn't flash on every launch.
+    @Published private(set) var isRestoringSession = false
+    private var didAttemptRestore = false
+
+    /// When each section's listing was last fetched. Drives the age shown in
+    /// the account menu and the staleness check in `load`.
+    @Published private(set) var catalogUpdatedAt: [Section: Date] = [:]
+
     /// Filtered rows are recomputed per body pass otherwise; large panels ship
     /// tens of thousands of titles, so cache by section + folder + query.
     private var itemsCache: [String: [CatalogItem]] = [:]
@@ -216,6 +232,8 @@ final class AppState: ObservableObject {
         static let username = "username"
         static let password = "password"
         static let remember = "rememberPassword"
+        /// Cleared by Sign Out, so the saved credentials are not reused.
+        static let staySignedIn = "staySignedIn"
         static func sort(_ section: Section) -> String { "sort.\(section.rawValue)" }
     }
 
@@ -224,6 +242,7 @@ final class AppState: ObservableObject {
         username = UserDefaults.standard.string(forKey: Key.username) ?? ""
         password = UserDefaults.standard.string(forKey: Key.password) ?? ""
         rememberPassword = UserDefaults.standard.object(forKey: Key.remember) as? Bool ?? true
+        staySignedIn = UserDefaults.standard.object(forKey: Key.staySignedIn) as? Bool ?? true
 
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
@@ -255,6 +274,25 @@ final class AppState: ObservableObject {
     }
 
     // MARK: Login
+
+    /// Reuses the saved sign-in on launch. The panel has no long-lived token —
+    /// every `player_api.php` call carries the credentials — so "stay signed
+    /// in" means checking them once at startup instead of asking again.
+    func restoreSessionIfPossible() async {
+        guard !didAttemptRestore else { return }
+        didAttemptRestore = true
+
+        guard session == nil,
+              !isLoggingIn,
+              staySignedIn,
+              rememberPassword,
+              !username.trimmingCharacters(in: .whitespaces).isEmpty,
+              !password.isEmpty else { return }
+
+        isRestoringSession = true
+        defer { isRestoringSession = false }
+        await login()
+    }
 
     func login() async {
         guard !isLoggingIn else { return }
@@ -297,6 +335,7 @@ final class AppState: ObservableObject {
             } else {
                 defaults.removeObject(forKey: Key.password)
             }
+            staySignedIn = rememberPassword
 
             // Fresh catalog for the new session.
             section = .live
@@ -306,6 +345,7 @@ final class AppState: ObservableObject {
             categories = [:]
             catalog = [:]
             errors = [:]
+            catalogUpdatedAt = [:]
 
             await load(.live)
         } catch {
@@ -325,9 +365,16 @@ final class AppState: ObservableObject {
         categoryCounts = [:]
         categories = [:]
         catalog = [:]
+        catalogUpdatedAt = [:]
         loading = []
         errors = [:]
         itemsCache.removeAll()
+
+        // Signing out means the next launch asks again.
+        staySignedIn = false
+        defaults.removeObject(forKey: Key.password)
+
+        CatalogCache.clear()
         Task { await ArtworkLoader.shared.clear() }
     }
 
@@ -481,6 +528,14 @@ final class AppState: ObservableObject {
         guard !loading.contains(section) else { return }
         if !force, catalog[section] != nil { return }
 
+        // First visit in this run: put the saved listing on screen straight
+        // away. It is only refetched once it ages past the section's lifetime,
+        // which keeps a relaunch from pulling ~22 MB of listings again.
+        if !force, catalog[section] == nil, let savedAt = restoreCatalog(section),
+           Date().timeIntervalSince(savedAt) < catalogLifetime(section) {
+            return
+        }
+
         loading.insert(section)
         errors[section] = nil
         defer { loading.remove(section) }
@@ -574,6 +629,19 @@ final class AppState: ObservableObject {
             categories[section] = filled
             categoryCounts[section] = counts
 
+            let fetchedAt = Date()
+            catalogUpdatedAt[section] = fetchedAt
+            CatalogCache.save(
+                CatalogSnapshot(
+                    account: catalogAccount,
+                    savedAt: fetchedAt,
+                    categories: filled,
+                    counts: counts,
+                    items: catalog[section] ?? []
+                ),
+                for: section
+            )
+
             // A folder can disappear after a reload; don't strand the user in it.
             if case .category(let id) = categorySelection[section],
                !filled.contains(where: { $0.id == id }) {
@@ -582,8 +650,41 @@ final class AppState: ObservableObject {
 
             itemsCache.removeAll()
         } catch {
-            errors[section] = message(for: error)
+            // A saved listing is still usable (playback goes straight to the
+            // panel), so only report the failure when there is nothing to show.
+            if catalog[section] == nil {
+                errors[section] = message(for: error)
+            }
         }
+    }
+
+    // MARK: Catalog cache
+
+    /// Server + account the cached rows belong to.
+    private var catalogAccount: String {
+        let host = server.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "\(host)|\(user)"
+    }
+
+    /// How long a saved listing stays current. Live lists churn as matches come
+    /// and go; a VOD catalog changes slowly, so it can live for a day.
+    private func catalogLifetime(_ section: Section) -> TimeInterval {
+        switch section {
+        case .live: return 6 * 60 * 60
+        case .movies, .series: return 24 * 60 * 60
+        }
+    }
+
+    /// Loads a section's disk copy into memory and returns when it was written.
+    private func restoreCatalog(_ section: Section) -> Date? {
+        guard let snapshot = CatalogCache.load(section, account: catalogAccount) else { return nil }
+        catalog[section] = snapshot.items
+        categories[section] = snapshot.categories
+        categoryCounts[section] = snapshot.counts
+        catalogUpdatedAt[section] = snapshot.savedAt
+        itemsCache.removeAll()
+        return snapshot.savedAt
     }
 
     // MARK: Queries

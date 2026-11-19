@@ -53,6 +53,17 @@ Enter the same details you use in any other IPTV app:
 The green dot in the sidebar means the panel accepted the login; the expiry
 date and connection count come from the panel's `user_info`.
 
+### Staying signed in
+
+The saved sign-in is reused on the next launch: the app checks it once with the
+panel and goes straight to the catalog, so the form only appears when there is
+no saved password. "Sign in automatically" in the account menu turns this off
+for the next launch; **Sign Out** turns it off immediately and deletes the saved
+password, so the next launch asks again.
+
+The panel has no session token — every `player_api.php` call carries the
+credentials — so this is the closest thing to a persistent login.
+
 ## Test without a provider
 
 `mock/server.py` is a self-contained Xtream panel with 24 live channels,
@@ -71,7 +82,12 @@ seasons/episodes, and playback of live and VOD streams.
 ## What it does
 
 - **Login** against `player_api.php`, with clear errors for bad credentials,
-  unreachable hosts and timeouts.
+  unreachable hosts and timeouts. The saved sign-in is reused on later launches
+  until you sign out.
+- **Cached catalogs**: Live, Movies and Series are stored on disk, so a relaunch
+  shows the folders immediately instead of downloading ~22 MB of listings.
+- **Live preview you control**: autoplay can be switched off, and the preview
+  stops while the app is hidden or minimised.
 - **Live TV / Movies / Series** loaded from the panel, each with its categories.
 - **Live browser**: the right pane is an inline preview of the selected channel
   plus the channel list of the folder picked in the sidebar. Click the
@@ -220,6 +236,34 @@ when you leave the listing or start playback (the panel's single connection
 belongs to the stream). Listings are capped at 2,000 lookups; anything left
 keeps its title-derived year or sorts last.
 
+## Catalog cache and refresh
+
+The provider's list endpoints are large — `get_live_streams` returns ~4.1 MB,
+`get_vod_streams` ~6.8 MB and `get_series` ~11.2 MB — and they don't change
+minute to minute. Each section is therefore kept in Application Support and
+restored on launch instead of being fetched again:
+
+```
+~/Library/Application Support/XtreamPlayer/catalog-live.json
+~/Library/Application Support/XtreamPlayer/catalog-movies.json
+~/Library/Application Support/XtreamPlayer/catalog-series.json
+```
+
+A section is refetched only when it is older than its lifetime, when you press
+Refresh (⌘R) or Reload Section, or when you sign in to a different account:
+
+| Section | Saved copy is reused for |
+|---|---|
+| Live TV | 6 hours (channels come and go with the schedule) |
+| Movies | 24 hours |
+| Series | 24 hours |
+
+The age is shown in the account menu (`Lists: Live 2 h ago · Movies 1 d ago`).
+A failed refresh never wipes what is on screen: the saved rows stay usable, and
+the error only replaces the grid when there is no saved copy at all. The cache
+is keyed by server + username, so switching accounts can't show another
+provider's rows, and Sign Out deletes the files.
+
 ## Artwork cache
 
 The app caches poster/artwork in an in-memory NSCache with a 512 MB on-disk
@@ -230,9 +274,9 @@ spaces/non-ASCII are percent‑encoded tolerant. The cache lives at:
 ~/Library/Application Support/XtreamPlayer/
 ```
 
-The same folder holds `library.json` (favorites, resume points) and
-`movie-years.json` (cached release years); sort choices live in
-`UserDefaults` under `sort.movies` / `sort.series`.
+The same folder holds `library.json` (favorites, resume points), the
+`catalog-*.json` listings and `movie-years.json` (cached release years); sort
+choices live in `UserDefaults` under `sort.movies` / `sort.series`.
 
 To clear everything (e.g. to force a fresh download):
 
@@ -247,13 +291,29 @@ The cache also stores the `library.json` favorites and resume progress.
 Stored in this app's `UserDefaults` (`~/Library/Preferences/com.tariq.XtreamPlayer.plist`)
 as plain text, only when "Remember credentials" is checked. For a local tool
 that's usually acceptable; a Keychain-backed store is the obvious improvement
-before sharing the app.
+before sharing the app. **Sign Out** removes the password and turns off automatic
+sign-in; the server and username stay so the form is prefilled.
 
 Clearing them:
 
 ```bash
 defaults delete com.tariq.XtreamPlayer
 ```
+
+## Data use
+
+Playback is what costs data, and a live preview is a full stream. Two controls
+keep that in check:
+
+- **Auto-play live preview** (account menu) — when off, Live shows the channel
+  logo and a **Play preview** button instead of opening a stream on arrival.
+- The preview also stops whenever the app is hidden (`⌘H`) or its window is
+  minimised, and resumes when it comes back.
+
+Everything else is small by comparison: the listings are fetched at most once
+per lifetime (above), artwork is cached on disk and never downloaded twice, and
+a `get_vod_info` year lookup is ~2.6 KB per movie (only for the movies in view,
+and only once — answers are cached).
 
 ## Notes
 

@@ -49,16 +49,55 @@ struct RootView: View {
         ZStack {
             Theme.background
 
-            if state.session == nil {
-                LoginView()
+            if state.session != nil {
+                MainView()
+                    .transition(.opacity)
+            } else if state.isRestoringSession {
+                RestoringView()
                     .transition(.opacity)
             } else {
-                MainView()
+                LoginView()
                     .transition(.opacity)
             }
         }
         .frame(minWidth: 960, minHeight: 620)
         .preferredColorScheme(.dark)
         .animation(.easeInOut(duration: 0.22), value: state.session == nil)
+        // Saved credentials are checked once per launch; Sign Out turns this
+        // off, so the form still appears when the user asks for it.
+        .task { await state.restoreSessionIfPossible() }
+    }
+}
+
+/// Shown while the saved sign-in is checked, so the login form doesn't flash.
+private struct RestoringView: View {
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        VStack(spacing: 18) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Theme.accentGradient)
+                    .frame(width: 60, height: 60)
+                    .shadow(color: Theme.accent.opacity(0.45), radius: 18, y: 6)
+                Image(systemName: "play.tv.fill")
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+
+            VStack(spacing: 6) {
+                Text("Xtream Player")
+                    .font(.system(size: 20, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Theme.textPrimary)
+                Text(state.username.isEmpty ? "Signing in…" : "Signing in as \(state.username)…")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+            }
+
+            ProgressView()
+                .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.background)
     }
 }
