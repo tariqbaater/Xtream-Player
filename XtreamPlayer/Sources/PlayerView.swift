@@ -18,6 +18,11 @@ struct PlayerView: View {
     @State private var season: Int?
     @State private var scrubbing = false
     @State private var scrubPosition: Double = 0
+    /// Set when the viewer cancels the "Up Next" offer for this episode.
+    @State private var upNextDismissed = false
+    /// Guards against starting the same next episode twice (clicking Play Now
+    /// just as the stream ends).
+    @State private var advancedToNext = false
     @State private var meta: MediaInfo?
     @State private var metaLoading = false
 
@@ -34,13 +39,16 @@ struct PlayerView: View {
     init(item: PlayerItem, onClose: @escaping () -> Void) {
         self.item = item
         self.onClose = onClose
-        // Live channels are MPEG-TS over HLS, and the 4K tier is HEVC-in-TS,
-        // which AVFoundation plays as audio only. libVLC decodes every codec the
-        // panels serve, so live always goes through it.
+        // Every stream in the full player goes through VLCKit. The custom
+        // transport is the only one with episode stepping, and AVKit's floating
+        // bar (what MP4/MOV VOD used to get) has no concept of "next episode".
+        // libVLC also decodes every container and codec the panels serve,
+        // including the HEVC-in-TS 4K live tier that AVFoundation renders as
+        // audio only.
         _model = StateObject(wrappedValue: PlayerModel(
             url: item.url,
             startAt: item.startAt,
-            preferredEngine: item.kind == .live ? .vlc : nil
+            preferredEngine: .vlc
         ))
     }
 
@@ -53,7 +61,10 @@ struct PlayerView: View {
             switch model.engine {
             case .av:
                 if let player = model.avPlayer {
-                    AVPlayerSurface(player: player, showsControls: !isLiveItem)
+                    // Keep AVKit's QuickTime-style bar out of the player even if
+                    // this engine is ever selected again; the app's transport
+                    // below is the single source of controls.
+                    AVPlayerSurface(player: player, showsControls: false)
                 }
             case .vlc:
                 if let player = model.vlcPlayer {
@@ -81,6 +92,10 @@ struct PlayerView: View {
                 }
             }
 
+            if shouldOfferUpNext, let next = nextEpisode {
+                upNextOverlay(next)
+            }
+
             if showInfo {
                 infoOverlay
             }
@@ -96,10 +111,15 @@ struct PlayerView: View {
             model.stop()
             stopChromeTracking()
         }
+        .onChange(of: model.didFinish) { _, finished in
+            guard finished, !upNextDismissed, let next = nextEpisode else { return }
+            playNext(next)
+        }
         .onExitCommand(perform: onClose)
         .animation(.easeInOut(duration: 0.2), value: showEpisodes)
         .animation(.easeInOut(duration: 0.2), value: showChannels)
         .animation(.easeInOut(duration: 0.16), value: showInfo)
+        .animation(.easeInOut(duration: 0.22), value: shouldOfferUpNext)
     }
 
     /// Everything that floats over the video, grouped so it can fade as a unit.
@@ -112,7 +132,7 @@ struct PlayerView: View {
                 errorCard(error)
             }
             Spacer()
-            if model.error == nil, model.engine == .vlc || isLiveItem {
+            if model.error == nil {
                 transportBar
                     .trackingChromePointer($pointerInChrome, lastActivity: $lastActivity)
             }
@@ -550,6 +570,119 @@ struct PlayerView: View {
             seriesID: item.seriesID,
             artwork: item.artwork
         )
+    }
+
+    /// Switch to the offered episode once, whether the countdown ran out or
+    /// the viewer pressed **Play Now**.
+    private func playNext(_ episode: Episode) {
+        guard !advancedToNext else { return }
+        advancedToNext = true
+        play(episode)
+    }
+
+    // MARK: Up next
+
+    /// Seconds left in the current stream, or infinity while its length is
+    /// still unknown (some live-ish VOD streams never report one).
+    private var remainingTime: Double {
+        guard model.duration > 1 else { return .infinity }
+        return max(0, model.duration - model.position)
+    }
+
+    private var upNextCountdown: Int {
+        Int(ceil(remainingTime))
+    }
+
+    /// Offered for the final 25 seconds of an episode. Cancelling hides it and
+    /// disables the automatic switch for this episode only.
+    private var shouldOfferUpNext: Bool {
+        isSeriesEpisode
+            && nextEpisode != nil
+            && !upNextDismissed
+            && model.error == nil
+            && model.duration > 1
+            && model.position > 0
+            && remainingTime <= 25
+    }
+
+    private func upNextOverlay(_ episode: Episode) -> some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                upNextCard(episode)
+            }
+        }
+        .padding(.leading, 22)
+        .padding(.trailing, 22 + trailingPanelWidth)
+        .padding(.bottom, 96)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func upNextCard(_ episode: Episode) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Image(systemName: "forward.end.fill")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(Theme.accentSoft)
+                Text("UP NEXT")
+                    .font(.system(size: 9, weight: .heavy))
+                    .tracking(0.8)
+                    .foregroundStyle(Theme.accentSoft)
+                Spacer()
+                Text(upNextCountdown > 0 ? "Playing in \(upNextCountdown)s" : "Starting…")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(episode.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text("S\(episode.season) · E\(episode.episodeNum)")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    playNext(episode)
+                } label: {
+                    Text("Play Now")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Theme.accentGradient, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Play the next episode now")
+
+                Button {
+                    upNextDismissed = true
+                } label: {
+                    Text("Cancel")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.white.opacity(0.12), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Stay on this episode")
+            }
+        }
+        .padding(14)
+        .frame(width: 300, alignment: .leading)
+        .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(.white.opacity(0.14))
+        )
+        .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
     }
 
     // MARK: Details

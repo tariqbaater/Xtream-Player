@@ -129,9 +129,12 @@ seasons/episodes, and playback of live and VOD streams.
 - **Sorting** for Movies and Series: provider order, name, provider rating,
   release year, or recently added. Applied per section and remembered.
 - **Series detail** with season picker and episode list.
-- **Dual-engine playback**: AVFoundation for MP4/MOV, VLCKit for live and for
-  MKV/TS/AVI, with skip ±10 s, previous/next episode or channel, mute and full
-  screen. `Esc` or the close button returns to the grid.
+- **One player for every stream**: VLCKit backs live, movies and episodes, so
+  the same transport always applies — skip ±10 s, previous/next episode or
+  channel, mute and full screen. `Esc` or the close button returns to the grid.
+- **Up Next**: in the last 25 seconds of an episode, a card offers the following
+  episode with a countdown, **Play Now** and **Cancel**. It switches over
+  automatically when the episode ends unless cancelled.
 - **Details panel** (ⓘ) with artwork, year, rating, genres, plot, cast, director,
   release date and stream URL from the panel's VOD/series metadata. Available in
   the player and, on a movie/series card, before committing to playback.
@@ -199,25 +202,24 @@ http://host:port/series/{user}/{pass}/{episode_id}.{ext}
 Decoding is deliberately lenient: IDs, ratings and numbers arrive as either
 strings or integers depending on the panel.
 
-## Playback engines
+## Playback engine
 
-Two engines are chosen per stream:
+The full player uses VLCKit for every stream — live, movies and episodes.
 
-| Engine | Used for | Controls |
-|---|---|---|
-| **AVFoundation** | MP4/MOV VOD | AVKit's floating bar: scrub, PiP, full screen |
-| **VLCKit** | Live channels, MKV, MPEG-TS, AVI | Custom transport bar |
+It used to pick AVFoundation for MP4/MOV VOD because AVKit supplied native
+controls. That also meant QuickTime's floating bar appeared for some titles and
+had no idea about episodes, so "next episode" was unreachable until the user
+went back to the series list. VLCKit decodes every container and codec the
+panels serve, so the full player now always uses it and keeps one control bar.
 
-Live always uses VLCKit even though panels serve it as HLS: the 4K tier is
-HEVC in MPEG-TS, which AVFoundation happily plays the audio of while rendering
-no video. libVLC decodes H.264 and HEVC alike, and the custom transport bar
-already covers what live needs (pause, mute, previous/next channel, full
-screen), so the engine choice costs nothing.
-
-The VLC transport bar adds what libVLC does not provide when it draws into a
+The custom transport adds what libVLC does not provide when it draws into a
 plain `NSView`: previous/next episode (`backward.end` / `forward.end`), −10 s and
 +10 s skip, play/pause, a scrub bar with elapsed/total time, full screen, mute,
 and a `LIVE` badge for streams with no duration.
+
+In the final 25 seconds of an episode the player offers the next one. The card
+shows a countdown and switches when the episode ends; **Cancel** stays put, and
+**Play Now** switches immediately.
 
 The ⓘ button in the top-right opens a details panel with the provider's metadata
 for the title: artwork, year, ★ rating, duration, genres, plot, cast, director,

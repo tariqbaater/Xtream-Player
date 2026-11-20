@@ -9,8 +9,8 @@
 #   build/XtreamPlayer.app   the bundle
 #   build/XtreamPlayer.dmg   installer (app + Applications shortcut)
 #
-# Playback uses AVFoundation for HLS/MP4 and the bundled VLCKit framework for
-# MKV/MPEG-TS and everything else IPTV panels serve.
+# Playback uses the bundled VLCKit framework for every stream, so the app's
+# transport (episode stepping, skip, mute, full screen) is always the one shown.
 set -euo pipefail
 cd "$(dirname "$0")"
 

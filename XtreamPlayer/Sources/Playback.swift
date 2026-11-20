@@ -6,10 +6,11 @@ import VLCKit
 
 /// Which engine is driving playback.
 ///
-/// AVFoundation is preferred whenever it can handle the container: it gives
-/// native transport controls, picture-in-picture and full-screen. VLCKit covers
-/// everything else (MKV, MPEG-TS, AVI, …), which is what most IPTV panels serve
-/// for movies and series.
+/// The full player always requests `.vlc` so its custom transport — including
+/// previous/next episode — is available for every container. AVFoundation
+/// remains an option for callers that don't pass an engine; `PlayerEnginePicker`
+/// then falls back to AV for MP4/MOV and VLCKit for everything else (MKV,
+/// MPEG-TS, AVI, …), which is what most IPTV panels serve for movies and series.
 enum PlaybackEngine {
     case av
     case vlc
@@ -41,6 +42,9 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     @Published var duration: Double = 0
     @Published var isPlaying: Bool = false
     @Published var isMuted: Bool = false
+    /// Set once the stream reaches its natural end, so the player can offer the
+    /// next episode. Not set by an explicit `stop()`.
+    @Published var didFinish: Bool = false
 
     var onProgress: ((Double, Double) -> Void)?
 
@@ -145,6 +149,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             let duration = self.avPlayer?.currentItem?.duration.seconds ?? self.lastDuration
             self.isPlaying = false
             self.onProgress?(duration.isFinite ? duration : self.lastPosition, duration)
+            self.didFinish = true
         }
     }
 
@@ -172,6 +177,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 if player.state == .ended {
                     self.onProgress?(self.lastDuration > 1 ? self.lastDuration : self.lastPosition,
                                      self.lastDuration)
+                    self.didFinish = true
                 }
             case .error:
                 self.error = "VLC couldn't open this stream. It may be offline, or the provider may already be using this connection."
@@ -229,6 +235,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func start() {
         error = nil
+        didFinish = false
         stopped = false
 
         switch engine {
@@ -282,6 +289,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// so a switch between AV and VLC gets a fresh model instead.
     func load(url: URL) {
         error = nil
+        didFinish = false
         pendingResume = nil
         resumeAttempts = 0
         position = 0
