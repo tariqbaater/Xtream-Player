@@ -117,6 +117,11 @@ seasons/episodes, and playback of live and VOD streams.
 - **Details panel** (ⓘ) with artwork, year, rating, genres, plot, cast, director,
   release date and stream URL from the panel's VOD/series metadata. Available in
   the player and, on a movie/series card, before committing to playback.
+- **Trailers**: where the provider supplies a `youtube_trailer`, the details
+  panel offers a **Trailer** button that plays it in a popup (with an "Open in
+  YouTube" fallback). Series trailers arrive with the listing; movie trailers
+  come from the same `get_vod_info` request as the details. A playing stream is
+  paused while the trailer is open.
 - **Session panel** with expiry, max connections and "Sign out".
 - **Favorites**: star overlay on any channel/movie/poster; click to star/unstar.
   Favorites appear as a sidebar row and folder card, and are persisted in

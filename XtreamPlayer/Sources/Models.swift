@@ -192,6 +192,8 @@ struct SeriesItem: Decodable, Identifiable, Hashable {
     let episodeRunTime: String?
     let releaseDate: String?
     let lastModified: String?
+    /// YouTube id, often with a search-result tail the tidy-up strips.
+    let youtubeTrailer: String?
 
     enum CodingKeys: String, CodingKey {
         case id = "series_id"
@@ -201,6 +203,7 @@ struct SeriesItem: Decodable, Identifiable, Hashable {
         case episodeRunTime = "episode_run_time"
         case releaseDate
         case lastModified = "last_modified"
+        case youtubeTrailer = "youtube_trailer"
     }
 
     init(from decoder: Decoder) throws {
@@ -216,6 +219,7 @@ struct SeriesItem: Decodable, Identifiable, Hashable {
         episodeRunTime = c.flexString(.episodeRunTime)
         releaseDate = c.flexString(.releaseDate)
         lastModified = c.flexString(.lastModified)
+        youtubeTrailer = c.flexString(.youtubeTrailer)
     }
 }
 
@@ -230,11 +234,13 @@ struct SeriesMeta: Decodable {
     let releaseDate: String?
     let rating: String?
     let backdropPath: String?
+    let youtubeTrailer: String?
 
     enum CodingKeys: String, CodingKey {
         case name, cover, plot, cast, genre, rating
         case releaseDate = "releaseDate"
         case backdropPath = "backdrop_path"
+        case youtubeTrailer = "youtube_trailer"
     }
 
     init(from decoder: Decoder) throws {
@@ -247,6 +253,7 @@ struct SeriesMeta: Decodable {
         releaseDate = c.flexString(.releaseDate)
         rating = c.flexString(.rating)
         backdropPath = c.flexString(.backdropPath)
+        youtubeTrailer = c.flexString(.youtubeTrailer)
     }
 }
 
@@ -332,6 +339,7 @@ struct MovieMeta: Decodable {
     let rating: String?
     let duration: String?
     let poster: String?
+    let youtubeTrailer: String?
 
     enum CodingKeys: String, CodingKey {
         case name, plot, cast, director, genre, year, rating, duration
@@ -340,6 +348,7 @@ struct MovieMeta: Decodable {
         case released = "releasedate"
         case releaseDateCamel = "releaseDate"
         case backdrop = "backdrop_path"
+        case youtubeTrailer = "youtube_trailer"
     }
 
     init(from decoder: Decoder) throws {
@@ -352,6 +361,7 @@ struct MovieMeta: Decodable {
         year = c.flexString(.year)
         rating = c.flexString(.rating)
         duration = c.flexString(.duration)
+        youtubeTrailer = c.flexString(.youtubeTrailer)
         let primaryPoster = c.flexString(.poster) ?? c.flexString(.coverBig)
         releaseDate = c.flexString(.released) ?? c.flexString(.releaseDateCamel)
         // `backdrop_path` is a string on some panels and an array on others.

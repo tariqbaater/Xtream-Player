@@ -25,6 +25,8 @@ struct CatalogItem: Identifiable, Hashable, Codable {
     var year: Int? = nil
     /// Provider "added"/"last modified" stamp, for recently-added ordering.
     var addedAt: TimeInterval? = nil
+    /// YouTube trailer id, when the listing endpoint shipped one (series do).
+    var trailerID: String? = nil
 }
 
 // MARK: - Sorting
@@ -597,7 +599,8 @@ final class AppState: ObservableObject {
                         ext: "mp4",
                         rating: Self.ratingValue(series.rating),
                         year: Self.year(in: series.releaseDate),
-                        addedAt: Self.timestamp(series.lastModified)
+                        addedAt: Self.timestamp(series.lastModified),
+                        trailerID: Trailer.videoID(from: series.youtubeTrailer)
                     )
                 }
             }
@@ -1176,6 +1179,13 @@ final class AppState: ObservableObject {
     func movieDetail(id: String) async throws -> MovieDetail {
         guard let api = session?.api else { throw APIError.auth("You're not signed in.") }
         return try await api.movieInfo(id: id)
+    }
+
+    /// Trailer id the listing already carries. Series ship one in `get_series`;
+    /// movies only in `get_vod_info`.
+    func catalogTrailerID(for kind: CatalogItem.Kind, itemID: String) -> String? {
+        let section: Section = kind == .series ? .series : .movies
+        return catalog[section]?.first { $0.id == itemID }?.trailerID
     }
 
     // MARK: Helpers

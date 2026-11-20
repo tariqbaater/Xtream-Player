@@ -15,6 +15,8 @@ struct MediaInfo {
     var rating: String?
     var duration: String?
     var poster: URL?
+    /// YouTube id for a trailer, when the panel shipped one.
+    var trailerID: String?
 
     init() {}
 
@@ -28,6 +30,7 @@ struct MediaInfo {
         year = Self.year(from: series?.releaseDate)
         duration = episode?.info?.duration?.nonEmpty
         poster = (series?.cover ?? series?.backdropPath).flatMap(URL.init(string:)) ?? fallbackArtwork
+        trailerID = Trailer.videoID(from: series?.youtubeTrailer)
     }
 
     init(movie: MovieMeta?, fallbackArtwork: URL?) {
@@ -40,6 +43,7 @@ struct MediaInfo {
         year = movie?.year?.nonEmpty ?? Self.year(from: movie?.releaseDate)
         duration = movie?.duration?.nonEmpty
         poster = movie?.poster.flatMap(URL.init(string:)) ?? fallbackArtwork
+        trailerID = Trailer.videoID(from: movie?.youtubeTrailer)
     }
 
     private static func year(from date: String?) -> String? {
@@ -60,6 +64,11 @@ struct MediaInfoCard: View {
     /// Shown when the panel sent no runtime and playback knows the real length.
     var durationFallback: String?
     var posterPlaceholderSymbol = "film"
+    /// Told when the trailer opens and closes, so a playing stream can pause
+    /// rather than download alongside it.
+    var onTrailerVisibilityChange: ((Bool) -> Void)?
+
+    @State private var trailerOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -106,6 +115,11 @@ struct MediaInfoCard: View {
                             .foregroundStyle(Theme.accentSoft)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+
+                    if let trailerID = info?.trailerID {
+                        trailerButton(id: trailerID)
+                            .padding(.top, 2)
+                    }
                 }
 
                 Spacer(minLength: 0)
@@ -142,6 +156,31 @@ struct MediaInfoCard: View {
             if let streamURL {
                 detailRow("Stream", streamURL.absoluteString, monospaced: true)
             }
+        }
+    }
+
+    private func trailerButton(id: String) -> some View {
+        Button {
+            onTrailerVisibilityChange?(true)
+            trailerOpen = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "play.rectangle.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                Text("Trailer")
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            .foregroundStyle(.white.opacity(0.9))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(.white.opacity(0.12), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.14)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Watch the trailer")
+        .sheet(isPresented: $trailerOpen, onDismiss: { onTrailerVisibilityChange?(false) }) {
+            TrailerSheet(videoID: id, title: title)
         }
     }
 
@@ -304,6 +343,15 @@ struct MediaInfoSheet: View {
     private func load() async {
         isLoading = true
         defer { isLoading = false }
+
+        // The series listing already carries the trailer, so it can be offered
+        // while the detail request is still in flight.
+        var seeded = MediaInfo()
+        if target.kind != .live {
+            seeded.trailerID = state.catalogTrailerID(for: target.kind, itemID: target.itemID)
+        }
+        if seeded.trailerID != nil { info = seeded }
+
         do {
             switch target.kind {
             case .movie:
@@ -317,7 +365,7 @@ struct MediaInfoSheet: View {
             }
         } catch let failure {
             error = state.message(for: failure)
-            info = MediaInfo()
+            info = seeded
         }
     }
 }

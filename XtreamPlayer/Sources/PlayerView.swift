@@ -590,7 +590,12 @@ struct PlayerView: View {
                         isLoading: metaLoading || (isSeriesEpisode && seriesLoading),
                         streamURL: item.url,
                         isLive: isLiveItem,
-                        durationFallback: isLiveItem ? nil : timeLabel(model.duration)
+                        durationFallback: isLiveItem ? nil : timeLabel(model.duration),
+                        onTrailerVisibilityChange: { visible in
+                            // Two streams at once is wasteful; the viewer can
+                            // resume with the play button after the trailer.
+                            if visible, model.isPlaying { model.togglePlayPause() }
+                        }
                     )
                     .padding(16)
                 }
