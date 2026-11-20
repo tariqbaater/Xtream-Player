@@ -18,6 +18,24 @@ cd XtreamPlayer
 `build.sh` compiles `Sources/*.swift`, assembles `build/XtreamPlayer.app`,
 ad-hoc signs it, and launches it. Use `./build.sh --no-launch` to build only.
 
+It also writes a drag-to-Applications installer:
+
+```
+build/XtreamPlayer.dmg
+```
+
+Open the DMG and drag **XtreamPlayer** onto **Applications**. The app icon comes
+from `Assets/AppIcon.png` (1024 px); `build.sh` converts it to `AppIcon.icns`
+with `sips` and `iconutil`, both part of macOS. `Tools/make-icon.swift` redraws
+the PNG if it is ever missing, so the icon is reproducible without an image
+editor.
+
+Because the app is ad-hoc signed rather than notarised, macOS may refuse the
+first launch *on another Mac*: Control-click (or right-click) the app and choose
+**Open**, or clear the download flag with
+`xattr -dr com.apple.quarantine /Applications/XtreamPlayer.app`. Built and run
+locally, no prompt appears.
+
 Requirements: macOS 14+, Command Line Tools (`xcode-select --install`). No Xcode.
 
 ### VLCKit (required)

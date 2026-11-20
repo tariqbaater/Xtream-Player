@@ -1,9 +1,13 @@
 #!/bin/bash
 # Builds XtreamPlayer.app with the Command Line Tools only (no Xcode),
-# ad-hoc signs it, and launches it.
+# ad-hoc signs it, wraps it in a drag-to-Applications DMG and launches it.
 #
 #   ./build.sh              build + launch
 #   ./build.sh --no-launch  build only
+#
+# Outputs:
+#   build/XtreamPlayer.app   the bundle
+#   build/XtreamPlayer.dmg   installer (app + Applications shortcut)
 #
 # Playback uses AVFoundation for HLS/MP4 and the bundled VLCKit framework for
 # MKV/MPEG-TS and everything else IPTV panels serve.
@@ -12,8 +16,10 @@ cd "$(dirname "$0")"
 
 APP="build/XtreamPlayer.app"
 BIN="$APP/Contents/MacOS/XtreamPlayer"
+DMG="build/XtreamPlayer.dmg"
 SDK="$(xcrun --show-sdk-path)"
 FRAMEWORK="Vendor/VLCKit.framework"
+ICON="Assets/AppIcon.png"
 
 if [ ! -d "$FRAMEWORK" ]; then
     echo "Missing $FRAMEWORK" >&2
@@ -43,6 +49,26 @@ swiftc -parse-as-library -O \
 
 cp Info.plist "$APP/Contents/Info.plist"
 
+# App icon. The 1024 px source is committed; render it again only if missing.
+# sips and iconutil ship with macOS, so this needs no extra tooling.
+if [ ! -f "$ICON" ]; then
+    echo "Rendering $ICON"
+    swift Tools/make-icon.swift "$ICON"
+fi
+
+ICONSET="build/AppIcon.iconset"
+rm -rf "$ICONSET"
+mkdir -p "$ICONSET"
+for spec in 16:16x16 32:16x16@2x 32:32x32 64:32x32@2x \
+            128:128x128 256:128x128@2x 256:256x256 512:256x256@2x \
+            512:512x512 1024:512x512@2x; do
+    pixels="${spec%%:*}"
+    name="${spec#*:}"
+    sips -z "$pixels" "$pixels" "$ICON" --out "$ICONSET/icon_${name}.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+rm -rf "$ICONSET"
+
 # Embed and sign the playback engine before the app itself.
 ditto "$FRAMEWORK" "$APP/Contents/Frameworks/VLCKit.framework"
 codesign --force --sign - --timestamp=none "$APP/Contents/Frameworks/VLCKit.framework"
@@ -50,6 +76,18 @@ codesign --force --sign - --timestamp=none "$APP/Contents/Frameworks/VLCKit.fram
 codesign --force --sign - --timestamp=none "$APP"
 
 echo "Built: $APP"
+
+# Drag-to-Applications disk image. The symlink is what makes the mounted image
+# an installer rather than a folder with an app in it.
+rm -rf "build/dmg" "$DMG"
+mkdir -p "build/dmg"
+ditto "$APP" "build/dmg/XtreamPlayer.app"
+ln -s /Applications "build/dmg/Applications"
+hdiutil create -quiet -volname "Xtream Player" \
+    -srcfolder "build/dmg" -ov -format UDZO "$DMG"
+rm -rf "build/dmg"
+
+echo "Built: $DMG"
 
 if [ "${1:-}" != "--no-launch" ]; then
     open "$APP"
