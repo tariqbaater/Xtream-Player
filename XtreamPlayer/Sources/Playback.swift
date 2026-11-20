@@ -42,6 +42,8 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     @Published var duration: Double = 0
     @Published var isPlaying: Bool = false
     @Published var isMuted: Bool = false
+    /// Normalised 0…1 output level. VLCKit uses 0…100 internally; AVPlayer 0…1.
+    @Published private(set) var volume: Double = 1
     /// Set once the stream reaches its natural end, so the player can offer the
     /// next episode. Not set by an explicit `stop()`.
     @Published var didFinish: Bool = false
@@ -95,6 +97,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private func configureAV() {
         guard let player = avPlayer, let item = player.currentItem else { return }
         player.allowsExternalPlayback = true
+        player.volume = Float(volume)
         observeAVItem(item)
 
         timeObserver = player.addPeriodicTimeObserver(
@@ -162,6 +165,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // Keep network streams from dying on slow starts.
         player.media?.addOption(":network-caching=1500")
         player.media?.addOption(":live-caching=1500")
+        player.audio?.volume = Int32((volume * 100).rounded())
     }
 
     func mediaPlayerStateChanged(_ aNotification: Notification) {
@@ -171,6 +175,8 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             switch player.state {
             case .playing:
                 self.isPlaying = true
+                // The audio output may only exist once playback starts.
+                self.applyVolume()
                 self.applyVLCResumeIfNeeded()
             case .paused, .stopped, .ended:
                 self.isPlaying = false
@@ -304,6 +310,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             player.replaceCurrentItem(with: item)
             observeAVItem(item)
             player.isMuted = isMuted
+            player.volume = Float(volume)
             player.play()
             isPlaying = true
         case .vlc:
@@ -314,6 +321,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             media.addOption(":live-caching=1500")
             player.media = media
             player.audio?.isMuted = isMuted
+            player.audio?.volume = Int32((volume * 100).rounded())
             player.play()
         }
     }
@@ -380,6 +388,28 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             avPlayer?.isMuted = muted
         case .vlc:
             vlcPlayer?.audio?.isMuted = muted
+        }
+    }
+
+    func setVolume(_ value: Double) {
+        volume = min(max(value, 0), 1)
+        applyVolume()
+        // Raising the level is an implicit unmute, like most desktop players.
+        if volume > 0, isMuted {
+            setMuted(false)
+        }
+    }
+
+    func adjustVolume(by delta: Double) {
+        setVolume(volume + delta)
+    }
+
+    private func applyVolume() {
+        switch engine {
+        case .av:
+            avPlayer?.volume = Float(volume)
+        case .vlc:
+            vlcPlayer?.audio?.volume = Int32((volume * 100).rounded())
         }
     }
 

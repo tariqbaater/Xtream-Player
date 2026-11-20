@@ -158,6 +158,11 @@ Keyboard shortcuts: `⌘1` Live, `⌘2` Movies, `⌘3` Series, `⌘R` reload sec
 `⌘F` focuses search. `Esc` closes the player, the details sheet or the episode
 panel.
 
+Inside the player: `Space` play/pause, `←` / `→` back or forward 10 seconds,
+`↑` / `↓` volume, `M` mute, `F` full screen. A vertical two-finger trackpad
+swipe also changes the volume, with a short on-screen HUD. The level is
+remembered between launches.
+
 ## Layout
 
 ```

@@ -29,12 +29,16 @@ struct PlayerView: View {
     /// Channels stay browsable during playback, so the panel outlives channel
     /// switches (which rebuild this view) in AppStorage.
     @AppStorage("playerChannelsOpen") private var showChannels = false
+    /// Volume survives closing the player and relaunching the app.
+    @AppStorage("playerVolume") private var savedVolume = 1.0
     /// Top bar and transport hide themselves while a stream plays untouched.
     @State private var chromeVisible = true
     @State private var lastActivity = Date()
     @State private var pointerInChrome = false
     @State private var chromeTask: Task<Void, Never>?
     @State private var mouseMonitor: Any?
+    @State private var volumeHUDVisible = false
+    @State private var volumeHUDTask: Task<Void, Never>?
 
     init(item: PlayerItem, onClose: @escaping () -> Void) {
         self.item = item
@@ -96,20 +100,28 @@ struct PlayerView: View {
                 upNextOverlay(next)
             }
 
+            if volumeHUDVisible {
+                volumeHUD
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
+
             if showInfo {
                 infoOverlay
             }
         }
         .onAppear {
             model.onProgress = recordProgress
+            model.setVolume(savedVolume)
             model.start()
             if isSeriesEpisode { Task { await loadSeries() } }
             if item.kind == .movie { Task { await loadMovieInfo() } }
             startChromeTracking()
         }
         .onDisappear {
+            savedVolume = model.volume
             model.stop()
             stopChromeTracking()
+            volumeHUDTask?.cancel()
         }
         .onChange(of: model.didFinish) { _, finished in
             guard finished, !upNextDismissed, let next = nextEpisode else { return }
@@ -167,7 +179,7 @@ struct PlayerView: View {
             matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]
         ) { event in
             noteActivity()
-            return event
+            return handlePlayerEvent(event) ? nil : event
         }
         chromeTask = Task { @MainActor in
             while !Task.isCancelled {
@@ -192,6 +204,147 @@ struct PlayerView: View {
         lastActivity = Date()
         guard !chromeVisible else { return }
         withAnimation(.easeInOut(duration: 0.2)) { chromeVisible = true }
+    }
+
+    // MARK: Keyboard and trackpad
+
+    /// Local event monitor body. Returning true means the player used the event
+    /// and it should not reach the rest of the app.
+    private func handlePlayerEvent(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .keyDown:
+            return handleKey(event)
+        case .scrollWheel:
+            return handleVolumeSwipe(event)
+        default:
+            return false
+        }
+    }
+
+    /// Don't steal keys while a sheet (trailer, details) is up. The app uses a
+    /// single window, so the key window is the player whenever it is visible.
+    private var playerHasKeyboardFocus: Bool {
+        guard let key = NSApp.keyWindow else { return false }
+        return key.sheetParent == nil && key.attachedSheet == nil
+    }
+
+    private func handleKey(_ event: NSEvent) -> Bool {
+        guard playerHasKeyboardFocus else { return false }
+        // Leave menu shortcuts and other modifier chords alone.
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+            return false
+        }
+
+        let code = event.keyCode
+        // Space, M and F are toggles; holding them down shouldn't flap.
+        if event.isARepeat, code == 49 || code == 46 || code == 3 {
+            return true
+        }
+
+        switch code {
+        case 49: // Space
+            model.togglePlayPause()
+            return true
+        case 123: // Left arrow
+            guard !isLiveItem, !showInfo else { return false }
+            model.skip(by: -10)
+            return true
+        case 124: // Right arrow
+            guard !isLiveItem, !showInfo else { return false }
+            model.skip(by: 10)
+            return true
+        case 125: // Down arrow
+            guard !showInfo else { return false }
+            adjustVolume(by: -0.05)
+            return true
+        case 126: // Up arrow
+            guard !showInfo else { return false }
+            adjustVolume(by: 0.05)
+            return true
+        case 46: // M
+            model.toggleMute()
+            flashVolumeHUD()
+            return true
+        case 3: // F
+            NSApp.keyWindow?.toggleFullScreen(nil)
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// A vertical two-finger trackpad swipe changes the volume. Standard mouse
+    /// wheels (non-precise deltas) keep their normal behaviour.
+    private func handleVolumeSwipe(_ event: NSEvent) -> Bool {
+        guard playerHasKeyboardFocus, event.hasPreciseScrollingDeltas else { return false }
+        // Panels and the details overlay have their own scroll views.
+        guard !showInfo, !showEpisodes, !(isLiveItem && showChannels) else { return false }
+        // Let momentum coast to a stop instead of running the volume away.
+        guard event.momentumPhase.isEmpty else { return false }
+
+        let dx = abs(event.scrollingDeltaX)
+        let dy = abs(event.scrollingDeltaY)
+        guard dy > dx, dy > 0 else { return false }
+
+        // Normalise so "fingers up" is always positive, even with natural
+        // scrolling enabled.
+        let physical = event.isDirectionInvertedFromDevice
+            ? -event.scrollingDeltaY
+            : event.scrollingDeltaY
+        adjustVolume(by: Double(physical) / 300)
+        return true
+    }
+
+    private func adjustVolume(by delta: Double) {
+        model.adjustVolume(by: delta)
+        flashVolumeHUD()
+    }
+
+    private func flashVolumeHUD() {
+        volumeHUDTask?.cancel()
+        withAnimation(.easeOut(duration: 0.12)) { volumeHUDVisible = true }
+        volumeHUDTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled else { return }
+            // Persist once the gesture settles rather than on every event.
+            savedVolume = model.volume
+            withAnimation(.easeOut(duration: 0.2)) { volumeHUDVisible = false }
+        }
+    }
+
+    private var volumeSymbol: String {
+        if model.isMuted || model.volume <= 0.001 { return "speaker.slash.fill" }
+        if model.volume < 0.34 { return "speaker.wave.1.fill" }
+        if model.volume < 0.67 { return "speaker.wave.2.fill" }
+        return "speaker.wave.3.fill"
+    }
+
+    private var volumeHUD: some View {
+        HStack(spacing: 10) {
+            Image(systemName: volumeSymbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 20)
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(.white.opacity(0.18))
+                    .frame(width: 120, height: 5)
+                Capsule()
+                    .fill(Theme.accent)
+                    .frame(width: max(3, 120 * model.volume), height: 5)
+            }
+
+            Text(model.isMuted ? "Muted" : "\(Int((model.volume * 100).rounded()))%")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 44, alignment: .trailing)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.black.opacity(0.78), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.12)))
+        .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
     }
 
     // MARK: Top bar
@@ -351,7 +504,7 @@ struct PlayerView: View {
                 }
 
                 if !isLiveItem {
-                    transportButton("gobackward.10", help: "Back 10 seconds") {
+                    transportButton("gobackward.10", help: "Back 10 seconds (←)") {
                         model.skip(by: -10)
                     }
                 }
@@ -367,11 +520,11 @@ struct PlayerView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help(model.isPlaying ? "Pause" : "Play")
+                .help(model.isPlaying ? "Pause (Space)" : "Play (Space)")
                 .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
 
                 if !isLiveItem {
-                    transportButton("goforward.10", help: "Forward 10 seconds") {
+                    transportButton("goforward.10", help: "Forward 10 seconds (→)") {
                         model.skip(by: 10)
                     }
                 }
@@ -421,15 +574,16 @@ struct PlayerView: View {
 
                 Spacer()
 
-                transportButton("arrow.up.left.and.arrow.down.right", help: "Full screen") {
+                transportButton("arrow.up.left.and.arrow.down.right", help: "Full screen (F)") {
                     NSApp.keyWindow?.toggleFullScreen(nil)
                 }
 
                 transportButton(
-                    model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                    help: model.isMuted ? "Unmute" : "Mute"
+                    volumeSymbol,
+                    help: model.isMuted ? "Unmute (M)" : "Mute (M)"
                 ) {
                     model.toggleMute()
+                    flashVolumeHUD()
                 }
 
                 Text(model.engine == .vlc ? "VLC" : "HLS")
