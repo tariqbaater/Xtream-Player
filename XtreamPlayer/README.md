@@ -108,9 +108,16 @@ seasons/episodes, and playback of live and VOD streams.
   stops while the app is hidden or minimised.
 - **Live TV / Movies / Series** loaded from the panel, each with its categories.
 - **Recommendation landing page**: Movies and Series open with horizontal rows —
-  Continue Watching, For You, then one row per provider folder such as Action,
-  Thriller or Horror. Picking a folder in the sidebar switches to the full
-  poster grid.
+  Continue Watching, For You, then genre rows (Action & Adventure, Comedy, Crime,
+  Drama, Fantasy, …) followed by one row per provider folder. Picking a row's
+  "See All", a genre in the sidebar or a folder switches to the full poster grid.
+- **Genres from the provider**: Series genres come from the `get_series` listing;
+  movies have no genre in the list endpoint, so a bounded background pass reads
+  `get_vod_info` six titles at a time and caches the answers per account. Rows
+  fill in as the pass progresses and resume on the next visit. Hidden folders
+  are excluded from genre rows, the sidebar and the genre grid.
+- **Collapsible sidebar sections**: chevrons beside CATEGORIES and GENRES expand
+  or collapse those lists, and the choice is remembered between launches.
 - **Category picker**: the slider button beside the sidebar's CATEGORIES header
   (or **Account → Manage Categories…**) chooses which provider folders are shown
   for Live, Movies and Series. Hidden folders also disappear from search,

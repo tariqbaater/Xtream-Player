@@ -79,6 +79,7 @@ enum SortOrder: String, CaseIterable, Identifiable {
 enum CategorySelection: Hashable {
     case all
     case category(String)
+    case genre(String)
     case favorites
     case continueWatching
     case suggested
@@ -88,6 +89,7 @@ enum CategorySelection: Hashable {
         switch self {
         case .all: return "*"
         case .category(let id): return id
+        case .genre(let key): return "genre:\(key)"
         case .favorites: return "fav"
         case .continueWatching: return "resume"
         case .suggested: return "suggested"
@@ -202,8 +204,14 @@ final class AppState: ObservableObject {
     /// Release years read from `get_vod_info`, keyed by stream id. The catalog
     /// list endpoint doesn't carry a year for movies.
     @Published private(set) var movieYears: [String: Int] = [:]
-    /// Non-nil while a movie listing is still being annotated with years.
-    @Published private(set) var yearLookup: YearLookup?
+    /// Raw genre strings from `get_vod_info`, keyed by movie id. The movie list
+    /// endpoint carries no genre, so these are filled in by a cached background
+    /// pass. Series genres come straight from the listing's `genre` field.
+    @Published private(set) var movieGenres: [String: String] = [:]
+    /// Top genres for each VOD section, rebuilt from the catalog + hidden folders.
+    @Published private(set) var genreRows: [Section: [GenreRowData]] = [:]
+    /// Non-nil while movie details are being read for genres and years.
+    @Published private(set) var metadataLookup: MetadataLookup?
 
     // Live browsing
     /// Channel shown in the right-pane preview. nil falls back to the first row.
@@ -225,6 +233,9 @@ final class AppState: ObservableObject {
     /// Filtered rows are recomputed per body pass otherwise; large panels ship
     /// tens of thousands of titles, so cache by section + folder + query.
     private var itemsCache: [String: [CatalogItem]] = [:]
+    /// Genre rows ask for filtered slices repeatedly; parsing every poster on
+    /// each body pass would be wasteful on a 20k-title catalog.
+    private var genreItemsCache: [String: [CatalogItem]] = [:]
     /// Item totals after hidden categories are removed, rebuilt when either the
     /// catalog or the hidden set changes.
     private var visibleItemCountCache: [Section: Int] = [:]
@@ -235,7 +246,8 @@ final class AppState: ObservableObject {
     private let defaults = UserDefaults.standard
     private var libraryObserver: AnyCancellable?
     private let yearsFileURL: URL
-    private var yearTask: Task<Void, Never>?
+    private var genresFileURL: URL
+    private var metadataTask: Task<Void, Never>?
 
     private enum Key {
         static let server = "server"
@@ -252,6 +264,16 @@ final class AppState: ObservableObject {
         static func legacyHiddenCategories(_ section: Section) -> String {
             "hiddenCategories.\(section.rawValue)"
         }
+    }
+
+    /// Genre lookups are account-scoped: a different panel has different ids.
+    private static func metadataFileURL(for account: String, in folder: URL) -> URL {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in account.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1_099_511_628_211
+        }
+        return folder.appendingPathComponent(String(format: "movie-genres-%016llx.json", hash))
     }
 
     /// Reads the saved show/hide choices for one account. The first time this
@@ -293,6 +315,11 @@ final class AppState: ObservableObject {
         let folder = support.appendingPathComponent("XtreamPlayer", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         yearsFileURL = folder.appendingPathComponent("movie-years.json")
+        let initialServer = UserDefaults.standard.string(forKey: Key.server) ?? ""
+        let initialUser = UserDefaults.standard.string(forKey: Key.username) ?? ""
+        let initialAccount = "\(initialServer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())|"
+            + initialUser.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        genresFileURL = Self.metadataFileURL(for: initialAccount, in: folder)
 
         var orders: [Section: SortOrder] = [:]
         for section in Section.allCases {
@@ -309,6 +336,7 @@ final class AppState: ObservableObject {
            let stored = try? JSONDecoder().decode([String: Int].self, from: data) {
             movieYears = stored
         }
+        loadMovieGenres()
 
         // Favorites and resume entries live in LibraryStore, but the sidebar,
         // folder grid and suggestions are driven by AppState — mirror changes.
@@ -395,8 +423,19 @@ final class AppState: ObservableObject {
             itemsCache.removeAll()
             visibleItemCountCache.removeAll()
             categorySettingsSection = nil
-            // Account-scoped: a different panel gets its own show/hide choices.
+            metadataTask?.cancel()
+            metadataLookup = nil
+            movieGenres = [:]
+            genreRows = [:]
+            genreItemsCache.removeAll()
+            // Account-scoped: a different panel gets its own show/hide choices
+            // and its own cached movie genre lookups.
             hiddenCategories = Self.loadHiddenCategories(for: catalogAccount)
+            genresFileURL = Self.metadataFileURL(
+                for: catalogAccount,
+                in: yearsFileURL.deletingLastPathComponent()
+            )
+            loadMovieGenres()
 
             await load(.live)
         } catch {
@@ -417,6 +456,11 @@ final class AppState: ObservableObject {
         categories = [:]
         catalog = [:]
         catalogUpdatedAt = [:]
+        metadataTask?.cancel()
+        metadataLookup = nil
+        movieGenres = [:]
+        genreRows = [:]
+        genreItemsCache.removeAll()
         loading = []
         errors = [:]
         itemsCache.removeAll()
@@ -497,6 +541,14 @@ final class AppState: ObservableObject {
         searchText = ""
     }
 
+    /// Open the full poster grid for one provider-derived genre.
+    func showGenre(_ key: String) {
+        categorySelection[section] = .genre(key)
+        itemsCache.removeAll()
+        searchText = ""
+        resetLivePreview()
+    }
+
     func selection(for section: Section) -> CategorySelection? {
         categorySelection[section]
     }
@@ -530,6 +582,9 @@ final class AppState: ObservableObject {
             return "Continue Watching"
         case .suggested:
             return "For You"
+        case .genre(let key):
+            return genreRows[section]?.first { $0.id == key }?.name
+                ?? GenreCatalog.displayName(for: key)
         }
     }
 
@@ -603,6 +658,84 @@ final class AppState: ObservableObject {
         return Array(sorted(result, for: section).prefix(limit))
     }
 
+    /// Stable genre buckets for one title. Movies read the cached detail
+    /// metadata; series already ship the genre in their listing row.
+    func genres(for item: CatalogItem, in section: Section) -> [String] {
+        var seen = Set<String>()
+        return rawGenres(for: item, in: section).compactMap { value in
+            guard let key = GenreCatalog.key(for: value), seen.insert(key).inserted else { return nil }
+            return key
+        }
+    }
+
+    private func rawGenres(for item: CatalogItem, in section: Section) -> [String] {
+        switch section {
+        case .movies:
+            return GenreCatalog.parse(movieGenres[item.id] ?? item.subtitle)
+        case .series:
+            return GenreCatalog.parse(item.subtitle)
+        case .live:
+            return []
+        }
+    }
+
+    /// Titles from one genre, with hidden provider folders removed.
+    func items(inGenre key: String, for section: Section, limit: Int = 24) -> [CatalogItem] {
+        guard section != .live else { return [] }
+        let cacheKey = "\(section.rawValue)|\(key)|\(sortOrder(for: section).rawValue)|\(limit)"
+        if let cached = genreItemsCache[cacheKey] { return cached }
+        let matches = (catalog[section] ?? []).filter { item in
+            isItemVisible(item, in: section) && genres(for: item, in: section).contains(key)
+        }
+        let result = Array(sorted(matches, for: section).prefix(limit))
+        if genreItemsCache.count > 40 { genreItemsCache.removeAll() }
+        genreItemsCache[cacheKey] = result
+        return result
+    }
+
+    func genreCount(for key: String, in section: Section) -> Int {
+        genreRows[section]?.first { $0.id == key }?.count ?? 0
+    }
+
+    func genres(for section: Section) -> [GenreRowData] {
+        genreRows[section] ?? []
+    }
+
+    /// Rebuilds the genre shelves from the current catalog. This is cheap
+    /// enough to run when a batch of movie details arrives — it only walks the
+    /// two VOD catalogs and the small hidden-folder set.
+    private func rebuildGenreRows() {
+        genreItemsCache.removeAll()
+        var next: [Section: [GenreRowData]] = [:]
+        for section in [Section.movies, .series] {
+            var counts: [String: Int] = [:]
+            var labels: [String: String] = [:]
+            for item in catalog[section] ?? [] {
+                guard isItemVisible(item, in: section) else { continue }
+                for raw in rawGenres(for: item, in: section) {
+                    guard let key = GenreCatalog.key(for: raw) else { continue }
+                    counts[key, default: 0] += 1
+                    if labels[key] == nil {
+                        labels[key] = GenreCatalog.displayName(for: key, raw: raw)
+                    }
+                }
+            }
+            // A genre with two titles is noise, especially while the movie
+            // detail pass is still working through the catalog.
+            let ranked = counts
+                .filter { $0.value >= 3 }
+                .sorted { lhs, rhs in
+                    if lhs.value != rhs.value { return lhs.value > rhs.value }
+                    return lhs.key < rhs.key
+                }
+                .prefix(10)
+            next[section] = ranked.map {
+                GenreRowData(id: $0.key, name: labels[$0.key] ?? $0.key, count: $0.value)
+            }
+        }
+        genreRows = next
+    }
+
     func clearFilters() {
         searchText = ""
         categorySelection.removeValue(forKey: section)
@@ -629,6 +762,12 @@ final class AppState: ObservableObject {
 
         loading.insert(section)
         errors[section] = nil
+        // Don't compete with a detail pass for the panel's single connection
+        // while a fresh catalog is being downloaded.
+        if section == .movies {
+            metadataTask?.cancel()
+            metadataLookup = nil
+        }
         defer { loading.remove(section) }
 
         let api = session.api
@@ -743,6 +882,7 @@ final class AppState: ObservableObject {
 
             itemsCache.removeAll()
             visibleItemCountCache.removeValue(forKey: section)
+            rebuildGenreRows()
         } catch {
             // A saved listing is still usable (playback goes straight to the
             // panel), so only report the failure when there is nothing to show.
@@ -779,6 +919,7 @@ final class AppState: ObservableObject {
         catalogUpdatedAt[section] = snapshot.savedAt
         itemsCache.removeAll()
         visibleItemCountCache.removeValue(forKey: section)
+        rebuildGenreRows()
         return snapshot.savedAt
     }
 
@@ -840,6 +981,7 @@ final class AppState: ObservableObject {
         defaults.set(hidden.sorted(), forKey: Key.hiddenCategories(section, account: catalogAccount))
         visibleItemCountCache.removeValue(forKey: section)
         itemsCache.removeAll()
+        rebuildGenreRows()
         // A folder that was open when it got hidden goes back to the overview.
         if case .category(let selected) = categorySelection[section], hidden.contains(selected) {
             categorySelection.removeValue(forKey: section)
@@ -886,6 +1028,9 @@ final class AppState: ObservableObject {
                 .filter { isItemVisible($0, in: section) && matchesQuery($0) }
         case .suggested:
             return suggestions(for: section).filter(matchesQuery)
+        case .genre(let key):
+            return items(inGenre: key, for: section, limit: Int.max)
+                .filter(matchesQuery)
         default:
             break
         }
@@ -912,7 +1057,7 @@ final class AppState: ObservableObject {
             } else {
                 result = all.filter { $0.categoryID == id && matchesQuery($0) }
             }
-        case .favorites, .continueWatching, .suggested:
+        case .favorites, .continueWatching, .suggested, .genre:
             result = []
         }
 
@@ -930,14 +1075,6 @@ final class AppState: ObservableObject {
 
     // MARK: Sorting
 
-    /// Non-nil while a movie listing is being annotated with release years.
-    struct YearLookup: Equatable {
-        var done: Int
-        var total: Int
-
-        var isComplete: Bool { done >= total }
-    }
-
     func sortOrder(for section: Section) -> SortOrder {
         sortOrders[section] ?? .provider
     }
@@ -949,7 +1086,7 @@ final class AppState: ObservableObject {
         switch categorySelection[section] {
         case .favorites, .continueWatching:
             return false
-        case .none, .all, .category, .suggested:
+        case .none, .all, .category, .genre, .suggested:
             return true
         }
     }
@@ -959,6 +1096,7 @@ final class AppState: ObservableObject {
         sortOrders[section] = order
         defaults.set(order.rawValue, forKey: Key.sort(section))
         itemsCache.removeAll()
+        genreItemsCache.removeAll()
         objectWillChange.send()
     }
 
@@ -967,12 +1105,6 @@ final class AppState: ObservableObject {
     func year(for item: CatalogItem) -> Int? {
         if item.kind == .movie, let known = movieYears[item.id] { return known }
         return item.year
-    }
-
-    /// Identity for the current listing so a `.task` can restart the year
-    /// lookup when the user changes folder, search or sort.
-    var yearLookupTrigger: String {
-        "\(section.rawValue)|\(sortOrder(for: .movies).rawValue)|\(categorySelection[.movies]?.cacheTag ?? "-")|\(searchText)"
     }
 
     private func sorted(_ items: [CatalogItem], for section: Section) -> [CatalogItem] {
@@ -1017,74 +1149,149 @@ final class AppState: ObservableObject {
         }
     }
 
-    // MARK: Movie years
+    // MARK: Movie metadata (genres + years)
 
-    /// The catalog list endpoint has no year for movies, so a year sort asks
-    /// `get_vod_info` item by item. That is slow, so it runs in the background
-    /// for the visible listing only, four at a time, and the answers are cached
-    /// on disk. Cancelled as soon as the user leaves the listing or plays
-    /// something (the panel's single connection belongs to playback).
-    func prepareMovieYears() async {
-        guard section == .movies, sortOrder(for: .movies).needsYears else {
-            yearLookup = nil
+    /// Non-nil while movie details are being read. The same `get_vod_info`
+    /// call supplies the release year used by sorting and the genre used by
+    /// the recommendation rows, so one background pass fills both caches.
+    struct MetadataLookup: Equatable {
+        var done: Int
+        var total: Int
+
+        var isComplete: Bool { done >= total }
+    }
+
+    /// Identity for the current listing so a `.task` can restart the metadata
+    /// pass when the folder, search, sort or catalog changes.
+    var movieMetadataTrigger: String {
+        let stamp = catalogUpdatedAt[.movies]?.timeIntervalSince1970 ?? 0
+        return "\(section.rawValue)|\(sortOrder(for: .movies).rawValue)|"
+            + "\(categorySelection[.movies]?.cacheTag ?? "-")|\(searchText)|\(stamp)"
+    }
+
+    /// Called from the catalog view's `.task(id:)`. The handle lets sign-out
+    /// cancel an in-flight pass, and a changed trigger replaces it cleanly.
+    func startMovieMetadataRefresh() {
+        metadataTask?.cancel()
+        guard section == .movies else {
+            metadataTask = nil
+            metadataLookup = nil
             return
         }
-        guard let api = session?.api else { yearLookup = nil; return }
+        metadataTask = Task { [weak self] in
+            await self?.prepareMovieMetadata()
+        }
+    }
 
-        let pending = items(for: .movies)
-            .map(\.id)
-            .filter { movieYears[$0] == nil }
-            .prefix(2000)
-        guard !pending.isEmpty else { yearLookup = nil; return }
+    /// The movie list endpoint has neither a year nor a genre. Reading every
+    /// title would be far too slow, so this walks a bounded slice in the
+    /// background, six at a time, and persists each answer. Repeated visits
+    /// continue where the last pass stopped; playback cancels it immediately.
+    private func prepareMovieMetadata() async {
+        guard section == .movies else { metadataLookup = nil; return }
+        guard let api = session?.api else { metadataLookup = nil; return }
+
+        let visible = (catalog[.movies] ?? []).filter { isItemVisible($0, in: .movies) }
+        let visibleIDs = visible.map(\.id)
+        var ordered: [String] = []
+        var seen = Set<String>()
+        func append(_ id: String) {
+            guard seen.insert(id).inserted else { return }
+            ordered.append(id)
+        }
+        // Year sorts need the current listing first; genre rows benefit from
+        // spreading the pass across every visible movie.
+        if sortOrder(for: .movies).needsYears {
+            for id in items(for: .movies).map(\.id) where movieYears[id] == nil { append(id) }
+        }
+        for id in visibleIDs where movieGenres[id] == nil { append(id) }
+
+        let pending = Array(ordered.prefix(2000))
+        guard !pending.isEmpty else { metadataLookup = nil; return }
 
         let total = pending.count
         var done = 0
-        var batch: [String: Int] = [:]
-        yearLookup = YearLookup(done: 0, total: total)
+        var yearBatch: [String: Int] = [:]
+        /// Empty strings are intentional: a title with no genre is marked as
+        /// checked so later passes don't keep asking the panel for it.
+        var genreBatch: [String: String] = [:]
+        metadataLookup = MetadataLookup(done: 0, total: total)
+        defer { metadataTask = nil }
 
-        await withTaskGroup(of: (String, Int?).self) { group in
-            let concurrency = 4
+        func commit() {
+            guard !yearBatch.isEmpty || !genreBatch.isEmpty else { return }
+            movieYears.merge(yearBatch) { _, new in new }
+            movieGenres.merge(genreBatch) { _, new in new }
+            yearBatch.removeAll()
+            genreBatch.removeAll()
+            itemsCache.removeAll()
+            rebuildGenreRows()
+        }
+
+        await withTaskGroup(of: (String, Int?, String).self) { group in
+            let concurrency = 6
             var iterator = pending.makeIterator()
             var inFlight = 0
             while inFlight < concurrency, let id = iterator.next() {
-                group.addTask { (id, await Self.fetchYear(api: api, id: id)) }
+                group.addTask {
+                    let detail = await Self.fetchMovieMetadata(api: api, id: id)
+                    return (id, detail.year, detail.genres)
+                }
                 inFlight += 1
             }
 
-            while inFlight > 0, let (id, year) = await group.next() {
+            while inFlight > 0, let (id, year, genres) = await group.next() {
                 inFlight -= 1
                 if Task.isCancelled { group.cancelAll(); break }
                 done += 1
-                if let year { batch[id] = year }
+                if let year { yearBatch[id] = year }
+                genreBatch[id] = genres
 
-                if batch.count >= 12 {
-                    movieYears.merge(batch) { _, new in new }
-                    batch.removeAll()
-                    itemsCache.removeAll()
-                    yearLookup = YearLookup(done: done, total: total)
+                if yearBatch.count + genreBatch.count >= 24 {
+                    commit()
+                    metadataLookup = MetadataLookup(done: done, total: total)
                 }
-                if done % 120 == 0 { saveMovieYears() }
-
+                if done % 100 == 0 {
+                    saveMovieYears()
+                    saveMovieGenres()
+                }
                 if playerItem != nil { group.cancelAll(); break }
 
                 if let next = iterator.next() {
-                    group.addTask { (next, await Self.fetchYear(api: api, id: next)) }
+                    group.addTask {
+                        let detail = await Self.fetchMovieMetadata(api: api, id: next)
+                        return (next, detail.year, detail.genres)
+                    }
                     inFlight += 1
                 }
             }
         }
 
-        if !batch.isEmpty {
-            movieYears.merge(batch) { _, new in new }
-            itemsCache.removeAll()
-        }
-        yearLookup = nil
+        commit()
+        metadataLookup = nil
         saveMovieYears()
+        saveMovieGenres()
     }
 
-    private nonisolated static func fetchYear(api: XtreamAPI, id: String) async -> Int? {
-        guard let detail = try? await api.movieInfo(id: id) else { return nil }
-        return year(in: detail.info?.year) ?? year(in: detail.info?.releaseDate)
+    private nonisolated static func fetchMovieMetadata(
+        api: XtreamAPI,
+        id: String
+    ) async -> (year: Int?, genres: String) {
+        guard let detail = try? await api.movieInfo(id: id) else { return (nil, "") }
+        let year = year(in: detail.info?.year) ?? year(in: detail.info?.releaseDate)
+        let genres = detail.info?.genre?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (year, genres)
+    }
+
+    private func loadMovieGenres() {
+        guard let data = try? Data(contentsOf: genresFileURL),
+              let stored = try? JSONDecoder().decode([String: String].self, from: data) else { return }
+        movieGenres = stored
+    }
+
+    private func saveMovieGenres() {
+        guard let data = try? JSONEncoder().encode(movieGenres) else { return }
+        try? data.write(to: genresFileURL, options: .atomic)
     }
 
     private func saveMovieYears() {
@@ -1191,6 +1398,7 @@ final class AppState: ObservableObject {
         case .none: selection = "~"
         case .all: selection = "*"
         case .category(let id): selection = id
+        case .genre(let key): selection = "genre:\(key)"
         case .favorites: selection = "fav"
         case .continueWatching: selection = "resume"
         case .suggested: selection = "suggested"

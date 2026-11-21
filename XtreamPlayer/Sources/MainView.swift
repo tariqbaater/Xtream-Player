@@ -55,6 +55,8 @@ struct MainView: View {
 
 private struct SidebarView: View {
     @EnvironmentObject private var state: AppState
+    @AppStorage("sidebarCategoriesExpanded") private var categoriesExpanded = true
+    @AppStorage("sidebarGenresExpanded") private var genresExpanded = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -64,30 +66,75 @@ private struct SidebarView: View {
             categoriesHeader
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
-                    libraryRows
+                    if categoriesExpanded {
+                        libraryRows
 
-                    Divider()
-                        .overlay(Theme.stroke)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 7)
+                        Divider()
+                            .overlay(Theme.stroke)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 7)
 
-                    selectionRow(
-                        title: "All \(state.section.shortTitle.lowercased())",
-                        icon: "square.grid.2x2.fill",
-                        selection: .all,
-                        count: state.itemCount(for: state.section)
-                    ) {
-                        state.showAllItems()
+                        selectionRow(
+                            title: "All \(state.section.shortTitle.lowercased())",
+                            icon: "square.grid.2x2.fill",
+                            selection: .all,
+                            count: state.itemCount(for: state.section)
+                        ) {
+                            state.showAllItems()
+                        }
+
+                        ForEach(state.categoryList(for: state.section)) { category in
+                            selectionRow(
+                                title: category.name,
+                                icon: nil,
+                                selection: .category(category.id),
+                                count: state.categoryCount(for: category.id, in: state.section)
+                            ) {
+                                state.openCategory(category.id)
+                            }
+                        }
                     }
 
-                    ForEach(state.categoryList(for: state.section)) { category in
-                        selectionRow(
-                            title: category.name,
-                            icon: nil,
-                            selection: .category(category.id),
-                            count: state.categoryCount(for: category.id, in: state.section)
-                        ) {
-                            state.openCategory(category.id)
+                    if !state.genres(for: state.section).isEmpty {
+                        Divider()
+                            .overlay(Theme.stroke)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 7)
+
+                        HStack(spacing: 4) {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.15)) { genresExpanded.toggle() }
+                            } label: {
+                                Image(systemName: genresExpanded ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(Theme.textTertiary)
+                                    .frame(width: 14, height: 18)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(genresExpanded ? "Collapse genres" : "Expand genres")
+                            .accessibilityLabel(genresExpanded ? "Collapse genres" : "Expand genres")
+
+                            Text("GENRES")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .tracking(1.1)
+                                .foregroundStyle(Theme.textTertiary)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 4)
+
+                        if genresExpanded {
+                            ForEach(state.genres(for: state.section)) { genre in
+                                selectionRow(
+                                    title: genre.name,
+                                    icon: genre.icon,
+                                    selection: .genre(genre.id),
+                                    count: genre.count
+                                ) {
+                                    state.showGenre(genre.id)
+                                }
+                            }
                         }
                     }
                 }
@@ -200,7 +247,20 @@ private struct SidebarView: View {
     }
 
     private var categoriesHeader: some View {
-        HStack {
+        HStack(spacing: 2) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { categoriesExpanded.toggle() }
+            } label: {
+                Image(systemName: categoriesExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(Theme.textTertiary)
+                    .frame(width: 14, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(categoriesExpanded ? "Collapse categories" : "Expand categories")
+            .accessibilityLabel(categoriesExpanded ? "Collapse categories" : "Expand categories")
+
             Text("CATEGORIES")
                 .font(.system(size: 9.5, weight: .semibold))
                 .tracking(1.1)
@@ -224,7 +284,7 @@ private struct SidebarView: View {
             .help("Choose which \(state.section.shortTitle.lowercased()) categories to show")
             .accessibilityLabel("Manage \(state.section.title) categories")
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 14)
         .padding(.top, 16)
         .padding(.bottom, 7)
     }
@@ -386,16 +446,16 @@ private struct TopBarView: View {
 
             Spacer()
 
-            if let lookup = state.yearLookup {
+            if let lookup = state.metadataLookup {
                 HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.mini)
-                    Text("Years \(lookup.done)/\(lookup.total)")
+                    Text("Genres \(lookup.done)/\(lookup.total)")
                         .font(.system(size: 10))
                         .foregroundStyle(Theme.textTertiary)
                         .monospacedDigit()
                 }
-                .help("Reading release years from your provider. Sorting settles as they arrive.")
+                .help("Reading genres and release years from your provider. Rows fill in as they arrive.")
             }
 
             if canSort {
@@ -516,7 +576,7 @@ private struct TopBarView: View {
         }
 
         switch state.selection(for: state.section) {
-        case .favorites, .continueWatching, .suggested:
+        case .favorites, .continueWatching, .suggested, .genre:
             let count = state.items(for: state.section).count
             return "\(count) item\(count == 1 ? "" : "s")"
         default:
@@ -668,10 +728,11 @@ private struct CatalogContentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
-        // Year sorting needs `get_vod_info` per movie; the task restarts when
-        // the listing, search or sort changes, and cancels when it does.
-        .task(id: state.yearLookupTrigger) {
-            await state.prepareMovieYears()
+        // Movie genres and years need `get_vod_info` per title; the bounded
+        // pass restarts when the listing, search, sort or catalog changes and
+        // is replaced (or cancelled) when the user leaves or plays something.
+        .task(id: state.movieMetadataTrigger) {
+            state.startMovieMetadataRefresh()
         }
     }
 
@@ -728,6 +789,15 @@ private struct CatalogContentView: View {
                     icon: "sparkles",
                     title: "Nothing to suggest yet",
                     message: "Favorite a few \(state.section.shortTitle.lowercased()) and picks from those folders show up here.",
+                    actionTitle: "Back to \(state.section.title)"
+                ) {
+                    state.backToCategories()
+                }
+            } else if case .genre = state.selection(for: state.section) {
+                StateView(
+                    icon: "sparkles",
+                    title: "No titles in this genre yet",
+                    message: "Genre details are still being read from your provider. Check back once the rows fill in.",
                     actionTitle: "Back to \(state.section.title)"
                 ) {
                     state.backToCategories()
@@ -831,6 +901,18 @@ private struct RecommendationFeed: View {
                             subtitle: "From the folders you starred",
                             items: picks,
                             onSeeAll: { state.showSuggested() }
+                        )
+                    }
+
+                    // Genres come from the panel's own metadata: the series
+                    // listing carries them directly, movies use a cached
+                    // get_vod_info pass. Hidden folders are already excluded.
+                    ForEach(state.genres(for: state.section)) { genre in
+                        RecommendationRow(
+                            title: genre.name,
+                            subtitle: "\(genre.count) titles",
+                            items: state.items(inGenre: genre.id, for: state.section),
+                            onSeeAll: { state.showGenre(genre.id) }
                         )
                     }
 
