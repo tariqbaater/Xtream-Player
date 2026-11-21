@@ -182,6 +182,8 @@ final class AppState: ObservableObject {
     @Published private(set) var categorySelection: [Section: CategorySelection] = [:]
     @Published private(set) var categories: [Section: [Category]] = [:]
     @Published private(set) var categoryCounts: [Section: [String: Int]] = [:]
+    /// Provider folders the user chose not to show. Persisted per section.
+    @Published private(set) var hiddenCategories: [Section: Set<String>] = [:]
     @Published private(set) var catalog: [Section: [CatalogItem]] = [:]
     @Published private(set) var loading: Set<Section> = []
     @Published private(set) var errors: [Section: String] = [:]
@@ -191,6 +193,8 @@ final class AppState: ObservableObject {
     @Published var seriesTarget: CatalogItem?
     /// Movie/series card that the user asked to inspect before playing.
     @Published var infoTarget: InfoTarget?
+    /// Section whose category settings sheet is open, or nil when it is closed.
+    @Published var categorySettingsSection: Section?
 
     // Sorting
     @Published private(set) var sortOrders: [Section: SortOrder] = [:]
@@ -220,6 +224,9 @@ final class AppState: ObservableObject {
     /// Filtered rows are recomputed per body pass otherwise; large panels ship
     /// tens of thousands of titles, so cache by section + folder + query.
     private var itemsCache: [String: [CatalogItem]] = [:]
+    /// Item totals after hidden categories are removed, rebuilt when either the
+    /// catalog or the hidden set changes.
+    private var visibleItemCountCache: [Section: Int] = [:]
 
     /// Synthetic folder for streams the panel shipped without a category.
     static let uncategorizedID = "xtream:uncategorized"
@@ -237,6 +244,7 @@ final class AppState: ObservableObject {
         /// Cleared by Sign Out, so the saved credentials are not reused.
         static let staySignedIn = "staySignedIn"
         static func sort(_ section: Section) -> String { "sort.\(section.rawValue)" }
+        static func hiddenCategories(_ section: Section) -> String { "hiddenCategories.\(section.rawValue)" }
     }
 
     init() {
@@ -260,6 +268,14 @@ final class AppState: ObservableObject {
             }
         }
         sortOrders = orders
+
+        var hidden: [Section: Set<String>] = [:]
+        for section in Section.allCases {
+            if let ids = UserDefaults.standard.stringArray(forKey: Key.hiddenCategories(section)) {
+                hidden[section] = Set(ids)
+            }
+        }
+        hiddenCategories = hidden
 
         if let data = try? Data(contentsOf: yearsFileURL),
            let stored = try? JSONDecoder().decode([String: Int].self, from: data) {
@@ -348,6 +364,9 @@ final class AppState: ObservableObject {
             catalog = [:]
             errors = [:]
             catalogUpdatedAt = [:]
+            itemsCache.removeAll()
+            visibleItemCountCache.removeAll()
+            categorySettingsSection = nil
 
             await load(.live)
         } catch {
@@ -371,6 +390,8 @@ final class AppState: ObservableObject {
         loading = []
         errors = [:]
         itemsCache.removeAll()
+        visibleItemCountCache.removeAll()
+        categorySettingsSection = nil
 
         // Signing out means the next launch asks again.
         staySignedIn = false
@@ -484,11 +505,17 @@ final class AppState: ObservableObject {
     }
 
     func favoriteCount(for section: Section) -> Int {
-        LibraryStore.shared.favoriteCount(for: section)
+        LibraryStore.shared.favorites(for: section)
+            .map(\.catalogItem)
+            .filter { isItemVisible($0, in: section) }
+            .count
     }
 
     func resumeCount(for section: Section) -> Int {
-        LibraryStore.shared.resumeEntries(for: section).count
+        LibraryStore.shared.resumeEntries(for: section)
+            .map(\.catalogItem)
+            .filter { isItemVisible($0, in: section) }
+            .count
     }
 
     func suggestionCount(for section: Section) -> Int {
@@ -500,6 +527,7 @@ final class AppState: ObservableObject {
     func suggestions(for section: Section) -> [CatalogItem] {
         let library = LibraryStore.shared
         let categories = library.favoriteCategories(for: section)
+            .filter { isCategoryVisible($0, in: section) }
         guard !categories.isEmpty else { return [] }
         let all = catalog[section] ?? []
         var picks: [CatalogItem] = []
@@ -507,6 +535,7 @@ final class AppState: ObservableObject {
         for item in all {
             guard picks.count < 60 else { break }
             guard let category = item.categoryID, categories.contains(category) else { continue }
+            guard isItemVisible(item, in: section) else { continue }
             guard !library.isFavorite(item) else { continue }
             if library.resumeEntry(kind: item.kind, itemID: item.id)?.isFinished == true { continue }
             picks.append(item)
@@ -530,6 +559,7 @@ final class AppState: ObservableObject {
     /// The recommendation feed on a section's landing page uses it to build a
     /// row per genre without disturbing the folder the user is browsing.
     func items(inCategory id: String, for section: Section, limit: Int = 24) -> [CatalogItem] {
+        guard isCategoryVisible(id, in: section) else { return [] }
         let all = catalog[section] ?? []
         let result: [CatalogItem]
         if id == Self.uncategorizedID {
@@ -671,13 +701,15 @@ final class AppState: ObservableObject {
                 for: section
             )
 
-            // A folder can disappear after a reload; don't strand the user in it.
+            // A folder can disappear after a reload, or be hidden in settings;
+            // don't strand the user in it.
             if case .category(let id) = categorySelection[section],
-               !filled.contains(where: { $0.id == id }) {
+               !filled.contains(where: { $0.id == id }) || !isCategoryVisible(id, in: section) {
                 categorySelection.removeValue(forKey: section)
             }
 
             itemsCache.removeAll()
+            visibleItemCountCache.removeValue(forKey: section)
         } catch {
             // A saved listing is still usable (playback goes straight to the
             // panel), so only report the failure when there is nothing to show.
@@ -713,13 +745,72 @@ final class AppState: ObservableObject {
         categoryCounts[section] = snapshot.counts
         catalogUpdatedAt[section] = snapshot.savedAt
         itemsCache.removeAll()
+        visibleItemCountCache.removeValue(forKey: section)
         return snapshot.savedAt
     }
 
     // MARK: Queries
 
-    func categoryList(for section: Section) -> [Category] {
+    /// Every folder the provider returned, including hidden ones. The settings
+    /// sheet needs this; the browsing UI uses `categoryList` instead.
+    func allCategories(for section: Section) -> [Category] {
         categories[section] ?? []
+    }
+
+    func categoryList(for section: Section) -> [Category] {
+        let hidden = hiddenCategories[section] ?? []
+        guard !hidden.isEmpty else { return allCategories(for: section) }
+        return allCategories(for: section).filter { !hidden.contains($0.id) }
+    }
+
+    func isCategoryVisible(_ id: String, in section: Section) -> Bool {
+        !(hiddenCategories[section]?.contains(id) ?? false)
+    }
+
+    /// Hidden folders disappear everywhere: the sidebar, the recommendation
+    /// feed, search, favorites and Continue Watching.
+    func isItemVisible(_ item: CatalogItem, in section: Section) -> Bool {
+        let hidden = hiddenCategories[section] ?? []
+        guard !hidden.isEmpty else { return true }
+        if isUncategorized(item) { return !hidden.contains(Self.uncategorizedID) }
+        guard let id = item.categoryID, !id.isEmpty, id != "0" else { return true }
+        return !hidden.contains(id)
+    }
+
+    /// Show or hide one provider folder. The choice is persisted and the sheet
+    /// updates immediately.
+    func setCategory(_ id: String, visible: Bool, in section: Section) {
+        var hidden = hiddenCategories[section] ?? []
+        if visible {
+            hidden.remove(id)
+        } else {
+            hidden.insert(id)
+        }
+        applyHiddenCategories(hidden, in: section)
+    }
+
+    func showAllCategories(in section: Section) {
+        applyHiddenCategories([], in: section)
+    }
+
+    func hideAllCategories(in section: Section) {
+        applyHiddenCategories(Set(allCategories(for: section).map(\.id)), in: section)
+    }
+
+    func hiddenCategoryCount(for section: Section) -> Int {
+        hiddenCategories[section]?.count ?? 0
+    }
+
+    private func applyHiddenCategories(_ hidden: Set<String>, in section: Section) {
+        guard hiddenCategories[section] != hidden else { return }
+        hiddenCategories[section] = hidden
+        defaults.set(hidden.sorted(), forKey: Key.hiddenCategories(section))
+        visibleItemCountCache.removeValue(forKey: section)
+        itemsCache.removeAll()
+        // A folder that was open when it got hidden goes back to the overview.
+        if case .category(let selected) = categorySelection[section], hidden.contains(selected) {
+            categorySelection.removeValue(forKey: section)
+        }
     }
 
     func isLoading(_ section: Section) -> Bool {
@@ -731,7 +822,18 @@ final class AppState: ObservableObject {
     }
 
     func itemCount(for section: Section) -> Int {
-        catalog[section]?.count ?? 0
+        if let cached = visibleItemCountCache[section] { return cached }
+        let hidden = hiddenCategories[section] ?? []
+        let count: Int
+        if hidden.isEmpty {
+            count = catalog[section]?.count ?? 0
+        } else {
+            count = (catalog[section] ?? []).reduce(0) { total, item in
+                total + (isItemVisible(item, in: section) ? 1 : 0)
+            }
+        }
+        visibleItemCountCache[section] = count
+        return count
     }
 
     func items(for section: Section) -> [CatalogItem] {
@@ -744,11 +846,11 @@ final class AppState: ObservableObject {
         case .favorites:
             return LibraryStore.shared.favorites(for: section)
                 .map(\.catalogItem)
-                .filter(matchesQuery)
+                .filter { isItemVisible($0, in: section) && matchesQuery($0) }
         case .continueWatching:
             return LibraryStore.shared.resumeEntries(for: section)
                 .map(\.catalogItem)
-                .filter(matchesQuery)
+                .filter { isItemVisible($0, in: section) && matchesQuery($0) }
         case .suggested:
             return suggestions(for: section).filter(matchesQuery)
         default:
@@ -782,9 +884,15 @@ final class AppState: ObservableObject {
         }
 
         if itemsCache.count > 12 { itemsCache.removeAll() }
-        let ordered = sorted(result, for: section)
+        let ordered = sorted(visibleOnly(result, in: section), for: section)
         itemsCache[key] = ordered
         return ordered
+    }
+
+    /// Drops titles that belong to a hidden provider folder.
+    private func visibleOnly(_ items: [CatalogItem], in section: Section) -> [CatalogItem] {
+        guard let hidden = hiddenCategories[section], !hidden.isEmpty else { return items }
+        return items.filter { isItemVisible($0, in: section) }
     }
 
     // MARK: Sorting
@@ -1006,14 +1114,14 @@ final class AppState: ObservableObject {
         case .favorites:
             return LibraryStore.shared.favorites(for: .live)
                 .map(\.catalogItem)
-                .filter(matches)
+                .filter { isItemVisible($0, in: .live) && matches($0) }
         case .category(let id):
             if id == Self.uncategorizedID {
                 return all.filter { isUncategorized($0) && matches($0) }
             }
             return all.filter { $0.categoryID == id && matches($0) }
         default:
-            return all.filter(matches)
+            return all.filter { isItemVisible($0, in: .live) && matches($0) }
         }
     }
 

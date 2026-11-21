@@ -43,6 +43,10 @@ struct MainView: View {
                 .environmentObject(state)
                 .environmentObject(LibraryStore.shared)
         }
+        .sheet(item: $state.categorySettingsSection) { section in
+            CategorySettingsView(initialSection: section)
+                .environmentObject(state)
+        }
         .animation(.easeInOut(duration: 0.18), value: state.playerItem?.id)
     }
 }
@@ -207,6 +211,18 @@ private struct SidebarView: View {
                     .font(.system(size: 9))
                     .foregroundStyle(Theme.textTertiary)
             }
+            Button {
+                state.categorySettingsSection = state.section
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Choose which \(state.section.shortTitle.lowercased()) categories to show")
+            .accessibilityLabel("Manage \(state.section.title) categories")
         }
         .padding(.horizontal, 18)
         .padding(.top, 16)
@@ -572,6 +588,7 @@ private struct TopBarView: View {
                 }
                 Divider()
             }
+            Button("Manage Categories…") { state.categorySettingsSection = state.section }
             Button("Reload Section") { state.reloadCurrentSection() }
             Toggle("Sign in automatically", isOn: $state.staySignedIn)
             Toggle("Auto-play live preview", isOn: $livePreviewAutoplay)
@@ -628,7 +645,7 @@ private struct CatalogContentView: View {
         state.section != .live
             && state.isCategoryOverview(state.section)
             && state.searchText.isEmpty
-            && !state.categoryList(for: state.section).isEmpty
+            && state.hasFolders(state.section)
     }
 
     private var items: [CatalogItem] {
@@ -787,35 +804,49 @@ private struct RecommendationFeed: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 26) {
-                if !resumeItems.isEmpty {
-                    RecommendationRow(
-                        title: "Continue Watching",
-                        subtitle: nil,
-                        items: resumeItems,
-                        onSeeAll: { state.showContinueWatching() }
-                    )
+            if resumeItems.isEmpty && picks.isEmpty && state.categoryList(for: state.section).isEmpty {
+                StateView(
+                    icon: "line.3.horizontal.decrease.circle",
+                    title: "All categories are hidden",
+                    message: "Choose which \(state.section.shortTitle.lowercased()) folders you want to see.",
+                    actionTitle: "Manage Categories"
+                ) {
+                    state.categorySettingsSection = state.section
                 }
+                .padding(.top, 40)
+            } else {
+                LazyVStack(alignment: .leading, spacing: 26) {
+                    if !resumeItems.isEmpty {
+                        RecommendationRow(
+                            title: "Continue Watching",
+                            subtitle: nil,
+                            items: resumeItems,
+                            onSeeAll: { state.showContinueWatching() }
+                        )
+                    }
 
-                if !picks.isEmpty {
-                    RecommendationRow(
-                        title: "For You",
-                        subtitle: "From the folders you starred",
-                        items: picks,
-                        onSeeAll: { state.showSuggested() }
-                    )
-                }
+                    if !picks.isEmpty {
+                        RecommendationRow(
+                            title: "For You",
+                            subtitle: "From the folders you starred",
+                            items: picks,
+                            onSeeAll: { state.showSuggested() }
+                        )
+                    }
 
-                ForEach(state.categoryList(for: state.section)) { category in
-                    GenreRecommendationRow(category: category)
+                    ForEach(state.categoryList(for: state.section)) { category in
+                        GenreRecommendationRow(category: category)
+                    }
                 }
+                .padding(.vertical, 20)
             }
-            .padding(.vertical, 20)
         }
     }
 
     private var resumeItems: [CatalogItem] {
-        library.resumeEntries(for: state.section).map(\.catalogItem)
+        library.resumeEntries(for: state.section)
+            .map(\.catalogItem)
+            .filter { state.isItemVisible($0, in: state.section) }
     }
 
     private var picks: [CatalogItem] {
