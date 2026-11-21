@@ -114,8 +114,9 @@ seasons/episodes, and playback of live and VOD streams.
 - **Category picker**: the slider button beside the sidebar's CATEGORIES header
   (or **Account → Manage Categories…**) chooses which provider folders are shown
   for Live, Movies and Series. Hidden folders also disappear from search,
-  favorites, Continue Watching and recommendations, and the choice survives
-  reloads and relaunches.
+  favorites, Continue Watching and recommendations. Choices are stored per
+  provider account, so they survive reloads, relaunches and sign-out, and a
+  different provider keeps its own set.
 - **Live browser**: the right pane is an inline preview of the selected channel
   plus the channel list of the folder picked in the sidebar. Click the
   preview (or **Watch**) to hand the channel to the full player; the preview is

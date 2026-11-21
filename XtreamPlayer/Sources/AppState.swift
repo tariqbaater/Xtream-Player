@@ -182,7 +182,8 @@ final class AppState: ObservableObject {
     @Published private(set) var categorySelection: [Section: CategorySelection] = [:]
     @Published private(set) var categories: [Section: [Category]] = [:]
     @Published private(set) var categoryCounts: [Section: [String: Int]] = [:]
-    /// Provider folders the user chose not to show. Persisted per section.
+    /// Provider folders the user chose not to show. Persisted per account and
+    /// section, since category ids are provider-specific.
     @Published private(set) var hiddenCategories: [Section: Set<String>] = [:]
     @Published private(set) var catalog: [Section: [CatalogItem]] = [:]
     @Published private(set) var loading: Set<Section> = []
@@ -244,7 +245,40 @@ final class AppState: ObservableObject {
         /// Cleared by Sign Out, so the saved credentials are not reused.
         static let staySignedIn = "staySignedIn"
         static func sort(_ section: Section) -> String { "sort.\(section.rawValue)" }
-        static func hiddenCategories(_ section: Section) -> String { "hiddenCategories.\(section.rawValue)" }
+        static func hiddenCategories(_ section: Section, account: String) -> String {
+            "hiddenCategories.\(account).\(section.rawValue)"
+        }
+        /// The account-agnostic key used before choices were scoped per account.
+        static func legacyHiddenCategories(_ section: Section) -> String {
+            "hiddenCategories.\(section.rawValue)"
+        }
+    }
+
+    /// Reads the saved show/hide choices for one account. The first time this
+    /// build runs for an account, the old global choice is adopted and the
+    /// legacy key is removed.
+    private static func loadHiddenCategories(
+        for account: String,
+        from defaults: UserDefaults = .standard
+    ) -> [Section: Set<String>] {
+        // `catalogAccount` is "host|user"; "|" means nothing is saved yet.
+        guard account != "|" else { return [:] }
+
+        var hidden: [Section: Set<String>] = [:]
+        for section in Section.allCases {
+            let key = Key.hiddenCategories(section, account: account)
+            if let ids = defaults.stringArray(forKey: key) {
+                hidden[section] = Set(ids)
+                continue
+            }
+
+            let legacy = Key.legacyHiddenCategories(section)
+            guard let ids = defaults.stringArray(forKey: legacy) else { continue }
+            hidden[section] = Set(ids)
+            defaults.set(ids, forKey: key)
+            defaults.removeObject(forKey: legacy)
+        }
+        return hidden
     }
 
     init() {
@@ -269,13 +303,7 @@ final class AppState: ObservableObject {
         }
         sortOrders = orders
 
-        var hidden: [Section: Set<String>] = [:]
-        for section in Section.allCases {
-            if let ids = UserDefaults.standard.stringArray(forKey: Key.hiddenCategories(section)) {
-                hidden[section] = Set(ids)
-            }
-        }
-        hiddenCategories = hidden
+        hiddenCategories = Self.loadHiddenCategories(for: catalogAccount)
 
         if let data = try? Data(contentsOf: yearsFileURL),
            let stored = try? JSONDecoder().decode([String: Int].self, from: data) {
@@ -367,6 +395,8 @@ final class AppState: ObservableObject {
             itemsCache.removeAll()
             visibleItemCountCache.removeAll()
             categorySettingsSection = nil
+            // Account-scoped: a different panel gets its own show/hide choices.
+            hiddenCategories = Self.loadHiddenCategories(for: catalogAccount)
 
             await load(.live)
         } catch {
@@ -392,6 +422,9 @@ final class AppState: ObservableObject {
         itemsCache.removeAll()
         visibleItemCountCache.removeAll()
         categorySettingsSection = nil
+        // The choice stays on disk for this account; the next sign-in reloads
+        // whichever account's set applies.
+        hiddenCategories = [:]
 
         // Signing out means the next launch asks again.
         staySignedIn = false
@@ -804,7 +837,7 @@ final class AppState: ObservableObject {
     private func applyHiddenCategories(_ hidden: Set<String>, in section: Section) {
         guard hiddenCategories[section] != hidden else { return }
         hiddenCategories[section] = hidden
-        defaults.set(hidden.sorted(), forKey: Key.hiddenCategories(section))
+        defaults.set(hidden.sorted(), forKey: Key.hiddenCategories(section, account: catalogAccount))
         visibleItemCountCache.removeValue(forKey: section)
         itemsCache.removeAll()
         // A folder that was open when it got hidden goes back to the overview.
