@@ -622,13 +622,9 @@ private struct CatalogContentView: View {
         return [GridItem(.adaptive(minimum: 148, maximum: 220), spacing: 16)]
     }
 
-    private var folderColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: 205, maximum: 330), spacing: 16)]
-    }
-
-    /// Sections open on their provider folders, until a folder is entered.
+    /// Sections open on a recommendation feed, until a folder is entered.
     /// Live is excluded: its pane is the preview browser instead.
-    private var showsFolders: Bool {
+    private var showsRecommendations: Bool {
         state.section != .live
             && state.isCategoryOverview(state.section)
             && state.searchText.isEmpty
@@ -647,8 +643,8 @@ private struct CatalogContentView: View {
         ZStack {
             if state.section == .live {
                 LiveBrowserView()
-            } else if showsFolders {
-                folderGrid
+            } else if showsRecommendations {
+                RecommendationFeed()
             } else {
                 itemArea
             }
@@ -659,94 +655,6 @@ private struct CatalogContentView: View {
         // the listing, search or sort changes, and cancels when it does.
         .task(id: state.yearLookupTrigger) {
             await state.prepareMovieYears()
-        }
-    }
-
-    // MARK: Provider folders
-
-    private var folderGrid: some View {
-        ScrollView {
-            LazyVGrid(columns: folderColumns, alignment: .leading, spacing: 16) {
-                Button {
-                    state.showAllItems()
-                } label: {
-                    FolderCard(
-                        title: "All \(state.section.shortTitle.lowercased())",
-                        count: state.itemCount(for: state.section),
-                        unit: unit,
-                        symbol: "square.grid.2x2.fill",
-                        colors: [Theme.surfaceRaised, Theme.surface]
-                    )
-                }
-                .buttonStyle(.plain)
-
-                if state.favoriteCount(for: state.section) > 0 {
-                    Button {
-                        state.showFavorites()
-                    } label: {
-                        FolderCard(
-                            title: "Favorites",
-                            count: state.favoriteCount(for: state.section),
-                            unit: unit,
-                            symbol: "star.fill",
-                            colors: [
-                                Color(red: 0.84, green: 0.63, blue: 0.14),
-                                Color(red: 0.97, green: 0.82, blue: 0.31)
-                            ]
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if state.section != .live, state.resumeCount(for: state.section) > 0 {
-                    Button {
-                        state.showContinueWatching()
-                    } label: {
-                        FolderCard(
-                            title: "Continue Watching",
-                            count: state.resumeCount(for: state.section),
-                            unit: unit,
-                            symbol: "play.circle.fill",
-                            colors: [Theme.accent, Theme.accentSoft]
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if state.section != .live, state.suggestionCount(for: state.section) > 0 {
-                    Button {
-                        state.showSuggested()
-                    } label: {
-                        FolderCard(
-                            title: "For You",
-                            count: state.suggestionCount(for: state.section),
-                            unit: unit,
-                            symbol: "sparkles",
-                            colors: [
-                                Color(red: 0.38, green: 0.24, blue: 0.72),
-                                Color(red: 0.60, green: 0.40, blue: 0.92)
-                            ]
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                ForEach(Array(state.categoryList(for: state.section).enumerated()), id: \.element.id) { index, category in
-                    Button {
-                        state.openCategory(category.id)
-                    } label: {
-                        FolderCard(
-                            title: category.name,
-                            count: state.categoryCount(for: category.id, in: state.section),
-                            unit: unit,
-                            symbol: "folder.fill",
-                            colors: FolderCard.palette(for: category.name, offset: index)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(20)
         }
     }
 
@@ -803,7 +711,7 @@ private struct CatalogContentView: View {
                     icon: "sparkles",
                     title: "Nothing to suggest yet",
                     message: "Favorite a few \(state.section.shortTitle.lowercased()) and picks from those folders show up here.",
-                    actionTitle: "Back to Folders"
+                    actionTitle: "Back to \(state.section.title)"
                 ) {
                     state.backToCategories()
                 }
@@ -812,7 +720,7 @@ private struct CatalogContentView: View {
                     icon: "tray",
                     title: "\(title) is empty",
                     message: "Your provider returned no \(unit)s in this folder.",
-                    actionTitle: "Back to Folders"
+                    actionTitle: "Back to \(state.section.title)"
                 ) {
                     state.backToCategories()
                 }
@@ -869,85 +777,129 @@ private struct CatalogContentView: View {
     }
 }
 
-// MARK: - Folder card
+// MARK: - Recommendation feed
 
-private struct FolderCard: View {
-    let title: String
-    let count: Int
-    let unit: String
-    let symbol: String
-    let colors: [Color]
-
-    @State private var hover = false
-
-    private static let palettes: [[Color]] = [
-        [Color(red: 0.85, green: 0.25, blue: 0.24), Color(red: 0.96, green: 0.53, blue: 0.28)],
-        [Color(red: 0.19, green: 0.40, blue: 0.84), Color(red: 0.33, green: 0.70, blue: 0.93)],
-        [Color(red: 0.11, green: 0.57, blue: 0.43), Color(red: 0.36, green: 0.82, blue: 0.58)],
-        [Color(red: 0.52, green: 0.27, blue: 0.74), Color(red: 0.81, green: 0.44, blue: 0.83)],
-        [Color(red: 0.82, green: 0.49, blue: 0.10), Color(red: 0.97, green: 0.74, blue: 0.22)],
-        [Color(red: 0.12, green: 0.50, blue: 0.61), Color(red: 0.32, green: 0.78, blue: 0.75)],
-        [Color(red: 0.70, green: 0.26, blue: 0.42), Color(red: 0.93, green: 0.48, blue: 0.52)]
-    ]
-
-    static func palette(for name: String, offset: Int = 0) -> [Color] {
-        let hash = name.unicodeScalars.reduce(0) { partial, scalar in
-            (partial &* 31 &+ Int(scalar.value)) & 0xFFFFFF
-        }
-        return palettes[(hash &+ offset) % palettes.count]
-    }
+/// Landing page for Movies and Series. Each provider folder becomes a
+/// horizontally scrolling row, with locally derived picks on top.
+private struct RecommendationFeed: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(
-                LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-            )
-            .aspectRatio(16.0 / 9.0, contentMode: .fit)
-            .overlay(alignment: .trailing) {
-                Image(systemName: symbol)
-                    .font(.system(size: 68, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.14))
-                    .offset(x: 26)
-            }
-            .overlay(alignment: .topLeading) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .frame(width: 26, height: 26)
-                    .background(.white.opacity(0.17), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .padding(12)
-            }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Text("\(count) \(unit)\(count == 1 ? "" : "s")")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.7))
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 26) {
+                if !resumeItems.isEmpty {
+                    RecommendationRow(
+                        title: "Continue Watching",
+                        subtitle: nil,
+                        items: resumeItems,
+                        onSeeAll: { state.showContinueWatching() }
+                    )
                 }
-                .padding(13)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    LinearGradient(colors: [.black.opacity(0.45), .clear],
-                                   startPoint: .bottom, endPoint: .top)
-                )
+
+                if !picks.isEmpty {
+                    RecommendationRow(
+                        title: "For You",
+                        subtitle: "From the folders you starred",
+                        items: picks,
+                        onSeeAll: { state.showSuggested() }
+                    )
+                }
+
+                ForEach(state.categoryList(for: state.section)) { category in
+                    GenreRecommendationRow(category: category)
+                }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(hover ? Color.white.opacity(0.55) : Color.white.opacity(0.10),
-                            lineWidth: hover ? 1.5 : 1)
-            )
-            .shadow(color: .black.opacity(hover ? 0.4 : 0.18), radius: hover ? 12 : 5, y: hover ? 6 : 3)
-            .scaleEffect(hover ? 1.015 : 1)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .onHover { hovering in
-                withAnimation(.easeOut(duration: 0.15)) { hover = hovering }
+            .padding(.vertical, 20)
+        }
+    }
+
+    private var resumeItems: [CatalogItem] {
+        library.resumeEntries(for: state.section).map(\.catalogItem)
+    }
+
+    private var picks: [CatalogItem] {
+        state.suggestions(for: state.section)
+    }
+}
+
+/// A single genre row. The catalog is filtered lazily so opening a section with
+/// many folders does not build every row up front.
+private struct GenreRecommendationRow: View {
+    @EnvironmentObject private var state: AppState
+
+    let category: Category
+
+    var body: some View {
+        RecommendationRow(
+            title: category.name,
+            subtitle: "\(state.categoryCount(for: category.id, in: state.section)) titles",
+            items: state.items(inCategory: category.id, for: state.section),
+            onSeeAll: { state.openCategory(category.id) }
+        )
+    }
+}
+
+private struct RecommendationRow: View {
+    @EnvironmentObject private var state: AppState
+
+    let title: String
+    let subtitle: String?
+    let items: [CatalogItem]
+    var onSeeAll: (() -> Void)? = nil
+
+    var body: some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if let onSeeAll {
+                        Button(action: onSeeAll) {
+                            HStack(spacing: 3) {
+                                Text("See All")
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 8, weight: .bold))
+                            }
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Theme.accentSoft)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.white.opacity(0.06), in: Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(items) { item in
+                            PosterCard(
+                                item: item,
+                                onShowInfo: { state.showInfo(for: item) },
+                                onOpen: { state.activate(item) }
+                            )
+                            .frame(width: 148)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
             }
-            .help("\(title) — \(count) \(unit)\(count == 1 ? "" : "s")")
+        }
     }
 }
 

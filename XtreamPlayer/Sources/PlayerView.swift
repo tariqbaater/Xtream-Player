@@ -386,7 +386,10 @@ struct PlayerView: View {
                             title: item.title,
                             subtitle: item.subtitle,
                             image: item.artwork,
-                            categoryID: nil,
+                            categoryID: state.catalogCategoryID(
+                                kind: item.kind,
+                                itemID: item.itemID
+                            ),
                             ext: item.ext
                         )
                     )

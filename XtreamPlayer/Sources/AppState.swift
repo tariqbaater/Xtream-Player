@@ -511,7 +511,33 @@ final class AppState: ObservableObject {
             if library.resumeEntry(kind: item.kind, itemID: item.id)?.isFinished == true { continue }
             picks.append(item)
         }
-        return picks
+        return sorted(picks, for: section)
+    }
+
+    /// Provider folder for a catalog title, used when a favorite is toggled from
+    /// the player rather than from a card.
+    func catalogCategoryID(kind: CatalogItem.Kind, itemID: String) -> String? {
+        let section: Section
+        switch kind {
+        case .live: section = .live
+        case .movie: section = .movies
+        case .series: section = .series
+        }
+        return catalog[section]?.first { $0.id == itemID }?.categoryID
+    }
+
+    /// Titles from one provider folder, independent of the current selection.
+    /// The recommendation feed on a section's landing page uses it to build a
+    /// row per genre without disturbing the folder the user is browsing.
+    func items(inCategory id: String, for section: Section, limit: Int = 24) -> [CatalogItem] {
+        let all = catalog[section] ?? []
+        let result: [CatalogItem]
+        if id == Self.uncategorizedID {
+            result = all.filter { isUncategorized($0) }
+        } else {
+            result = all.filter { $0.categoryID == id }
+        }
+        return Array(sorted(result, for: section).prefix(limit))
     }
 
     func clearFilters() {
@@ -780,9 +806,9 @@ final class AppState: ObservableObject {
     func supportsSorting(_ section: Section) -> Bool {
         guard section != .live else { return false }
         switch categorySelection[section] {
-        case .favorites, .continueWatching, .suggested:
+        case .favorites, .continueWatching:
             return false
-        case .none, .all, .category:
+        case .none, .all, .category, .suggested:
             return true
         }
     }

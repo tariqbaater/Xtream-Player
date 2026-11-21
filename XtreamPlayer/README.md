@@ -107,6 +107,10 @@ seasons/episodes, and playback of live and VOD streams.
 - **Live preview you control**: autoplay can be switched off, and the preview
   stops while the app is hidden or minimised.
 - **Live TV / Movies / Series** loaded from the panel, each with its categories.
+- **Recommendation landing page**: Movies and Series open with horizontal rows —
+  Continue Watching, For You, then one row per provider folder such as Action,
+  Thriller or Horror. Picking a folder in the sidebar switches to the full
+  poster grid.
 - **Live browser**: the right pane is an inline preview of the selected channel
   plus the channel list of the folder picked in the sidebar. Click the
   preview (or **Watch**) to hand the channel to the full player; the preview is
@@ -145,13 +149,15 @@ seasons/episodes, and playback of live and VOD streams.
   paused while the trailer is open.
 - **Session panel** with expiry, max connections and "Sign out".
 - **Favorites**: star overlay on any channel/movie/poster; click to star/unstar.
-  Favorites appear as a sidebar row and folder card, and are persisted in
-  `library.json`. The "For You" (Suggested) row picks from favorited categories.
-- **Continue Watching**: sidebar row with red folder card; poster shows a progress
+  Favorites appear as a sidebar row, and are persisted in `library.json`.
+  Stars set in the player record the title's folder too, so they can seed
+  "For You".
+- **Continue Watching**: sidebar row; poster shows a progress
   bar; resume seek on playback restart; direct episode replay from the shelf.
   Hovering a card reveals a ✕ to remove the entry (also on the right-click menu).
-- **For You**: purple sidebar row, picks items from favorited categories (cap 60),
-  excludes favorites/finished, derived locally.
+- **For You**: sidebar row, picks items from favorited categories (cap 60),
+  excludes favorites/finished, derived locally, and follows the section's sort
+  order.
 
 Keyboard shortcuts: `⌘1` Live, `⌘2` Movies, `⌘3` Series, `⌘R` reload section,
 `⌘W` close player, `⇧⌘Q` sign out, `⌘D` Favorites, `⇧⌘L` Continue Watching.
