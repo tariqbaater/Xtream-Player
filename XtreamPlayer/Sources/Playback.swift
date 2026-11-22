@@ -113,13 +113,16 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             let position = time.seconds
             let duration = player.currentItem?.duration.seconds ?? 0
             guard position.isFinite, position > 0 else { return }
-            self.position = position
+            // These are @Published; a redundant assignment still re-renders
+            // every observing view, so only publish real changes.
+            if self.position != position { self.position = position }
             self.lastPosition = position
             if duration.isFinite, duration > 1 {
-                self.duration = duration
+                if self.duration != duration { self.duration = duration }
                 self.lastDuration = duration
             }
-            self.isPlaying = player.rate > 0
+            let playing = player.rate > 0
+            if self.isPlaying != playing { self.isPlaying = playing }
         }
     }
 
@@ -179,7 +182,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             guard let self else { return }
             switch player.state {
             case .playing:
-                self.isPlaying = true
+                if !self.isPlaying { self.isPlaying = true }
                 // The audio output may only exist once playback starts.
                 self.applyVolume()
                 self.applyVLCResumeIfNeeded()

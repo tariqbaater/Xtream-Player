@@ -1,5 +1,7 @@
 import AppKit
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Provider artwork loader.
 ///
@@ -11,9 +13,14 @@ import SwiftUI
 actor ArtworkLoader {
     static let shared = ArtworkLoader()
 
+    /// Failed URLs are remembered briefly so a grid of broken covers doesn't
+    /// reissue a 20–40s request every time its cell scrolls back into view.
+    private static let negativeCacheTTL: TimeInterval = 5 * 60
+
     private let session: URLSession
     private let memory = NSCache<NSURL, NSImage>()
     private var inFlight: [URL: Task<NSImage?, Never>] = [:]
+    private var failedAt: [URL: Date] = [:]
 
     private init() {
         let config = URLSessionConfiguration.default
@@ -43,6 +50,10 @@ actor ArtworkLoader {
     func image(for url: URL) async -> NSImage? {
         if let cached = memory.object(forKey: url as NSURL) { return cached }
 
+        if let failure = failedAt[url], Date().timeIntervalSince(failure) < Self.negativeCacheTTL {
+            return nil
+        }
+
         if let pending = inFlight[url] { return await pending.value }
 
         let task = Task<NSImage?, Never> { [session] in
@@ -55,6 +66,14 @@ actor ArtworkLoader {
 
         if let image {
             memory.setObject(image, forKey: url as NSURL, cost: Self.cost(of: image))
+            failedAt[url] = nil
+        } else {
+            failedAt[url] = Date()
+            // Bound the map across long sessions with several large catalogs.
+            if failedAt.count > 4_000 {
+                let cutoff = Date().addingTimeInterval(-Self.negativeCacheTTL)
+                failedAt = failedAt.filter { $0.value > cutoff }
+            }
         }
         return image
     }
@@ -63,6 +82,7 @@ actor ArtworkLoader {
     func clear() {
         for task in inFlight.values { task.cancel() }
         inFlight.removeAll()
+        failedAt.removeAll()
         memory.removeAllObjects()
         session.configuration.urlCache?.removeAllCachedResponses()
     }
@@ -70,8 +90,10 @@ actor ArtworkLoader {
     private static func fetch(_ url: URL, session: URLSession) async -> NSImage? {
         if let image = await download(url, session: session) { return image }
 
-        // Some panels hand out https URLs on a port that only serves plain HTTP.
-        if url.scheme?.lowercased() == "https" {
+        // Some panels hand out https URLs on a port that only serves plain
+        // HTTP. Only downgrade in that specific case; a genuine https endpoint
+        // on 443 must never be fetched in the clear.
+        if url.scheme?.lowercased() == "https", let port = url.port, port != 443 {
             var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
             comps?.scheme = "http"
             if let fallback = comps?.url, let image = await download(fallback, session: session) {
@@ -90,10 +112,33 @@ actor ArtworkLoader {
                 return nil
             }
             guard data.count > 128 else { return nil }
-            return NSImage(data: data)
+            return decode(data)
         } catch {
             return nil
         }
+    }
+
+    /// Providers often serve multi-megabyte posters that are drawn at 40–300
+    /// points. Draw a bounded CGImage once so a full grid doesn't keep dozens
+    /// of full-size bitmaps alive or re-scale them on every scroll.
+    private static func decode(_ data: Data, maxPixelSize: Int = 1400) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return NSImage(data: data)
+        }
+        // Downsampling would flatten an animated GIF to its first frame.
+        if let type = CGImageSourceGetType(source), type == UTType.gif.identifier as CFString {
+            return NSImage(data: data)
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return NSImage(data: data)
+        }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
     }
 
     private static func cost(of image: NSImage) -> Int {

@@ -13,6 +13,11 @@ struct PlayerView: View {
     @State private var showInfo = false
     @State private var showEpisodes = false
     @State private var series: SeriesDetail?
+    /// Flattened once when the detail response arrives. The player body is
+    /// re-evaluated at the engine's tick rate, so re-sorting every season there
+    /// would build hundreds of episode arrays per second.
+    @State private var orderedEpisodes: [Episode] = []
+    @State private var currentEpisodeIndex: Int?
     @State private var seriesError: String?
     @State private var seriesLoading = false
     @State private var season: Int?
@@ -210,9 +215,16 @@ struct PlayerView: View {
     }
 
     private func noteActivity() {
-        lastActivity = Date()
-        guard !chromeVisible else { return }
-        withAnimation(.easeInOut(duration: 0.2)) { chromeVisible = true }
+        let now = Date()
+        let shouldReveal = !chromeVisible
+        // Mouse-move events arrive far faster than the UI needs; only publish a
+        // new timestamp when revealing the bars or after a short pause.
+        if shouldReveal || now.timeIntervalSince(lastActivity) > 0.4 {
+            lastActivity = now
+        }
+        if shouldReveal {
+            withAnimation(.easeInOut(duration: 0.2)) { chromeVisible = true }
+        }
     }
 
     // MARK: Keyboard and trackpad
@@ -717,29 +729,21 @@ struct PlayerView: View {
 
     // MARK: Episode stepping
 
-    /// Every episode of the series, in season/episode order.
-    private var allEpisodes: [Episode] {
-        guard let series else { return [] }
-        return series.sortedSeasons.flatMap { series.episodes(in: $0) }
-    }
-
-    private var episodeIndex: Int? {
-        allEpisodes.firstIndex { $0.id == item.itemID }
-    }
+    private var allEpisodes: [Episode] { orderedEpisodes }
 
     private var previousEpisode: Episode? {
-        guard let index = episodeIndex, index > 0 else { return nil }
-        return allEpisodes[index - 1]
+        guard let index = currentEpisodeIndex, index > 0 else { return nil }
+        return orderedEpisodes[index - 1]
     }
 
     private var nextEpisode: Episode? {
-        guard let index = episodeIndex, index + 1 < allEpisodes.count else { return nil }
-        return allEpisodes[index + 1]
+        guard let index = currentEpisodeIndex, index + 1 < orderedEpisodes.count else { return nil }
+        return orderedEpisodes[index + 1]
     }
 
     private var currentEpisode: Episode? {
-        guard let index = episodeIndex else { return nil }
-        return allEpisodes[index]
+        guard let index = currentEpisodeIndex else { return nil }
+        return orderedEpisodes[index]
     }
 
     private func play(_ episode: Episode) {
@@ -1091,6 +1095,9 @@ struct PlayerView: View {
         defer { seriesLoading = false }
         do {
             let detail = try await state.seriesDetail(id: id)
+            let episodes = detail.sortedSeasons.flatMap { detail.episodes(in: $0) }
+            orderedEpisodes = episodes
+            currentEpisodeIndex = episodes.firstIndex { $0.id == item.itemID }
             series = detail
             meta = MediaInfo(series: detail.info, episode: currentEpisode, fallbackArtwork: item.artwork)
         } catch {
