@@ -4,7 +4,10 @@ struct LoginView: View {
     @EnvironmentObject private var state: AppState
     @FocusState private var focus: Field?
 
-    private enum Field: Hashable { case server, username, password }
+    /// Set when presented as a sheet over the main window (Switch Source).
+    var onCancel: (() -> Void)? = nil
+
+    private enum Field: Hashable { case server, username, password, m3uURL, m3uText }
 
     var body: some View {
         ZStack {
@@ -21,15 +24,11 @@ struct LoginView: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .onAppear {
-            focus = state.server.isEmpty ? .server : .username
-        }
+        .onAppear { setInitialFocus() }
         .task {
             // The window isn't key yet when onAppear runs, so focus would be lost.
             try? await Task.sleep(nanoseconds: 350_000_000)
-            if focus == nil {
-                focus = state.server.isEmpty ? .server : .username
-            }
+            if focus == nil { setInitialFocus() }
         }
     }
 
@@ -70,7 +69,9 @@ struct LoginView: View {
                 Text("Xtream Player")
                     .font(.system(size: 24, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
-                Text("Sign in with the details from your IPTV provider")
+                Text(state.sourceKind == .m3u
+                     ? "Connect to an M3U playlist"
+                     : "Sign in with the details from your IPTV provider")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -79,31 +80,16 @@ struct LoginView: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 14) {
-            fieldLabel("Server")
-            FieldShell(icon: "globe") {
-                TextField("http://example.com:8080", text: $state.server)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .focused($focus, equals: .server)
-                    .onSubmit { focus = .username }
+            Picker("Source", selection: $state.sourceKind) {
+                ForEach(SourceKind.allCases) { source in
+                    Text(source.title).tag(source)
+                }
             }
+            .pickerStyle(.segmented)
 
-            fieldLabel("Username")
-            FieldShell(icon: "person") {
-                TextField("username", text: $state.username)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .focused($focus, equals: .username)
-                    .onSubmit { focus = .password }
-            }
-
-            fieldLabel("Password")
-            FieldShell(icon: "key") {
-                SecureField("password", text: $state.password)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .focused($focus, equals: .password)
-                    .onSubmit { submit() }
+            switch state.sourceKind {
+            case .xtream: xtreamFields
+            case .m3u: m3uFields
             }
 
             if let error = state.loginError {
@@ -147,11 +133,25 @@ struct LoginView: View {
             .disabled(state.isLoggingIn)
             .padding(.top, 4)
 
-            Toggle("Remember credentials on this Mac", isOn: $state.rememberPassword)
-                .toggleStyle(.checkbox)
-                .font(.system(size: 11.5))
-                .foregroundStyle(Theme.textSecondary)
-                .padding(.top, 2)
+            Toggle(
+                state.sourceKind == .m3u
+                    ? "Remember this playlist on this Mac"
+                    : "Remember credentials on this Mac",
+                isOn: $state.rememberPassword
+            )
+            .toggleStyle(.checkbox)
+            .font(.system(size: 11.5))
+            .foregroundStyle(Theme.textSecondary)
+            .padding(.top, 2)
+
+            if let onCancel {
+                Button("Cancel", action: onCancel)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 2)
+            }
         }
         .padding(22)
         .background(
@@ -165,10 +165,88 @@ struct LoginView: View {
         .shadow(color: .black.opacity(0.35), radius: 30, y: 14)
     }
 
+    private var xtreamFields: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            fieldLabel("Server")
+            FieldShell(icon: "globe") {
+                TextField("http://example.com:8080", text: $state.server)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($focus, equals: .server)
+                    .onSubmit { focus = .username }
+            }
+
+            fieldLabel("Username")
+            FieldShell(icon: "person") {
+                TextField("username", text: $state.username)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($focus, equals: .username)
+                    .onSubmit { focus = .password }
+            }
+
+            fieldLabel("Password")
+            FieldShell(icon: "key") {
+                SecureField("password", text: $state.password)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($focus, equals: .password)
+                    .onSubmit { submit() }
+            }
+        }
+    }
+
+    private var m3uFields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            fieldLabel("Playlist URL")
+            FieldShell(icon: "link") {
+                TextField("https://example.com/playlist.m3u8", text: $state.m3uURL)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($focus, equals: .m3uURL)
+                    .onSubmit { focus = .m3uText }
+            }
+
+            HStack(spacing: 10) {
+                Rectangle().fill(Theme.stroke).frame(height: 1)
+                Text("OR PASTE")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
+                Rectangle().fill(Theme.stroke).frame(height: 1)
+            }
+            .padding(.vertical, 2)
+
+            fieldLabel("M3U Content")
+            TextEditor(text: $state.m3uText)
+                .font(.system(size: 11.5, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .focused($focus, equals: .m3uText)
+                .frame(height: 118)
+                .padding(6)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.white.opacity(0.055))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(Theme.stroke)
+                )
+
+            Text("Paste the whole playlist, including #EXTM3U and #EXTINF lines. M3U sources provide Live TV only.")
+                .font(.system(size: 10.5))
+                .foregroundStyle(Theme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private var footnote: some View {
         VStack(spacing: 5) {
-            Text("Your credentials go straight to your provider — nothing is sent anywhere else.")
-            Text("The address is usually the same one you use in other IPTV apps, e.g. http://host:8080")
+            if state.sourceKind == .m3u {
+                Text("The playlist is read on this Mac. Channel URLs go straight to VLC — nothing is sent anywhere else.")
+            } else {
+                Text("Your credentials go straight to your provider — nothing is sent anywhere else.")
+                Text("The address is usually the same one you use in other IPTV apps, e.g. http://host:8080")
+            }
         }
         .font(.system(size: 10.5))
         .foregroundStyle(Theme.textTertiary)
@@ -183,9 +261,23 @@ struct LoginView: View {
             .padding(.horizontal, 1)
     }
 
+    private func setInitialFocus() {
+        switch state.sourceKind {
+        case .xtream:
+            focus = state.server.isEmpty ? .server : .username
+        case .m3u:
+            focus = state.m3uURL.isEmpty ? .m3uURL : .m3uText
+        }
+    }
+
     private func submit() {
         focus = nil
-        Task { await state.login() }
+        switch state.sourceKind {
+        case .xtream:
+            Task { await state.login() }
+        case .m3u:
+            Task { await state.loginM3U(url: state.m3uURL, text: state.m3uText) }
+        }
     }
 }
 

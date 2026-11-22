@@ -51,6 +51,11 @@ struct MainView: View {
             CategorySettingsView(initialSection: section)
                 .environmentObject(state)
         }
+        .sheet(isPresented: $state.sourcePickerPresented) {
+            LoginView { state.cancelSourcePicker() }
+                .environmentObject(state)
+                .frame(minWidth: 500, minHeight: 620)
+        }
         .animation(.easeInOut(duration: 0.18), value: state.playerItem?.id)
     }
 }
@@ -180,7 +185,8 @@ private struct SidebarView: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            Text("expires \(state.session?.expiry ?? "—")")
+            Text(state.session?.sourceKind == .m3u
+                 ? "M3U playlist" : "expires \(state.session?.expiry ?? "—")")
                 .font(.system(size: 10))
                 .foregroundStyle(Theme.textSecondary)
             Text(state.session?.host ?? "")
@@ -200,7 +206,7 @@ private struct SidebarView: View {
 
     private var sectionList: some View {
         VStack(spacing: 2) {
-            ForEach(AppState.Section.allCases) { section in
+            ForEach(AppState.Section.allCases.filter { state.supports($0) }) { section in
                 sectionRow(section)
             }
         }
@@ -718,10 +724,18 @@ private struct TopBarView: View {
                 if let session = state.session {
                     DropdownHeader(
                         title: session.username,
-                        detail: "Expires \(session.expiry) · \(session.activeConnections)/\(session.maxConnections) connections"
-                            + (catalogStatus.isEmpty ? "" : "\nLists: \(catalogStatus)")
+                        detail: session.sourceKind == .m3u
+                            ? "M3U source · \(session.host)"
+                                + (catalogStatus.isEmpty ? "" : "\nLists: \(catalogStatus)")
+                            : "Expires \(session.expiry) · \(session.activeConnections)/\(session.maxConnections) connections"
+                                + (catalogStatus.isEmpty ? "" : "\nLists: \(catalogStatus)")
                     )
                     DropdownSeparator()
+                }
+                DropdownRow(title: "Switch Source…", icon: "network") {
+                    close()
+                    state.sourceKindBeforePicker = state.session?.sourceKind
+                    state.sourcePickerPresented = true
                 }
                 DropdownRow(title: "Manage Categories…", icon: "slider.horizontal.3") {
                     close()

@@ -1,0 +1,10 @@
+#EXTM3U
+#EXTINF:-1 tvg-id="bbc.one" tvg-name="BBC One" tvg-logo="http://127.0.0.1:8099/art/logo.png" group-title="News",BBC One
+http://127.0.0.1:8099/live/test/test/1.m3u8
+#EXTINF:-1 tvg-id="cnn.int" tvg-name="CNN International" group-title="News",CNN International
+http://127.0.0.1:8099/live/test/test/2.m3u8
+#EXTGRP:Sports
+#EXTINF:-1 tvg-id="sky.sports" tvg-name="Sky Sports" group-title="Sports",Sky Sports
+http://127.0.0.1:8099/live/test/test/3.m3u8
+#EXTINF:-1 tvg-id="discovery" tvg-name="Discovery",Discovery
+http://127.0.0.1:8099/live/test/test/4.m3u8

@@ -1,8 +1,8 @@
 # Xtream Player
 
-A native macOS IPTV player for Xtream Codes panels — Live TV, Movies and Series —
-written in SwiftUI and built with the Command Line Tools only (no Xcode, no
-App Store, no notarization).
+A native macOS IPTV player for Xtream Codes panels and M3U playlists — Live TV,
+Movies and Series — written in SwiftUI and built with the Command Line Tools only
+(no Xcode, no App Store, no notarization).
 
 It was started after finding that the App Store app `V A R` is a locked 4:3
 iPad scene on the Mac. This is an independent implementation: it talks to the
@@ -60,6 +60,12 @@ re-signs it ad-hoc. Newer 3.7.x archives from the same directory work too.
 
 ## Sign in
 
+The login form has a **Source** switch: **Xtream** or **M3U**. The same switch is
+available from **Account → Switch Source…** in the top bar, so the provider can
+be changed without signing out first.
+
+### Xtream
+
 Enter the same details you use in any other IPTV app:
 
 | Field | Example |
@@ -69,17 +75,33 @@ Enter the same details you use in any other IPTV app:
 | Password | your provider password |
 
 The green dot in the sidebar means the panel accepted the login; the expiry
-date and connection count come from the panel's `user_info`.
+date and connection count come from the panel's `user_info`. Xtream sources
+provide Live TV, Movies and Series.
+
+### M3U
+
+Choose **M3U** and supply either:
+
+- **Playlist URL** — an `http://` or `https://` address for the playlist, or
+- **M3U Content** — paste the complete playlist, including `#EXTM3U` and the
+  `#EXTINF` channel lines.
+
+Channel names, groups (`group-title` or `#EXTGRP`), logos (`tvg-logo`) and the
+final stream URLs are read from the playlist. Groups become Live TV folders and
+the folder visibility settings work exactly as they do for Xtream. **M3U sources
+provide Live TV only** — Movies and Series need the provider's VOD detail
+endpoints, so those sections are hidden while an M3U source is active.
 
 ### Staying signed in
 
-The saved sign-in is reused on the next launch: the app checks it once with the
-panel and goes straight to the catalog, so the form only appears when there is
-no saved password. "Sign in automatically" in the account menu turns this off
-for the next launch; **Sign Out** turns it off immediately and deletes the saved
-password, so the next launch asks again.
+With "Remember … on this Mac" enabled, the saved source is reused on the next
+launch. Xtream credentials are checked once with the panel; an M3U playlist is
+stored locally and restored without a network request. "Sign in automatically"
+in the account menu turns this off for the next launch; **Sign Out** turns it
+off immediately and deletes the saved password / playlist, so the next launch
+asks again.
 
-The panel has no session token — every `player_api.php` call carries the
+Xtream has no session token — every `player_api.php` call carries the
 credentials — so this is the closest thing to a persistent login.
 
 ## Test without a provider
@@ -97,11 +119,21 @@ is useful for checking the error path. This was used to verify the app
 end-to-end: login, all three catalogs, categories, search, series detail with
 seasons/episodes, and playback of live and VOD streams.
 
+`mock/sample.m3u` is a small channel list pointing at the same mock streams.
+Use it to try the M3U source either by pasting its contents or by serving the
+folder and using the URL:
+
+```bash
+python3 -m http.server 8100 --directory mock
+# Playlist URL: http://127.0.0.1:8100/sample.m3u
+```
+
 ## What it does
 
-- **Login** against `player_api.php`, with clear errors for bad credentials,
-  unreachable hosts and timeouts. The saved sign-in is reused on later launches
-  until you sign out.
+- **Sources**: Xtream panel (`player_api.php`) or M3U playlist (URL or pasted
+  text), switchable from the login form and the account menu. Errors are
+  reported in the form; the chosen source is reused on later launches until you
+  sign out. M3U is Live TV only.
 - **Cached catalogs**: Live, Movies and Series are stored on disk, so a relaunch
   shows the folders immediately instead of downloading ~22 MB of listings. Live
   refreshes after 12 hours; the much larger VOD lists after 7 days (or whenever
