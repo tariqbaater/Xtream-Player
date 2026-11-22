@@ -88,12 +88,12 @@ struct PlayerView: View {
 
             if showEpisodes {
                 HStack(spacing: 0) {
-                    Spacer()
                     episodePanel
                         .frame(width: 340)
                         .background(.black.opacity(0.92))
-                        .overlay(alignment: .leading) { Divider().overlay(.white.opacity(0.1)) }
-                        .transition(.move(edge: .trailing))
+                        .overlay(alignment: .trailing) { Divider().overlay(.white.opacity(0.1)) }
+                        .transition(.move(edge: .leading))
+                    Spacer()
                 }
             }
 
@@ -156,11 +156,11 @@ struct PlayerView: View {
                     .trackingChromePointer($pointerInChrome, lastActivity: $lastActivity)
             }
         }
-        // Keep the bars clear of a trailing panel so its controls stay usable.
-        .padding(.trailing, trailingPanelWidth)
+        // Keep the bars clear of the side panel so its controls stay usable.
+        .padding(.leading, sidePanelWidth)
     }
 
-    private var trailingPanelWidth: CGFloat {
+    private var sidePanelWidth: CGFloat {
         if isLiveItem && showChannels { return 340 }
         if showEpisodes { return 340 }
         return 0
@@ -647,7 +647,6 @@ struct PlayerView: View {
     /// without leaving playback. Tapping a row switches the stream in place.
     private var liveChannelPanel: some View {
         HStack(spacing: 0) {
-            Spacer()
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -701,8 +700,9 @@ struct PlayerView: View {
             }
             .frame(width: 340)
             .background(.black.opacity(0.92))
-            .overlay(alignment: .leading) { Divider().overlay(.white.opacity(0.1)) }
-            .transition(.move(edge: .trailing))
+            .overlay(alignment: .trailing) { Divider().overlay(.white.opacity(0.1)) }
+            .transition(.move(edge: .leading))
+            Spacer()
         }
     }
 
@@ -783,8 +783,8 @@ struct PlayerView: View {
                 upNextCard(episode)
             }
         }
-        .padding(.leading, 22)
-        .padding(.trailing, 22 + trailingPanelWidth)
+        .padding(.leading, 22 + sidePanelWidth)
+        .padding(.trailing, 22)
         .padding(.bottom, 96)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }

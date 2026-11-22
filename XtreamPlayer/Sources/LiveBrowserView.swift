@@ -43,14 +43,14 @@ struct LiveBrowserView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if proxy.size.width >= 900 {
                 HStack(spacing: 0) {
-                    previewColumn
-                        .frame(maxWidth: .infinity)
                     if !listCollapsed {
-                        Divider().overlay(Theme.stroke)
                         channelList
                             .frame(width: 338)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+                        Divider().overlay(Theme.stroke)
                     }
+                    previewColumn
+                        .frame(maxWidth: .infinity)
                 }
             } else {
                 VStack(spacing: 0) {
@@ -316,7 +316,7 @@ struct LiveBrowserView: View {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { listCollapsed = true }
                 } label: {
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.left")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(Theme.textSecondary)
                         .frame(width: 22, height: 22)
