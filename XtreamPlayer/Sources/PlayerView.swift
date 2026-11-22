@@ -43,16 +43,13 @@ struct PlayerView: View {
     init(item: PlayerItem, onClose: @escaping () -> Void) {
         self.item = item
         self.onClose = onClose
-        // Every stream in the full player goes through VLCKit. The custom
-        // transport is the only one with episode stepping, and AVKit's floating
-        // bar (what MP4/MOV VOD used to get) has no concept of "next episode".
-        // libVLC also decodes every container and codec the panels serve,
-        // including the HEVC-in-TS 4K live tier that AVFoundation renders as
-        // audio only.
+        // HLS and MP4 use AVFoundation, which exposes the native AirPlay route
+        // picker for TVs and home boxes. This custom transport drives both
+        // engines, so episode stepping and channel switching are unaffected.
+        // Containers AVFoundation can't decode (TS, MKV, …) stay on VLCKit.
         _model = StateObject(wrappedValue: PlayerModel(
             url: item.url,
-            startAt: item.startAt,
-            preferredEngine: .vlc
+            startAt: item.startAt
         ))
     }
 
@@ -577,6 +574,21 @@ struct PlayerView: View {
 
                 Spacer()
 
+                if model.engine == .av, let player = model.avPlayer {
+                    AirPlayRoutePicker(player: player)
+                        .frame(width: 26, height: 26)
+                        .help(model.isAirPlayActive
+                              ? "Playing on AirPlay — choose another device"
+                              : "Play on an AirPlay TV or home box")
+                        .accessibilityLabel("AirPlay")
+                } else {
+                    transportButton(
+                        "airplay.video",
+                        help: "AirPlay requires an HLS or MP4 stream",
+                        enabled: false
+                    ) {}
+                }
+
                 transportButton("arrow.up.left.and.arrow.down.right", help: "Full screen (F)") {
                     NSApp.keyWindow?.toggleFullScreen(nil)
                 }
@@ -589,10 +601,12 @@ struct PlayerView: View {
                     flashVolumeHUD()
                 }
 
-                Text(model.engine == .vlc ? "VLC" : "HLS")
+                Text(model.isAirPlayActive ? "AIRPLAY" : (model.engine == .vlc ? "VLC" : "HLS"))
                     .font(.system(size: 8.5, weight: .bold))
                     .tracking(0.5)
-                    .foregroundStyle(.white.opacity(0.35))
+                    .foregroundStyle(model.isAirPlayActive
+                        ? Color(red: 0.30, green: 0.85, blue: 0.50)
+                        : .white.opacity(0.35))
                     .padding(.leading, 2)
             }
         }

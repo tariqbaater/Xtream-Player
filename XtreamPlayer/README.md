@@ -193,9 +193,12 @@ python3 -m http.server 8100 --directory mock
 - **Sorting** for Movies and Series: provider order, name, provider rating,
   release year, or recently added. Applied per section and remembered.
 - **Series detail** with season picker and episode list.
-- **One player for every stream**: VLCKit backs live, movies and episodes, so
-  the same transport always applies — skip ±10 s, previous/next episode or
+- **One player for every stream**: the same transport applies whether the
+  engine is AVFoundation or VLCKit — skip ±10 s, previous/next episode or
   channel, mute and full screen. `Esc` or the close button returns to the grid.
+- **AirPlay**: the transport's AirPlay button opens macOS's native route picker
+  so live channels, movies and episodes can play on an AirPlay TV or home box.
+  The badge changes to `AIRPLAY` while an external screen is receiving video.
 - **Up Next**: in the last 25 seconds of an episode, a card offers the following
   episode with a countdown, **Play Now** and **Cancel**. It switches over
   automatically when the episode ends unless cancelled.
@@ -241,11 +244,14 @@ XtreamPlayer/
 │   ├── App.swift            WindowGroup, menu commands, root view
 │   ├── AppState.swift       session, catalogs, filters, playback state
 │   ├── LoginView.swift      login form
+│   ├── SavedSource.swift    persisted named source model
+│   ├── SourcesView.swift    add / switch / rename / remove sources
 │   ├── LiveBrowserView.swift  preview player + channel list for Live TV
 │   ├── MediaInfoView.swift  normalised metadata, details card and sheet
 │   ├── MainView.swift       sidebar, top bar, adaptive grid, cards
 │   ├── DropdownMenu.swift   themed in-app dropdowns and hover states
 │   ├── Playback.swift       engine picker, AVPlayer/VLC models and surfaces
+│   ├── AirPlayRoutePicker.swift  native macOS AirPlay route button
 │   ├── PlayerView.swift     player chrome: transport bar, details, episodes
 │   ├── SeriesDetailView.swift  seasons and episodes sheet
 │   ├── Models.swift         Xtream models with tolerant decoding
@@ -280,13 +286,19 @@ strings or integers depending on the panel.
 
 ## Playback engine
 
-The full player uses VLCKit for every stream — live, movies and episodes.
+The player picks an engine from the stream's container. HLS (`.m3u8`) and
+progressive MP4/MOV use AVFoundation; MPEG-TS, MKV, AVI, FLV, WebM and the other
+containers libVLC handles use VLCKit. Xtream live channels are HLS, and movies
+and episodes are usually MP4, so most streams can be sent to an AirPlay device.
+The transport bar drives both engines identically, including episode stepping.
 
-It used to pick AVFoundation for MP4/MOV VOD because AVKit supplied native
-controls. That also meant QuickTime's floating bar appeared for some titles and
-had no idea about episodes, so "next episode" was unreachable until the user
-went back to the series list. VLCKit decodes every container and codec the
-panels serve, so the full player now always uses it and keeps one control bar.
+AVFoundation is required for AirPlay: VLCKit ships no AirPlay output module
+(its renderer API currently only knows Chromecast). The AirPlay button in the
+transport is bound to the active AVPlayer and opens Apple's system route picker;
+when an external screen is receiving video the engine badge reads `AIRPLAY`.
+For a container that needs VLCKit the button is dimmed with an explanation, and
+the badge reads `VLC`. The live preview always stays on VLCKit — open a channel
+in the full player to cast it.
 
 The custom transport adds what libVLC does not provide when it draws into a
 plain `NSView`: previous/next episode (`backward.end` / `forward.end`), −10 s and
