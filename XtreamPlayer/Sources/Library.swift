@@ -70,19 +70,68 @@ struct ResumeEntry: Codable, Identifiable, Hashable {
     }
 }
 
+// MARK: - Finished titles
+
+/// A title the user finished watching. Kept separately from `ResumeEntry` so
+/// Continue Watching stays short while "For You" can still learn the genres
+/// the user actually completes.
+struct WatchedItem: Codable, Identifiable, Hashable {
+    let id: String          // "series:<series id>" or "movie:<stream id>"
+    let kind: CatalogItem.Kind
+    /// Series id for episodes, stream id for movies — matches the catalog row.
+    let itemID: String
+    let title: String
+    let subtitle: String?
+    let image: String?
+    let ext: String
+    var finishedAt: Date
+
+    var catalogItem: CatalogItem {
+        CatalogItem(
+            id: itemID,
+            kind: kind,
+            title: subtitle ?? title,
+            subtitle: subtitle,
+            image: image.flatMap(URL.init(string:)),
+            categoryID: nil,
+            ext: ext
+        )
+    }
+}
+
 // MARK: - Store
 
-/// Favorites and playback progress, persisted to Application Support.
+/// Favorites, playback progress and finished titles, persisted locally.
 @MainActor
 final class LibraryStore: ObservableObject {
     static let shared = LibraryStore()
 
     @Published private(set) var favorites: [FavoriteItem] = []
     @Published private(set) var resume: [ResumeEntry] = []
+    @Published private(set) var completed: [WatchedItem] = []
 
     private struct Snapshot: Codable {
         var favorites: [FavoriteItem]
         var resume: [ResumeEntry]
+        var completed: [WatchedItem]
+
+        enum CodingKeys: String, CodingKey {
+            case favorites, resume, completed
+        }
+
+        init(favorites: [FavoriteItem], resume: [ResumeEntry], completed: [WatchedItem]) {
+            self.favorites = favorites
+            self.resume = resume
+            self.completed = completed
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            favorites = try values.decode([FavoriteItem].self, forKey: .favorites)
+            resume = try values.decode([ResumeEntry].self, forKey: .resume)
+            // Older libraries have no finished-title history.
+            completed = try values.decodeIfPresent([WatchedItem].self, forKey: .completed) ?? []
+        }
     }
 
     private let fileURL: URL
@@ -172,6 +221,15 @@ final class LibraryStore: ObservableObject {
 
         if duration > 1 && position / duration >= 0.98 {
             resume.removeAll { $0.id == key }
+            markCompleted(
+                kind: kind,
+                itemID: itemID,
+                seriesID: seriesID,
+                title: title,
+                subtitle: subtitle,
+                image: image,
+                ext: ext
+            )
             scheduleSave()
             return
         }
@@ -203,6 +261,43 @@ final class LibraryStore: ObservableObject {
         scheduleSave()
     }
 
+    /// Remember the series (not the episode) or movie the user just finished.
+    private func markCompleted(
+        kind: CatalogItem.Kind,
+        itemID: String,
+        seriesID: String?,
+        title: String,
+        subtitle: String?,
+        image: String?,
+        ext: String
+    ) {
+        let canonicalID = Self.tasteID(kind: kind, itemID: itemID, seriesID: seriesID)
+        let key = Self.key(kind: kind, itemID: canonicalID)
+        completed.removeAll { $0.id == key }
+        completed.insert(
+            WatchedItem(
+                id: key,
+                kind: kind,
+                itemID: canonicalID,
+                title: title,
+                subtitle: subtitle,
+                image: image,
+                ext: ext,
+                finishedAt: Date()
+            ),
+            at: 0
+        )
+        if completed.count > 200 { completed.removeLast(completed.count - 200) }
+        let cutoff = Date().addingTimeInterval(-365 * 24 * 60 * 60)
+        completed.removeAll { $0.finishedAt < cutoff }
+    }
+
+    /// Finished titles for one section, newest first. Used as recommendation
+    /// taste along with favorites.
+    func watched(for section: AppState.Section) -> [WatchedItem] {
+        completed.filter { $0.kind == section.kind }
+    }
+
     func removeResume(id: String) {
         resume.removeAll { $0.id == id }
         scheduleSave()
@@ -219,6 +314,13 @@ final class LibraryStore: ObservableObject {
         "\(kind.rawValue):\(itemID)"
     }
 
+    /// Episodes are keyed by their series so a watched episode teaches us
+    /// about the series' genres, not the episode's.
+    private static func tasteID(kind: CatalogItem.Kind, itemID: String, seriesID: String?) -> String {
+        guard kind == .series, let seriesID, !seriesID.isEmpty else { return itemID }
+        return seriesID
+    }
+
     private func load() {
         guard let data = try? Data(contentsOf: fileURL) else { return }
         let decoder = JSONDecoder()
@@ -226,6 +328,7 @@ final class LibraryStore: ObservableObject {
         guard let snapshot = try? decoder.decode(Snapshot.self, from: data) else { return }
         favorites = snapshot.favorites
         resume = snapshot.resume
+        completed = snapshot.completed
     }
 
     private func scheduleSave() {
@@ -238,7 +341,7 @@ final class LibraryStore: ObservableObject {
     }
 
     private func save() {
-        let snapshot = Snapshot(favorites: favorites, resume: resume)
+        let snapshot = Snapshot(favorites: favorites, resume: resume, completed: completed)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

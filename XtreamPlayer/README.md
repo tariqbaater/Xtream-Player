@@ -170,14 +170,18 @@ seasons/episodes, and playback of live and VOD streams.
 - **Session panel** with expiry, max connections and "Sign out".
 - **Favorites**: star overlay on any channel/movie/poster; click to star/unstar.
   Favorites appear as a sidebar row, and are persisted in `library.json`.
-  Stars set in the player record the title's folder too, so they can seed
-  "For You".
 - **Continue Watching**: sidebar row; poster shows a progress
   bar; resume seek on playback restart; direct episode replay from the shelf.
   Hovering a card reveals a ✕ to remove the entry (also on the right-click menu).
-- **For You**: sidebar row, picks items from favorited categories (cap 60),
-  excludes favorites/finished, derived locally, and follows the section's sort
-  order.
+- **Finished titles**: playback progress past 98% moves a title into a local
+  history (series episodes are recorded as the series). It never clutters
+  Continue Watching, but it teaches "For You" what the user actually finishes.
+- **For You**: sidebar row, builds a genre profile from favorites (weighted 2×)
+  and finished titles, then randomly samples matching titles from the whole
+  visible library (cap 60). Favorites and finished titles are excluded, hidden
+  folders are respected, the sample stays stable between renders, and the shelf
+  follows the section's sort order. Panels without genre data fall back to the
+  starred-folder hint.
 
 Keyboard shortcuts: `⌘1` Live, `⌘2` Movies, `⌘3` Series, `⌘R` reload section,
 `⌘W` close player, `⇧⌘Q` sign out, `⌘D` Favorites, `⇧⌘L` Continue Watching.

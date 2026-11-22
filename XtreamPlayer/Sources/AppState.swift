@@ -236,6 +236,9 @@ final class AppState: ObservableObject {
     /// Genre rows ask for filtered slices repeatedly; parsing every poster on
     /// each body pass would be wasteful on a 20k-title catalog.
     private var genreItemsCache: [String: [CatalogItem]] = [:]
+    /// "For You" samples randomly. Keep the sample stable until the catalog,
+    /// favorites, finished history or hidden folders actually change.
+    private var suggestionsCache: [Section: (signature: String, items: [CatalogItem])] = [:]
     /// Item totals after hidden categories are removed, rebuilt when either the
     /// catalog or the hidden set changes.
     private var visibleItemCountCache: [Section: Int] = [:]
@@ -348,6 +351,7 @@ final class AppState: ObservableObject {
         libraryObserver = LibraryStore.shared.objectWillChange.sink { [weak self] _ in
             guard let self else { return }
             self.itemsCache.removeAll()
+            self.suggestionsCache.removeAll()
             self.objectWillChange.send()
         }
     }
@@ -427,6 +431,7 @@ final class AppState: ObservableObject {
             catalogUpdatedAt = [:]
             itemsCache.removeAll()
             visibleItemCountCache.removeAll()
+            suggestionsCache.removeAll()
             categorySettingsSection = nil
             metadataTask?.cancel()
             metadataLookup = nil
@@ -470,6 +475,7 @@ final class AppState: ObservableObject {
         errors = [:]
         itemsCache.removeAll()
         visibleItemCountCache.removeAll()
+        suggestionsCache.removeAll()
         categorySettingsSection = nil
         // The choice stays on disk for this account; the next sign-in reloads
         // whichever account's set applies.
@@ -616,25 +622,74 @@ final class AppState: ObservableObject {
         suggestions(for: section).count
     }
 
-    /// Titles from the folder the user starred something in. Entirely local, so
-    /// it works even when the panel returns no genre or rating metadata.
+    /// Genre-based picks from the whole visible library. Favorites and finished
+    /// titles teach us which genres the user likes; the actual suggestions are
+    /// sampled from every visible title, then ordered by the section's sort.
     func suggestions(for section: Section) -> [CatalogItem] {
         let library = LibraryStore.shared
-        let categories = library.favoriteCategories(for: section)
-            .filter { isCategoryVisible($0, in: section) }
-        guard !categories.isEmpty else { return [] }
         let all = catalog[section] ?? []
-        var picks: [CatalogItem] = []
-        picks.reserveCapacity(60)
-        for item in all {
-            guard picks.count < 60 else { break }
-            guard let category = item.categoryID, categories.contains(category) else { continue }
-            guard isItemVisible(item, in: section) else { continue }
-            guard !library.isFavorite(item) else { continue }
-            if library.resumeEntry(kind: item.kind, itemID: item.id)?.isFinished == true { continue }
-            picks.append(item)
+        guard !all.isEmpty else { return [] }
+
+        let signature = suggestionsSignature(for: section, library: library)
+        if let cached = suggestionsCache[section], cached.signature == signature {
+            return cached.items
         }
-        return sorted(picks, for: section)
+
+        let favorites = library.favorites(for: section)
+        let watched = library.watched(for: section)
+        let excludedIDs = Set(favorites.map(\.itemID) + watched.map(\.itemID))
+        let visible = all.filter { isItemVisible($0, in: section) }
+
+        // Favorites are a stronger signal than something merely finished.
+        var taste: [String: Int] = [:]
+        for favorite in favorites {
+            let item = all.first { $0.id == favorite.itemID } ?? favorite.catalogItem
+            for key in genres(for: item, in: section) { taste[key, default: 0] += 2 }
+        }
+        for entry in watched {
+            let item = all.first { $0.id == entry.itemID } ?? entry.catalogItem
+            for key in genres(for: item, in: section) { taste[key, default: 0] += 1 }
+        }
+
+        var picks: [CatalogItem] = []
+        if taste.isEmpty {
+            // Some panels ship no usable genres. Starred folders are still a
+            // better hint than picking blindly, but sample them at random too.
+            let categories = library.favoriteCategories(for: section)
+                .filter { isCategoryVisible($0, in: section) }
+            let pool = visible.filter { item in
+                guard let category = item.categoryID, categories.contains(category) else { return false }
+                return !excludedIDs.contains(item.id)
+            }
+            picks = Array(pool.shuffled().prefix(60))
+        } else {
+            let scored = visible.compactMap { item -> (item: CatalogItem, score: Int)? in
+                guard !excludedIDs.contains(item.id) else { return nil }
+                let score = genres(for: item, in: section).reduce(0) { $0 + (taste[$1] ?? 0) }
+                return score > 0 ? (item, score) : nil
+            }
+            // Keep the strongest matches, then randomise inside that pool so
+            // the shelf changes without drifting away from the user's taste.
+            let ranked = scored.sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.item.id < rhs.item.id
+            }
+            let shortlist = Array(ranked.prefix(max(60, ranked.count / 4)))
+            picks = shortlist.shuffled().prefix(60).map(\.item)
+        }
+
+        let result = sorted(picks, for: section)
+        suggestionsCache[section] = (signature, result)
+        return result
+    }
+
+    private func suggestionsSignature(for section: Section, library: LibraryStore) -> String {
+        let stamp = catalogUpdatedAt[section]?.timeIntervalSince1970 ?? 0
+        let hidden = (hiddenCategories[section] ?? []).sorted().map { String($0) }.joined(separator: ",")
+        let favorites = library.favorites(for: section).map(\.id).joined(separator: ",")
+        let watched = library.watched(for: section).map(\.id).joined(separator: ",")
+        let genreStamp = section == .movies ? "\(movieGenres.count)" : "0"
+        return "\(stamp)|\(sortOrder(for: section).rawValue)|\(hidden)|\(genreStamp)|\(favorites)|\(watched)"
     }
 
     /// Provider folder for a catalog title, used when a favorite is toggled from

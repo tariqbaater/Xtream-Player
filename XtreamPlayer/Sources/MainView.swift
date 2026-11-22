@@ -874,7 +874,7 @@ private struct CatalogContentView: View {
                 StateView(
                     icon: "sparkles",
                     title: "Nothing to suggest yet",
-                    message: "Favorite a few \(state.section.shortTitle.lowercased()) and picks from those folders show up here.",
+                    message: "Favorite or finish a few \(state.section.shortTitle.lowercased()) and picks from the same genres show up here.",
                     actionTitle: "Back to \(state.section.title)"
                 ) {
                     state.backToCategories()
@@ -984,7 +984,7 @@ private struct RecommendationFeed: View {
                     if !picks.isEmpty {
                         RecommendationRow(
                             title: "For You",
-                            subtitle: "From the folders you starred",
+                            subtitle: "Picked from genres you've enjoyed",
                             items: picks,
                             onSeeAll: { state.showSuggested() }
                         )
