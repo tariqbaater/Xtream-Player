@@ -77,6 +77,7 @@ struct DropdownMenu<Label: View, Content: View>: View {
             label(controller.overTrigger, controller.isOpen)
         }
         .buttonStyle(DropdownTriggerStyle())
+        .accessibilityHint("Press Return to open")
         .onHover { hovering in
             controller.overTrigger = hovering
         }
@@ -250,6 +251,7 @@ struct DropdownToggleRow: View {
         .focusable(true)
         .onHover { hovering = $0 }
         .accessibilityLabel(title)
+        .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
     }
 }

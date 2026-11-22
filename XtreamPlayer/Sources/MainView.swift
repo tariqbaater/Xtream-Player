@@ -566,6 +566,7 @@ private struct TopBarView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Back to categories")
+                .accessibilityLabel("Back to categories")
             }
 
             VStack(alignment: .leading, spacing: 3) {
@@ -617,6 +618,7 @@ private struct TopBarView: View {
             }
             .buttonStyle(.plain)
             .help("Reload this section")
+            .accessibilityLabel("Reload this section")
 
             accountMenu
         }
@@ -1379,9 +1381,12 @@ struct FavoriteButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .opacity(revealed ? 1 : 0)
+        // Always faintly visible: an invisible but focusable star cannot be
+        // discovered with the keyboard or VoiceOver.
+        .opacity(revealed ? 1 : 0.45)
         .animation(.easeOut(duration: 0.12), value: revealed)
         .help(active ? "Remove from favorites" : "Add to favorites")
+        .accessibilityLabel(active ? "Remove \(item.title) from favorites" : "Add \(item.title) to favorites")
     }
 }
 
@@ -1400,6 +1405,8 @@ private struct ProgressBar: View {
             .frame(height: 3)
             .padding(.horizontal, 8)
             .padding(.bottom, 8)
+            .accessibilityLabel("Playback progress")
+            .accessibilityValue("\(Int(min(progress, 1) * 100)) percent")
         }
     }
 }

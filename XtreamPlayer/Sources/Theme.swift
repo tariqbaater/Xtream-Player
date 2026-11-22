@@ -7,7 +7,9 @@ enum Theme {
     static let stroke = Color.white.opacity(0.08)
     static let textPrimary = Color.white.opacity(0.94)
     static let textSecondary = Color.white.opacity(0.55)
-    static let textTertiary = Color.white.opacity(0.35)
+    /// 0.35 on this background is below WCAG AA for small text; 0.58 keeps the
+    /// quiet hierarchy while staying legible at 10–11 pt.
+    static let textTertiary = Color.white.opacity(0.58)
     static let accent = Color(red: 0.93, green: 0.28, blue: 0.24)
     static let accentSoft = Color(red: 0.98, green: 0.56, blue: 0.28)
 

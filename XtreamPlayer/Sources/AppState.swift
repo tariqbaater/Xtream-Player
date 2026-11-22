@@ -329,7 +329,6 @@ final class AppState: ObservableObject {
     /// last result until one of its inputs actually changes.
     private var liveChannelsCache: (signature: String, channels: [CatalogItem])?
     private var liveCatalogRevision = 0
-    private var libraryRevision = 0
     private var searchDebounceTask: Task<Void, Never>?
     /// Credentials/playlist inputs for sources added with Remember off.
     private var transientSources: [String: TransientSourceData] = [:]
@@ -521,8 +520,6 @@ final class AppState: ObservableObject {
         // folder grid and suggestions are driven by AppState — mirror changes.
         libraryObserver = LibraryStore.shared.objectWillChange.sink { [weak self] _ in
             guard let self else { return }
-            self.libraryRevision += 1
-            self.liveChannelsCache = nil
             self.itemsCache.removeAll()
             self.suggestionsCache.removeAll()
             self.objectWillChange.send()
@@ -1962,7 +1959,8 @@ final class AppState: ObservableObject {
     func liveChannels() -> [CatalogItem] {
         let selection = String(describing: categorySelection[.live])
         let hidden = (hiddenCategories[.live] ?? []).sorted().joined(separator: ",")
-        let signature = "\(liveCatalogRevision)|\(libraryRevision)|\(activeSearchQuery)|\(selection)|\(hidden)"
+        let favorites = LibraryStore.shared.favorites(for: .live).map(\.id).joined(separator: ",")
+        let signature = "\(liveCatalogRevision)|\(favorites)|\(activeSearchQuery)|\(selection)|\(hidden)"
         if let cached = liveChannelsCache, cached.signature == signature { return cached.channels }
 
         let query = activeSearchQuery

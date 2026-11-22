@@ -80,6 +80,8 @@ struct PlayerView: View {
             chrome
                 .opacity(chromeVisible ? 1 : 0)
                 .allowsHitTesting(chromeVisible)
+                // Opacity zero is still in the accessibility tree unless hidden.
+                .accessibilityHidden(!chromeVisible)
                 .animation(.easeInOut(duration: 0.22), value: chromeVisible)
 
             if isLiveItem, showChannels {
@@ -368,6 +370,8 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
             .help("Close player (Esc)")
+            .accessibilityLabel("Close player")
+            .accessibilityHint("Press Escape to close the player")
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title)
@@ -410,6 +414,7 @@ struct PlayerView: View {
                 }
                 .buttonStyle(.plain)
                 .help(isFavorite ? "Remove from favorites" : "Add to favorites")
+                .accessibilityLabel(isFavorite ? "Remove \(item.title) from favorites" : "Add \(item.title) to favorites")
             }
 
             if isSeriesEpisode {
@@ -425,6 +430,7 @@ struct PlayerView: View {
                 }
                 .buttonStyle(.plain)
                 .help("Episodes")
+                .accessibilityLabel(showEpisodes ? "Hide episodes" : "Show episodes")
             }
 
             if isLiveItem {
@@ -455,6 +461,7 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
             .help("Details")
+            .accessibilityLabel(showInfo ? "Hide details" : "Show details")
         }
         .padding(.horizontal, 14)
         .padding(.top, 12)
@@ -496,6 +503,8 @@ struct PlayerView: View {
                     }
                 )
                 .tint(Theme.accent)
+                .accessibilityLabel("Playback position")
+                .accessibilityValue(timeLabel(scrubPosition))
             }
 
             HStack(spacing: 6) {

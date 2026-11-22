@@ -96,6 +96,7 @@ struct LoginView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused($focus, equals: .name)
+                .accessibilityLabel("Source name")
                 .onSubmit { focus = state.sourceKind == .m3u ? .m3uURL : .server }
             }
 
@@ -184,7 +185,9 @@ struct LoginView: View {
                 TextField("http://example.com:8080", text: $state.server)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
+                    .textContentType(.URL)
                     .focused($focus, equals: .server)
+                    .accessibilityLabel("Server address")
                     .onSubmit { focus = .username }
             }
 
@@ -193,7 +196,9 @@ struct LoginView: View {
                 TextField("username", text: $state.username)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
+                    .textContentType(.username)
                     .focused($focus, equals: .username)
+                    .accessibilityLabel("Username")
                     .onSubmit { focus = .password }
             }
 
@@ -202,7 +207,9 @@ struct LoginView: View {
                 SecureField("password", text: $state.password)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
+                    .textContentType(.password)
                     .focused($focus, equals: .password)
+                    .accessibilityLabel("Password")
                     .onSubmit { submit() }
             }
         }
@@ -215,7 +222,9 @@ struct LoginView: View {
                 TextField("https://example.com/playlist.m3u8", text: $state.m3uURL)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
+                    .textContentType(.URL)
                     .focused($focus, equals: .m3uURL)
+                    .accessibilityLabel("Playlist URL")
                     .onSubmit { focus = .m3uText }
             }
 
@@ -233,6 +242,7 @@ struct LoginView: View {
                 .font(.system(size: 11.5, design: .monospaced))
                 .scrollContentBackground(.hidden)
                 .focused($focus, equals: .m3uText)
+                .accessibilityLabel("M3U playlist content")
                 .frame(height: 118)
                 .padding(6)
                 .background(

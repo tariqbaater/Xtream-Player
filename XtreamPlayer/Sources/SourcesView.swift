@@ -94,6 +94,7 @@ struct SourcesView: View {
             }
             .buttonStyle(.plain)
             .help("Close")
+            .accessibilityLabel("Close sources")
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
@@ -183,6 +184,7 @@ struct SourcesView: View {
             }
             .buttonStyle(.plain)
             .help("Rename \(source.name)")
+            .accessibilityLabel("Rename \(source.name)")
 
             Button {
                 removeTarget = source
@@ -193,6 +195,7 @@ struct SourcesView: View {
             }
             .buttonStyle(.plain)
             .help("Remove \(source.name)")
+            .accessibilityLabel("Remove \(source.name)")
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 9)
