@@ -39,17 +39,21 @@ struct PlayerView: View {
     @State private var mouseMonitor: Any?
     @State private var volumeHUDVisible = false
     @State private var volumeHUDTask: Task<Void, Never>?
+    /// AirPlay runs in a separate AVFoundation session so this player can stay
+    /// on VLCKit — required for the 4K HEVC live tier.
+    @State private var showAirPlay = false
+    @State private var resumeAfterCast = false
 
     init(item: PlayerItem, onClose: @escaping () -> Void) {
         self.item = item
         self.onClose = onClose
-        // HLS and MP4 use AVFoundation, which exposes the native AirPlay route
-        // picker for TVs and home boxes. This custom transport drives both
-        // engines, so episode stepping and channel switching are unaffected.
-        // Containers AVFoundation can't decode (TS, MKV, …) stay on VLCKit.
+        // libVLC decodes every container and codec the panels serve, including
+        // the HEVC-in-TS 4K live tier that AVFoundation renders as audio only.
+        // AirPlay is handled by a separate opt-in session (AirPlayCastView).
         _model = StateObject(wrappedValue: PlayerModel(
             url: item.url,
-            startAt: item.startAt
+            startAt: item.startAt,
+            preferredEngine: PlayerEnginePicker.mainPlayerEngine(for: item.url)
         ))
     }
 
@@ -125,6 +129,12 @@ struct PlayerView: View {
             playNext(next)
         }
         .onExitCommand(perform: onClose)
+        .sheet(isPresented: $showAirPlay, onDismiss: {
+            if resumeAfterCast { model.resume() }
+            resumeAfterCast = false
+        }) {
+            AirPlayCastView(url: item.url, title: item.title)
+        }
         .animation(.easeInOut(duration: 0.2), value: showEpisodes)
         .animation(.easeInOut(duration: 0.2), value: showChannels)
         .animation(.easeInOut(duration: 0.16), value: showInfo)
@@ -574,19 +584,10 @@ struct PlayerView: View {
 
                 Spacer()
 
-                if model.engine == .av, let player = model.avPlayer {
-                    AirPlayRoutePicker(player: player)
-                        .frame(width: 26, height: 26)
-                        .help(model.isAirPlayActive
-                              ? "Playing on AirPlay — choose another device"
-                              : "Play on an AirPlay TV or home box")
-                        .accessibilityLabel("AirPlay")
-                } else {
-                    transportButton(
-                        "airplay.video",
-                        help: "AirPlay requires an HLS or MP4 stream",
-                        enabled: false
-                    ) {}
+                transportButton("airplay.video", help: "Play on an AirPlay TV or home box") {
+                    resumeAfterCast = model.isPlaying
+                    model.pause()
+                    showAirPlay = true
                 }
 
                 transportButton("arrow.up.left.and.arrow.down.right", help: "Full screen (F)") {
@@ -601,12 +602,10 @@ struct PlayerView: View {
                     flashVolumeHUD()
                 }
 
-                Text(model.isAirPlayActive ? "AIRPLAY" : (model.engine == .vlc ? "VLC" : "HLS"))
+                Text(model.engine == .vlc ? "VLC" : "HLS")
                     .font(.system(size: 8.5, weight: .bold))
                     .tracking(0.5)
-                    .foregroundStyle(model.isAirPlayActive
-                        ? Color(red: 0.30, green: 0.85, blue: 0.50)
-                        : .white.opacity(0.35))
+                    .foregroundStyle(.white.opacity(0.35))
                     .padding(.leading, 2)
             }
         }

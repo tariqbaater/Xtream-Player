@@ -6,11 +6,11 @@ import VLCKit
 
 /// Which engine is driving playback.
 ///
-/// HLS and progressive MP4/MOV use AVFoundation so the native AirPlay route
-/// picker can hand the stream to a TV or home box — VLCKit ships no AirPlay
-/// output module. Containers libVLC alone can decode (MKV, MPEG-TS, AVI, …)
-/// keep using VLCKit. Both engines share the same custom transport, so episode
-/// stepping and channel switching work identically either way.
+/// The full player requests `.vlc`: libVLC decodes every container and codec
+/// the panels serve, including the HEVC-in-TS 4K live tier that AVFoundation
+/// renders as audio only. AVFoundation is still available for callers that
+/// need it (AirPlay casting uses its own session in `AirPlayCastView`), and
+/// `PlayerEnginePicker` picks an engine for that session's URLs.
 enum PlaybackEngine {
     case av
     case vlc
@@ -26,9 +26,14 @@ enum PlayerEnginePicker {
     static func engine(for url: URL) -> PlaybackEngine {
         let ext = url.pathExtension.lowercased()
         if vlcExtensions.contains(ext) { return .vlc }
-        // HLS and progressive MP4/MOV are native and support AirPlay.
+        // HLS and progressive MP4/MOV are native.
         return .av
     }
+
+    /// The full player must always use libVLC: it decodes the HEVC-in-TS 4K
+    /// live tier that AVFoundation renders as audio only. AirPlay is handled by
+    /// a separate AVFoundation session so this choice is never overridden.
+    static func mainPlayerEngine(for url: URL) -> PlaybackEngine { .vlc }
 }
 
 /// One playback session, backed by either AVPlayer or VLCMediaPlayer.
@@ -47,15 +52,12 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// Set once the stream reaches its natural end, so the player can offer the
     /// next episode. Not set by an explicit `stop()`.
     @Published var didFinish: Bool = false
-    /// True while AVFoundation is sending video to an AirPlay receiver.
-    @Published private(set) var isAirPlayActive: Bool = false
 
     var onProgress: ((Double, Double) -> Void)?
 
     private let url: URL
 
     private var statusObservation: NSKeyValueObservation?
-    private var airPlayObservation: NSKeyValueObservation?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     /// Item the observers above are attached to, so `load(url:)` can move them.
@@ -102,13 +104,6 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         player.allowsExternalPlayback = true
         player.volume = Float(volume)
         observeAVItem(item)
-
-        airPlayObservation = player.observe(\.isExternalPlaybackActive, options: [.initial, .new]) {
-            [weak self] player, _ in
-            DispatchQueue.main.async {
-                self?.isAirPlayActive = player.isExternalPlaybackActive
-            }
-        }
 
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 1, preferredTimescale: 600),
@@ -290,9 +285,6 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             }
             statusObservation?.invalidate()
             statusObservation = nil
-            airPlayObservation?.invalidate()
-            airPlayObservation = nil
-            isAirPlayActive = false
             player.replaceCurrentItem(with: nil)
         case .vlc:
             emitProgressIfUseful()
@@ -342,6 +334,23 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private func emitProgressIfUseful() {
         guard lastPosition > 0 else { return }
         onProgress?(lastPosition, lastDuration)
+    }
+
+    /// Explicit transport control used while an AirPlay sheet owns playback.
+    func pause() {
+        switch engine {
+        case .av: avPlayer?.pause()
+        case .vlc: vlcPlayer?.pause()
+        }
+        isPlaying = false
+    }
+
+    func resume() {
+        switch engine {
+        case .av: avPlayer?.play()
+        case .vlc: vlcPlayer?.play()
+        }
+        isPlaying = true
     }
 
     func togglePlayPause() {
@@ -428,7 +437,6 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     deinit {
         statusObservation?.invalidate()
-        airPlayObservation?.invalidate()
         progressTimer?.invalidate()
         if let timeObserver { avPlayer?.removeTimeObserver(timeObserver) }
         avPlayer?.pause()
