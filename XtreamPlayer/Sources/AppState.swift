@@ -260,6 +260,11 @@ final class AppState: ObservableObject {
         static func hiddenCategories(_ section: Section, account: String) -> String {
             "hiddenCategories.\(account).\(section.rawValue)"
         }
+        /// Catalog stamp for which the bounded movie-detail pass was last
+        /// started. Prevents a restored catalog from restarting it on launch.
+        static func movieMetadataPass(_ account: String) -> String {
+            "movieMetadataPass.\(account)"
+        }
         /// The account-agnostic key used before choices were scoped per account.
         static func legacyHiddenCategories(_ section: Section) -> String {
             "hiddenCategories.\(section.rawValue)"
@@ -469,6 +474,7 @@ final class AppState: ObservableObject {
         // The choice stays on disk for this account; the next sign-in reloads
         // whichever account's set applies.
         hiddenCategories = [:]
+        defaults.removeObject(forKey: Key.movieMetadataPass(catalogAccount))
 
         // Signing out means the next launch asks again.
         staySignedIn = false
@@ -902,11 +908,14 @@ final class AppState: ObservableObject {
     }
 
     /// How long a saved listing stays current. Live lists churn as matches come
-    /// and go; a VOD catalog changes slowly, so it can live for a day.
+    /// and go; a VOD catalog changes slowly, so a weekly refresh is plenty.
     private func catalogLifetime(_ section: Section) -> TimeInterval {
         switch section {
-        case .live: return 6 * 60 * 60
-        case .movies, .series: return 24 * 60 * 60
+        case .live: return 12 * 60 * 60
+        // VOD lists are large (18 MB together) and change slowly. Reload is
+        // always available for an explicit refresh; a normal relaunch should
+        // not pull every list again and restart the metadata pass.
+        case .movies, .series: return 7 * 24 * 60 * 60
         }
     }
 
@@ -1161,23 +1170,38 @@ final class AppState: ObservableObject {
         var isComplete: Bool { done >= total }
     }
 
-    /// Identity for the current listing so a `.task` can restart the metadata
-    /// pass when the folder, search, sort or catalog changes.
+    /// Identity for the metadata pass. Browsing, search and sort changes do
+    /// not change what a movie's provider metadata is, so they must not
+    /// restart it. Only leaving Movies or getting a new catalog should.
     var movieMetadataTrigger: String {
         let stamp = catalogUpdatedAt[.movies]?.timeIntervalSince1970 ?? 0
-        return "\(section.rawValue)|\(sortOrder(for: .movies).rawValue)|"
-            + "\(categorySelection[.movies]?.cacheTag ?? "-")|\(searchText)|\(stamp)"
+        return "\(section.rawValue)|\(catalogAccount)|\(stamp)"
     }
 
     /// Called from the catalog view's `.task(id:)`. The handle lets sign-out
     /// cancel an in-flight pass, and a changed trigger replaces it cleanly.
     func startMovieMetadataRefresh() {
         metadataTask?.cancel()
-        guard section == .movies else {
+        guard section == .movies,
+              let stamp = catalogUpdatedAt[.movies] else {
             metadataTask = nil
             metadataLookup = nil
             return
         }
+
+        // A restored listing still has its old stamp. If this catalog already
+        // had its pass, do nothing: otherwise every launch would fire another
+        // bounded sweep of get_vod_info calls and burn the CPU. Record the
+        // stamp before starting so quitting mid-pass cannot restart it later.
+        let passKey = Key.movieMetadataPass(catalogAccount)
+        if defaults.double(forKey: passKey) == stamp.timeIntervalSince1970,
+           !movieGenres.isEmpty {
+            metadataTask = nil
+            metadataLookup = nil
+            return
+        }
+        defaults.set(stamp.timeIntervalSince1970, forKey: passKey)
+
         metadataTask = Task { [weak self] in
             await self?.prepareMovieMetadata()
         }
@@ -1185,9 +1209,11 @@ final class AppState: ObservableObject {
 
     /// The movie list endpoint has neither a year nor a genre. Reading every
     /// title would be far too slow, so this walks a bounded slice in the
-    /// background, six at a time, and persists each answer. Repeated visits
-    /// continue where the last pass stopped; playback cancels it immediately.
+    /// background and persists each answer. The caller records the catalog
+    /// stamp before starting, so a relaunch never repeats the pass.
     private func prepareMovieMetadata() async {
+        defer { metadataTask = nil }
+
         guard section == .movies else { metadataLookup = nil; return }
         guard let api = session?.api else { metadataLookup = nil; return }
 
@@ -1206,17 +1232,21 @@ final class AppState: ObservableObject {
         }
         for id in visibleIDs where movieGenres[id] == nil { append(id) }
 
-        let pending = Array(ordered.prefix(2000))
-        guard !pending.isEmpty else { metadataLookup = nil; return }
+        let pending = Array(ordered.prefix(1000))
+        guard !pending.isEmpty else {
+            metadataLookup = nil
+            return
+        }
 
         let total = pending.count
         var done = 0
+        // Rebuilding every genre row is O(catalog); do it a few times per
+        // pass instead of once per small batch.
         var yearBatch: [String: Int] = [:]
         /// Empty strings are intentional: a title with no genre is marked as
         /// checked so later passes don't keep asking the panel for it.
         var genreBatch: [String: String] = [:]
         metadataLookup = MetadataLookup(done: 0, total: total)
-        defer { metadataTask = nil }
 
         func commit() {
             guard !yearBatch.isEmpty || !genreBatch.isEmpty else { return }
@@ -1229,7 +1259,9 @@ final class AppState: ObservableObject {
         }
 
         await withTaskGroup(of: (String, Int?, String).self) { group in
-            let concurrency = 6
+            // The panel only allows one connection; a smaller fan-out keeps
+            // the app responsive while the detail pass is running.
+            let concurrency = 3
             var iterator = pending.makeIterator()
             var inFlight = 0
             while inFlight < concurrency, let id = iterator.next() {
@@ -1242,20 +1274,26 @@ final class AppState: ObservableObject {
 
             while inFlight > 0, let (id, year, genres) = await group.next() {
                 inFlight -= 1
-                if Task.isCancelled { group.cancelAll(); break }
+                if Task.isCancelled {
+                    group.cancelAll()
+                    break
+                }
                 done += 1
                 if let year { yearBatch[id] = year }
                 genreBatch[id] = genres
 
-                if yearBatch.count + genreBatch.count >= 24 {
+                if yearBatch.count + genreBatch.count >= 250 {
                     commit()
                     metadataLookup = MetadataLookup(done: done, total: total)
                 }
-                if done % 100 == 0 {
+                if done % 250 == 0 {
                     saveMovieYears()
                     saveMovieGenres()
                 }
-                if playerItem != nil { group.cancelAll(); break }
+                if playerItem != nil {
+                    group.cancelAll()
+                    break
+                }
 
                 if let next = iterator.next() {
                     group.addTask {

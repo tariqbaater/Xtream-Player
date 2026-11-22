@@ -103,7 +103,9 @@ seasons/episodes, and playback of live and VOD streams.
   unreachable hosts and timeouts. The saved sign-in is reused on later launches
   until you sign out.
 - **Cached catalogs**: Live, Movies and Series are stored on disk, so a relaunch
-  shows the folders immediately instead of downloading ~22 MB of listings.
+  shows the folders immediately instead of downloading ~22 MB of listings. Live
+  refreshes after 12 hours; the much larger VOD lists after 7 days (or whenever
+  you press Reload).
 - **Live preview you control**: autoplay can be switched off, and the preview
   stops while the app is hidden or minimised.
 - **Live TV / Movies / Series** loaded from the panel, each with its categories.
@@ -113,9 +115,10 @@ seasons/episodes, and playback of live and VOD streams.
   "See All", a genre in the sidebar or a folder switches to the full poster grid.
 - **Genres from the provider**: Series genres come from the `get_series` listing;
   movies have no genre in the list endpoint, so a bounded background pass reads
-  `get_vod_info` six titles at a time and caches the answers per account. Rows
-  fill in as the pass progresses and resume on the next visit. Hidden folders
-  are excluded from genre rows, the sidebar and the genre grid.
+  `get_vod_info` three titles at a time and caches the answers per account. It
+  runs once per catalog version (or when the cache is empty), not on every
+  launch. Hidden folders are excluded from genre rows, the sidebar and the
+  genre grid.
 - **Collapsible sidebar sections**: chevrons beside CATEGORIES and GENRES expand
   or collapse those lists, and the choice is remembered between launches.
 - **In-app dropdowns**: the sort and account controls open themed panels instead
