@@ -261,10 +261,19 @@ final class AppState: ObservableObject {
     private func scheduleSearchDebounce() {
         searchDebounceTask?.cancel()
         let raw = searchText
+        let query = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // Clearing a search should clear results immediately, not after the
+        // typing pause; only non-empty input is worth debouncing.
+        if query.isEmpty || query == activeSearchQuery {
+            guard query != activeSearchQuery else { return }
+            activeSearchQuery = query
+            itemsCache.removeAll()
+            genreItemsCache.removeAll()
+            return
+        }
         searchDebounceTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 180_000_000)
             guard let self, !Task.isCancelled else { return }
-            let query = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard self.activeSearchQuery != query else { return }
             self.activeSearchQuery = query
             self.itemsCache.removeAll()
