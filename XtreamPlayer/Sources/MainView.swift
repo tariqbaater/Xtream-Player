@@ -66,6 +66,8 @@ private struct SidebarView: View {
     @EnvironmentObject private var state: AppState
     @AppStorage("sidebarCategoriesExpanded") private var categoriesExpanded = true
     @AppStorage("sidebarGenresExpanded") private var genresExpanded = true
+    @State private var signOutHovering = false
+    @State private var showingSignOutConfirmation = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -308,7 +310,7 @@ private struct SidebarView: View {
     private var footer: some View {
         HStack(spacing: 10) {
             Button {
-                state.logout()
+                showingSignOutConfirmation = true
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "rectangle.portrait.and.arrow.right")
@@ -316,12 +318,32 @@ private struct SidebarView: View {
                     Text("Sign out")
                         .font(.system(size: 11, weight: .medium))
                 }
-                .foregroundStyle(Theme.textSecondary)
+                .foregroundStyle(signOutHovering
+                    ? Color(red: 1.0, green: 0.48, blue: 0.42)
+                    : Theme.accent)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(signOutHovering ? Color.white.opacity(0.07) : .clear)
+                )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { signOutHovering = $0 }
+            .help("Sign out of the current source")
+            .confirmationDialog(
+                "Sign out of Xtream Player?",
+                isPresented: $showingSignOutConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Sign Out", role: .destructive) { state.logout() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(state.session?.sourceKind == .m3u
+                     ? "This playlist will be removed from this Mac. You'll need to add it again to reconnect."
+                     : "Your saved credentials will be removed from this Mac. You'll need to sign in again.")
+            }
 
             Spacer()
 
