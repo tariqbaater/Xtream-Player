@@ -118,6 +118,10 @@ seasons/episodes, and playback of live and VOD streams.
   are excluded from genre rows, the sidebar and the genre grid.
 - **Collapsible sidebar sections**: chevrons beside CATEGORIES and GENRES expand
   or collapse those lists, and the choice is remembered between launches.
+- **In-app dropdowns**: the sort and account controls open themed panels instead
+  of native macOS pop-ups. Options and account switches have hover, focus and
+  selected states; clicking outside or pressing Escape closes the panel. Sidebar
+  sections, folders and genres use the same hover treatment.
 - **Category picker**: the slider button beside the sidebar's CATEGORIES header
   (or **Account → Manage Categories…**) chooses which provider folders are shown
   for Live, Movies and Series. Hidden folders also disappear from search,
@@ -193,6 +197,7 @@ XtreamPlayer/
 │   ├── LiveBrowserView.swift  preview player + channel list for Live TV
 │   ├── MediaInfoView.swift  normalised metadata, details card and sheet
 │   ├── MainView.swift       sidebar, top bar, adaptive grid, cards
+│   ├── DropdownMenu.swift   themed in-app dropdowns and hover states
 │   ├── Playback.swift       engine picker, AVPlayer/VLC models and surfaces
 │   ├── PlayerView.swift     player chrome: transport bar, details, episodes
 │   ├── SeriesDetailView.swift  seasons and episodes sheet

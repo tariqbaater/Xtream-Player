@@ -25,6 +25,10 @@ struct MainView: View {
                     }
                     VStack(spacing: 0) {
                         TopBarView()
+                            // Dropdown panels extend below the toolbar. Without
+                            // this they are painted under CatalogContentView,
+                            // so the cards hide the lower part of the menu.
+                            .zIndex(100)
                         Divider().overlay(Theme.stroke)
                         CatalogContentView()
                     }
@@ -102,18 +106,14 @@ private struct SidebarView: View {
                             .padding(.vertical, 7)
 
                         HStack(spacing: 4) {
-                            Button {
+                            SidebarIconButton(
+                                systemName: genresExpanded ? "chevron.down" : "chevron.right",
+                                pointSize: 8.5,
+                                width: 14,
+                                help: genresExpanded ? "Collapse genres" : "Expand genres"
+                            ) {
                                 withAnimation(.easeInOut(duration: 0.15)) { genresExpanded.toggle() }
-                            } label: {
-                                Image(systemName: genresExpanded ? "chevron.down" : "chevron.right")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(Theme.textTertiary)
-                                    .frame(width: 14, height: 18)
-                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
-                            .help(genresExpanded ? "Collapse genres" : "Expand genres")
-                            .accessibilityLabel(genresExpanded ? "Collapse genres" : "Expand genres")
 
                             Text("GENRES")
                                 .font(.system(size: 9.5, weight: .semibold))
@@ -208,58 +208,19 @@ private struct SidebarView: View {
     }
 
     private func sectionRow(_ section: AppState.Section) -> some View {
-        let selected = state.section == section
-        return Button {
-            state.select(section)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: section.icon)
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 18)
-                Text(section.title)
-                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
-                Spacer()
-                if state.isLoading(section) {
-                    ProgressView().controlSize(.mini)
-                } else if state.itemCount(for: section) > 0 {
-                    Text("\(state.itemCount(for: section))")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Theme.textTertiary)
-                }
-            }
-            .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(selected ? Color.white.opacity(0.10) : .clear)
-            )
-            .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Theme.accentGradient)
-                    .frame(width: 2.5, height: 14)
-                    .opacity(selected ? 1 : 0)
-                    .padding(.leading, 2)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        SidebarSectionRow(section: section)
     }
 
     private var categoriesHeader: some View {
         HStack(spacing: 2) {
-            Button {
+            SidebarIconButton(
+                systemName: categoriesExpanded ? "chevron.down" : "chevron.right",
+                pointSize: 8.5,
+                width: 14,
+                help: categoriesExpanded ? "Collapse categories" : "Expand categories"
+            ) {
                 withAnimation(.easeInOut(duration: 0.15)) { categoriesExpanded.toggle() }
-            } label: {
-                Image(systemName: categoriesExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(Theme.textTertiary)
-                    .frame(width: 14, height: 18)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .help(categoriesExpanded ? "Collapse categories" : "Expand categories")
-            .accessibilityLabel(categoriesExpanded ? "Collapse categories" : "Expand categories")
 
             Text("CATEGORIES")
                 .font(.system(size: 9.5, weight: .semibold))
@@ -271,18 +232,12 @@ private struct SidebarView: View {
                     .font(.system(size: 9))
                     .foregroundStyle(Theme.textTertiary)
             }
-            Button {
+            SidebarIconButton(
+                systemName: "slider.horizontal.3",
+                help: "Choose which \(state.section.shortTitle.lowercased()) categories to show"
+            ) {
                 state.categorySettingsSection = state.section
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Theme.textTertiary)
-                    .frame(width: 18, height: 18)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .help("Choose which \(state.section.shortTitle.lowercased()) categories to show")
-            .accessibilityLabel("Manage \(state.section.title) categories")
         }
         .padding(.horizontal, 14)
         .padding(.top, 16)
@@ -335,35 +290,13 @@ private struct SidebarView: View {
         count: Int,
         action: @escaping () -> Void
     ) -> some View {
-        let selected = state.selection(for: state.section) == selection
-        return Button(action: action) {
-            HStack(spacing: 8) {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 9))
-                        .foregroundStyle(icon == "star.fill" ? Theme.accentSoft.opacity(0.9) : Theme.textTertiary)
-                        .frame(width: 12)
-                }
-                Text(title)
-                    .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(Theme.textTertiary)
-                }
-            }
-            .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(selected ? Color.white.opacity(0.09) : .clear)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        SidebarSelectionRow(
+            title: title,
+            icon: icon,
+            selection: selection,
+            count: count,
+            action: action
+        )
     }
 
     private var footer: some View {
@@ -392,6 +325,134 @@ private struct SidebarView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
+    }
+}
+
+// MARK: - Sidebar rows
+
+/// Sidebar buttons share one hover treatment so sections, folders and genres
+/// all respond the same way to the mouse. Selected rows keep their accent bar.
+private struct SidebarSectionRow: View {
+    let section: AppState.Section
+    @EnvironmentObject private var state: AppState
+    @State private var hovering = false
+
+    var body: some View {
+        let selected = state.section == section
+        Button {
+            state.select(section)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: section.icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 18)
+                Text(section.title)
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                Spacer()
+                if state.isLoading(section) {
+                    ProgressView().controlSize(.mini)
+                } else if state.itemCount(for: section) > 0 {
+                    Text("\(state.itemCount(for: section))")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+            }
+            .foregroundStyle(selected ? Theme.textPrimary : (hovering ? Color.white.opacity(0.85) : Theme.textSecondary))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(selected ? Color.white.opacity(0.10)
+                          : (hovering ? Color.white.opacity(0.055) : .clear))
+            )
+            .overlay(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Theme.accentGradient)
+                    .frame(width: 2.5, height: 14)
+                    .opacity(selected ? 1 : 0)
+                    .padding(.leading, 2)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(section.title)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
+private struct SidebarSelectionRow: View {
+    let title: String
+    let icon: String?
+    let selection: CategorySelection
+    let count: Int
+    let action: () -> Void
+
+    @EnvironmentObject private var state: AppState
+    @State private var hovering = false
+
+    var body: some View {
+        let selected = state.selection(for: state.section) == selection
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 9))
+                        .foregroundStyle(icon == "star.fill" ? Theme.accentSoft.opacity(0.9) : Theme.textTertiary)
+                        .frame(width: 12)
+                }
+                Text(title)
+                    .font(.system(size: 11.5, weight: selected || hovering ? .semibold : .regular))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+            }
+            .foregroundStyle(selected || hovering ? Theme.textPrimary : Theme.textSecondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(selected ? Color.white.opacity(0.09)
+                          : (hovering ? Color.white.opacity(0.055) : .clear))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(count > 0 ? "\(title), \(count)" : title)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
+private struct SidebarIconButton: View {
+    let systemName: String
+    var pointSize: CGFloat = 9.5
+    var width: CGFloat = 18
+    let help: String
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: pointSize, weight: .semibold))
+                .foregroundStyle(hovering ? Theme.textPrimary : Theme.textTertiary)
+                .frame(width: width, height: 18)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(hovering ? Color.white.opacity(0.09) : .clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -504,30 +565,21 @@ private struct TopBarView: View {
     }
 
     private var sortMenu: some View {
-        Menu {
-            sortOption(.provider)
-            Divider()
-            sortOption(.nameAscending)
-            sortOption(.nameDescending)
-            Divider()
-            sortOption(.ratingDescending)
-            sortOption(.ratingAscending)
-            Divider()
-            sortOption(.yearDescending)
-            sortOption(.yearAscending)
-            Divider()
-            sortOption(.recentlyAdded)
-        } label: {
+        let current = state.sortOrder(for: state.section)
+        return DropdownMenu { hovering, open in
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up.arrow.down")
                     .font(.system(size: 10, weight: .semibold))
-                Text(state.sortOrder(for: state.section).chipTitle)
+                Text(current.chipTitle)
                     .font(.system(size: 10.5, weight: .medium))
                     .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(open ? 180 : 0))
             }
             .foregroundStyle(
-                state.sortOrder(for: state.section) == .provider
-                    ? Theme.textSecondary
+                current == .provider
+                    ? (hovering || open ? Theme.textPrimary : Theme.textSecondary)
                     : Theme.accentSoft
             )
             .padding(.horizontal, 9)
@@ -538,26 +590,38 @@ private struct TopBarView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Theme.stroke)
+                    .stroke(hovering || open ? Color.white.opacity(0.20) : Theme.stroke)
             )
             .contentShape(Rectangle())
+        } content: { close in
+            VStack(alignment: .leading, spacing: 0) {
+                sortOption(.provider, close: close)
+                DropdownSeparator()
+                sortOption(.nameAscending, close: close)
+                sortOption(.nameDescending, close: close)
+                DropdownSeparator()
+                sortOption(.ratingDescending, close: close)
+                sortOption(.ratingAscending, close: close)
+                DropdownSeparator()
+                sortOption(.yearDescending, close: close)
+                sortOption(.yearAscending, close: close)
+                DropdownSeparator()
+                sortOption(.recentlyAdded, close: close)
+            }
+            .frame(width: 190, alignment: .leading)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("Sort \(state.section.title.lowercased())")
-        .accessibilityLabel("Sort by \(state.sortOrder(for: state.section).title)")
+        .accessibilityLabel("Sort by \(current.title)")
     }
 
-    private func sortOption(_ order: SortOrder) -> some View {
-        Button {
+    private func sortOption(_ order: SortOrder, close: @escaping () -> Void) -> some View {
+        DropdownRow(
+            title: order.title,
+            selected: state.sortOrder(for: state.section) == order
+        ) {
+            close()
             state.setSort(order, for: state.section)
-        } label: {
-            if state.sortOrder(for: state.section) == order {
-                Label(order.title, systemImage: "checkmark")
-            } else {
-                Text(order.title)
-            }
         }
     }
 
@@ -639,30 +703,52 @@ private struct TopBarView: View {
     }
 
     private var accountMenu: some View {
-        Menu {
-            if let session = state.session {
-                Text("\(session.username) — expires \(session.expiry)")
-                Text("Connections: \(session.activeConnections) / \(session.maxConnections)")
-                if !catalogStatus.isEmpty {
-                    Text("Lists: \(catalogStatus)")
-                }
-                Divider()
-            }
-            Button("Manage Categories…") { state.categorySettingsSection = state.section }
-            Button("Reload Section") { state.reloadCurrentSection() }
-            Toggle("Sign in automatically", isOn: $state.staySignedIn)
-            Toggle("Auto-play live preview", isOn: $livePreviewAutoplay)
-            Divider()
-            Button("Sign Out") { state.logout() }
-        } label: {
+        DropdownMenu { hovering, open in
             Image(systemName: "person.crop.circle")
                 .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(Theme.textSecondary)
+                .foregroundStyle(hovering || open ? Theme.textPrimary : Theme.textSecondary)
+                .frame(width: 28, height: 28)
+                .background(
+                    Circle()
+                        .fill(hovering || open ? Color.white.opacity(0.10) : .clear)
+                )
+                .contentShape(Circle())
+        } content: { close in
+            VStack(alignment: .leading, spacing: 0) {
+                if let session = state.session {
+                    DropdownHeader(
+                        title: session.username,
+                        detail: "Expires \(session.expiry) · \(session.activeConnections)/\(session.maxConnections) connections"
+                            + (catalogStatus.isEmpty ? "" : "\nLists: \(catalogStatus)")
+                    )
+                    DropdownSeparator()
+                }
+                DropdownRow(title: "Manage Categories…", icon: "slider.horizontal.3") {
+                    close()
+                    state.categorySettingsSection = state.section
+                }
+                DropdownRow(title: "Reload Section", icon: "arrow.clockwise") {
+                    close()
+                    state.reloadCurrentSection()
+                }
+                DropdownSeparator()
+                DropdownToggleRow(title: "Sign in automatically", isOn: $state.staySignedIn)
+                DropdownToggleRow(title: "Auto-play live preview", isOn: $livePreviewAutoplay)
+                DropdownSeparator()
+                DropdownRow(
+                    title: "Sign Out",
+                    icon: "rectangle.portrait.and.arrow.right",
+                    destructive: true
+                ) {
+                    close()
+                    state.logout()
+                }
+            }
+            .frame(width: 290, alignment: .leading)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("Account")
+        .accessibilityLabel("Account")
     }
 
     /// "Live 2 h ago · Movies 1 d ago" — which listings are stored on disk and
