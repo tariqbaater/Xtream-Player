@@ -144,6 +144,16 @@ struct Session {
     var supportsVOD: Bool { sourceKind.supportsVOD }
 }
 
+/// Inputs for a source the user chose not to remember. Held only for the
+/// current session so switching away and back still works, and never written
+/// to disk — `SavedSource` intentionally omits these fields.
+private struct TransientSourceData {
+    var password: String?
+    var m3uURL: String?
+    var m3uText: String?
+    var playlist: M3UPlaylist?
+}
+
 // MARK: - App state
 
 @MainActor
@@ -207,9 +217,13 @@ final class AppState: ObservableObject {
 
     // Browsing
     @Published var section: Section = .live
+    /// Raw text field value. Results follow `activeSearchQuery`, which is
+    /// debounced so typing doesn't re-filter and re-sort a 20k-item catalog on
+    /// every keystroke.
     @Published var searchText = "" {
-        didSet { itemsCache.removeAll() }
+        didSet { scheduleSearchDebounce() }
     }
+    @Published private(set) var activeSearchQuery = ""
     @Published private(set) var categorySelection: [Section: CategorySelection] = [:]
     @Published private(set) var categories: [Section: [Category]] = [:]
     @Published private(set) var categoryCounts: [Section: [String: Int]] = [:]
@@ -239,6 +253,33 @@ final class AppState: ObservableObject {
         if let original = sourceKindBeforePicker { sourceKind = original }
         sourceKindBeforePicker = nil
         sourcePickerPresented = false
+    }
+
+    /// Wait for a short pause in typing before publishing a new query. The
+    /// catalog query functions read `activeSearchQuery`, so the expensive
+    /// filter/sort work happens once per pause instead of per keystroke.
+    private func scheduleSearchDebounce() {
+        searchDebounceTask?.cancel()
+        let raw = searchText
+        searchDebounceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard let self, !Task.isCancelled else { return }
+            let query = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard self.activeSearchQuery != query else { return }
+            self.activeSearchQuery = query
+            self.itemsCache.removeAll()
+            self.genreItemsCache.removeAll()
+        }
+    }
+
+    /// Source changes must drop the current query immediately, without waiting
+    /// for the debounce timer to fire.
+    private func resetSearch() {
+        searchText = ""
+        searchDebounceTask?.cancel()
+        searchDebounceTask = nil
+        activeSearchQuery = ""
+        itemsCache.removeAll()
     }
 
     // Sorting
@@ -284,6 +325,14 @@ final class AppState: ObservableObject {
     /// Item totals after hidden categories are removed, rebuilt when either the
     /// catalog or the hidden set changes.
     private var visibleItemCountCache: [Section: Int] = [:]
+    /// Filtered live channels are read several times per view pass, so keep the
+    /// last result until one of its inputs actually changes.
+    private var liveChannelsCache: (signature: String, channels: [CatalogItem])?
+    private var liveCatalogRevision = 0
+    private var libraryRevision = 0
+    private var searchDebounceTask: Task<Void, Never>?
+    /// Credentials/playlist inputs for sources added with Remember off.
+    private var transientSources: [String: TransientSourceData] = [:]
 
     /// Synthetic folder for streams the panel shipped without a category.
     static let uncategorizedID = "xtream:uncategorized"
@@ -472,6 +521,8 @@ final class AppState: ObservableObject {
         // folder grid and suggestions are driven by AppState — mirror changes.
         libraryObserver = LibraryStore.shared.objectWillChange.sink { [weak self] _ in
             guard let self else { return }
+            self.libraryRevision += 1
+            self.liveChannelsCache = nil
             self.itemsCache.removeAll()
             self.suggestionsCache.removeAll()
             self.objectWillChange.send()
@@ -549,7 +600,7 @@ final class AppState: ObservableObject {
             )
             install(session)
             saveSource(from: session, name: resolvedName, server: trimmedServer,
-                       username: trimmedUser, password: rememberPassword ? password : nil,
+                       username: trimmedUser, password: password,
                        m3uURL: nil, m3uText: nil, remember: rememberPassword)
 
             await load(.live)
@@ -603,9 +654,8 @@ final class AppState: ObservableObject {
             install(session)
             saveSource(from: session, name: resolvedName, server: nil,
                        username: nil, password: nil,
-                       m3uURL: rememberPassword && !trimmedURL.isEmpty ? trimmedURL : nil,
-                       m3uText: rememberPassword && trimmedURL.isEmpty ? trimmedText : nil,
-                       remember: rememberPassword)
+                       m3uURL: trimmedURL, m3uText: trimmedText,
+                       remember: rememberPassword, playlist: playlist)
             // Reconnecting to the same URL must pick up edits to the playlist
             // even when an older cache snapshot is still within its lifetime.
             await load(.live, force: true)
@@ -669,7 +719,8 @@ final class AppState: ObservableObject {
         password: String?,
         m3uURL: String?,
         m3uText: String?,
-        remember: Bool
+        remember: Bool,
+        playlist: M3UPlaylist? = nil
     ) {
         let source = SavedSource(
             id: session.sourceID,
@@ -677,15 +728,27 @@ final class AppState: ObservableObject {
             kind: session.sourceKind,
             server: server,
             username: username,
-            password: password,
-            m3uURL: m3uURL,
-            m3uText: m3uText,
+            // Raw inputs are only ever written for remembered sources.
+            password: remember ? password : nil,
+            m3uURL: remember ? m3uURL : nil,
+            m3uText: remember ? m3uText : nil,
             host: session.host,
             expiry: session.expiry,
             remember: remember
         )
         savedSources.removeAll { $0.id == source.id }
         savedSources.append(source)
+        if remember {
+            transientSources.removeValue(forKey: source.id)
+        } else {
+            // Keep switching possible for this launch, but never on disk.
+            transientSources[source.id] = TransientSourceData(
+                password: password,
+                m3uURL: m3uURL,
+                m3uText: m3uText,
+                playlist: playlist
+            )
+        }
         defaults.set(source.id, forKey: Key.activeSourceID)
         persistSources()
     }
@@ -701,6 +764,7 @@ final class AppState: ObservableObject {
         // Switching must not change the user's auto-sign-in preference; the
         // login helpers set it from the "Remember" checkbox on their own.
         let previousStaySignedIn = staySignedIn
+        let transient = transientSources[source.id]
         sourceKind = source.kind
         sourceName = source.name
         rememberPassword = source.remember
@@ -709,7 +773,7 @@ final class AppState: ObservableObject {
         case .xtream:
             guard let server = source.server,
                   let username = source.username,
-                  let password = source.password else {
+                  let password = source.password ?? transient?.password else {
                 loginError = "This source's saved credentials are missing. Please add it again."
                 return
             }
@@ -724,9 +788,9 @@ final class AppState: ObservableObject {
             self.server = ""
             self.username = ""
             self.password = ""
-            self.m3uURL = source.m3uURL ?? ""
-            self.m3uText = source.m3uText ?? ""
-            if let playlist = loadSavedM3UPlaylist(for: source.id) {
+            self.m3uURL = source.m3uURL ?? transient?.m3uURL ?? ""
+            self.m3uText = source.m3uText ?? transient?.m3uText ?? ""
+            if let playlist = loadSavedM3UPlaylist(for: source.id) ?? transient?.playlist {
                 isLoggingIn = true
                 defer { isLoggingIn = false }
                 install(makeM3USession(from: playlist, name: source.name))
@@ -762,6 +826,7 @@ final class AppState: ObservableObject {
     func removeSavedSource(_ source: SavedSource) {
         let wasActive = session?.sourceID == source.id
         savedSources.removeAll { $0.id == source.id }
+        transientSources.removeValue(forKey: source.id)
         try? FileManager.default.removeItem(at: m3uFileURL(for: source.id))
         persistSources()
 
@@ -781,6 +846,8 @@ final class AppState: ObservableObject {
     /// can leak in after a source change.
     private func install(_ newSession: Session) {
         sessionGeneration += 1
+        liveCatalogRevision += 1
+        liveChannelsCache = nil
         session = newSession
         // A playing stream or open detail sheet belongs to the previous source.
         playerItem = nil
@@ -789,7 +856,7 @@ final class AppState: ObservableObject {
         livePreviewID = nil
         liveQueue = []
         section = .live
-        searchText = ""
+        resetSearch()
         categorySelection = [:]
         categoryCounts = [:]
         categories = [:]
@@ -824,13 +891,17 @@ final class AppState: ObservableObject {
         let previousAccount = catalogAccount
         let currentSourceID = session?.sourceID
         sessionGeneration += 1
+        liveCatalogRevision += 1
+        liveChannelsCache = nil
+        // In-memory credentials for "Remember off" sources die with the session.
+        transientSources.removeAll()
         session = nil
         playerItem = nil
         seriesTarget = nil
         infoTarget = nil
         livePreviewID = nil
         liveQueue = []
-        searchText = ""
+        resetSearch()
         categorySelection = [:]
         categoryCounts = [:]
         categories = [:]
@@ -1206,7 +1277,7 @@ final class AppState: ObservableObject {
         // First visit in this run: put the saved listing on screen straight
         // away. It is only refetched once it ages past the section's lifetime,
         // which keeps a relaunch from pulling ~22 MB of listings again.
-        if !force, catalog[section] == nil, let savedAt = restoreCatalog(section),
+        if !force, catalog[section] == nil, let savedAt = await restoreCatalog(section),
            Date().timeIntervalSince(savedAt) < catalogLifetime(section) {
             return
         }
@@ -1361,6 +1432,8 @@ final class AppState: ObservableObject {
                 for: section
             )
 
+            if section == .live { liveCatalogRevision += 1 }
+
             // A folder can disappear after a reload, or be hidden in settings;
             // don't strand the user in it.
             if case .category(let id) = categorySelection[section],
@@ -1414,8 +1487,16 @@ final class AppState: ObservableObject {
     }
 
     /// Loads a section's disk copy into memory and returns when it was written.
-    private func restoreCatalog(_ section: Section) -> Date? {
-        guard let snapshot = CatalogCache.load(section, account: catalogAccount) else { return nil }
+    /// Decoding a 4–11 MB snapshot is off-main work: doing it on the main actor
+    /// froze the UI on every launch and source switch.
+    private func restoreCatalog(_ section: Section) async -> Date? {
+        let account = catalogAccount
+        let generation = sessionGeneration
+        let snapshot = await Task.detached(priority: .utility) {
+            CatalogCache.load(section, account: account)
+        }.value
+        guard generation == sessionGeneration, let snapshot else { return nil }
+        liveCatalogRevision += 1
         catalog[section] = snapshot.items
         categories[section] = snapshot.categories
         categoryCounts[section] = snapshot.counts
@@ -1515,7 +1596,7 @@ final class AppState: ObservableObject {
     }
 
     func items(for section: Section) -> [CatalogItem] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let query = activeSearchQuery
         let matchesQuery: (CatalogItem) -> Bool = { item in
             query.isEmpty || item.title.lowercased().contains(query)
         }
@@ -1879,25 +1960,34 @@ final class AppState: ObservableObject {
     /// grid here — the sidebar categories are the folders — so an explicit
     /// "no selection" means every channel rather than nothing.
     func liveChannels() -> [CatalogItem] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let selection = String(describing: categorySelection[.live])
+        let hidden = (hiddenCategories[.live] ?? []).sorted().joined(separator: ",")
+        let signature = "\(liveCatalogRevision)|\(libraryRevision)|\(activeSearchQuery)|\(selection)|\(hidden)"
+        if let cached = liveChannelsCache, cached.signature == signature { return cached.channels }
+
+        let query = activeSearchQuery
         let matches: (CatalogItem) -> Bool = { item in
             query.isEmpty || item.title.lowercased().contains(query)
         }
         let all = catalog[.live] ?? []
 
+        let channels: [CatalogItem]
         switch categorySelection[.live] {
         case .favorites:
-            return LibraryStore.shared.favorites(for: .live)
+            channels = LibraryStore.shared.favorites(for: .live)
                 .map(\.catalogItem)
                 .filter { isItemVisible($0, in: .live) && matches($0) }
         case .category(let id):
             if id == Self.uncategorizedID {
-                return all.filter { isUncategorized($0) && matches($0) }
+                channels = all.filter { isUncategorized($0) && matches($0) }
+            } else {
+                channels = all.filter { $0.categoryID == id && matches($0) }
             }
-            return all.filter { $0.categoryID == id && matches($0) }
         default:
-            return all.filter { isItemVisible($0, in: .live) && matches($0) }
+            channels = all.filter { isItemVisible($0, in: .live) && matches($0) }
         }
+        liveChannelsCache = (signature, channels)
+        return channels
     }
 
     /// Channel shown in the preview: the explicit choice, else the list's head.
@@ -1938,7 +2028,7 @@ final class AppState: ObservableObject {
         case .continueWatching: selection = "resume"
         case .suggested: selection = "suggested"
         }
-        return "\(section.rawValue)|\(selection)|\(sortOrder(for: section).rawValue)|\(searchText)"
+        return "\(section.rawValue)|\(selection)|\(sortOrder(for: section).rawValue)|\(activeSearchQuery)"
     }
 
     func categoryName(for id: String?, in section: Section) -> String? {
