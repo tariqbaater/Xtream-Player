@@ -54,7 +54,11 @@ struct MainView: View {
         .sheet(isPresented: $state.sourcePickerPresented) {
             LoginView { state.cancelSourcePicker() }
                 .environmentObject(state)
-                .frame(minWidth: 500, minHeight: 620)
+                .frame(minWidth: 500, minHeight: 660)
+        }
+        .sheet(isPresented: $state.sourcesViewPresented) {
+            SourcesView()
+                .environmentObject(state)
         }
         .animation(.easeInOut(duration: 0.18), value: state.playerItem?.id)
     }
@@ -175,7 +179,42 @@ private struct SidebarView: View {
         .padding(.bottom, 14)
     }
 
+    /// Clicking the active source name opens the other saved sources for an
+    /// instant switch — no sign-out and no credential prompt.
     private var accountCard: some View {
+        DropdownMenu(alignment: .topLeading, panelTopOffset: 74) { hovering, open in
+            accountCardLabel(hovering: hovering, open: open)
+        } content: { close in
+            VStack(alignment: .leading, spacing: 0) {
+                DropdownHeader(
+                    title: "Sources",
+                    detail: "Click a name to switch without signing out"
+                )
+                DropdownSeparator()
+                ForEach(state.savedSources) { source in
+                    DropdownRow(
+                        title: source.name,
+                        icon: source.icon,
+                        selected: source.id == state.session?.sourceID
+                    ) {
+                        close()
+                        Task { await state.connectToSavedSource(source) }
+                    }
+                }
+                DropdownSeparator()
+                DropdownRow(title: "Manage Sources…", icon: "gearshape") {
+                    close()
+                    state.sourcesViewPresented = true
+                }
+            }
+            .frame(width: 260, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 16)
+        .help("Switch source")
+    }
+
+    private func accountCardLabel(hovering: Bool, open: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Circle()
@@ -186,6 +225,9 @@ private struct SidebarView: View {
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(hovering || open ? Theme.textPrimary : Theme.textTertiary)
             }
             Text(state.session?.sourceKind == .m3u
                  ? "M3U playlist" : "expires \(state.session?.expiry ?? "—")")
@@ -200,10 +242,13 @@ private struct SidebarView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Theme.surfaceRaised)
+                .fill(hovering || open ? Color.white.opacity(0.09) : Theme.surfaceRaised)
         )
-        .padding(.horizontal, 12)
-        .padding(.bottom, 16)
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(Theme.stroke)
+        )
+        .contentShape(Rectangle())
     }
 
     private var sectionList: some View {
@@ -341,8 +386,8 @@ private struct SidebarView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text(state.session?.sourceKind == .m3u
-                     ? "This playlist will be removed from this Mac. You'll need to add it again to reconnect."
-                     : "Your saved credentials will be removed from this Mac. You'll need to sign in again.")
+                     ? "All saved sources and their cached listings will be removed from this Mac. You'll need to add them again."
+                     : "All saved sources and credentials will be removed from this Mac. You'll need to sign in again.")
             }
 
             Spacer()
@@ -754,10 +799,9 @@ private struct TopBarView: View {
                     )
                     DropdownSeparator()
                 }
-                DropdownRow(title: "Switch Source…", icon: "network") {
+                DropdownRow(title: "Switch Sources…", icon: "network") {
                     close()
-                    state.sourceKindBeforePicker = state.session?.sourceKind
-                    state.sourcePickerPresented = true
+                    state.sourcesViewPresented = true
                 }
                 DropdownRow(title: "Manage Categories…", icon: "slider.horizontal.3") {
                     close()

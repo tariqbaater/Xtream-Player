@@ -7,7 +7,7 @@ struct LoginView: View {
     /// Set when presented as a sheet over the main window (Switch Source).
     var onCancel: (() -> Void)? = nil
 
-    private enum Field: Hashable { case server, username, password, m3uURL, m3uText }
+    private enum Field: Hashable { case name, server, username, password, m3uURL, m3uText }
 
     var body: some View {
         ZStack {
@@ -86,6 +86,18 @@ struct LoginView: View {
                 }
             }
             .pickerStyle(.segmented)
+
+            fieldLabel("Source Name")
+            FieldShell(icon: "tag") {
+                TextField(
+                    state.sourceKind == .m3u ? "e.g. Living Room M3U" : "e.g. Home Xtream",
+                    text: $state.sourceName
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused($focus, equals: .name)
+                .onSubmit { focus = state.sourceKind == .m3u ? .m3uURL : .server }
+            }
 
             switch state.sourceKind {
             case .xtream: xtreamFields
@@ -262,6 +274,10 @@ struct LoginView: View {
     }
 
     private func setInitialFocus() {
+        if state.sourceName.trimmingCharacters(in: .whitespaces).isEmpty {
+            focus = .name
+            return
+        }
         switch state.sourceKind {
         case .xtream:
             focus = state.server.isEmpty ? .server : .username

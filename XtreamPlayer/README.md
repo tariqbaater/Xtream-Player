@@ -60,9 +60,11 @@ re-signs it ad-hoc. Newer 3.7.x archives from the same directory work too.
 
 ## Sign in
 
-The login form has a **Source** switch: **Xtream** or **M3U**. The same switch is
-available from **Account → Switch Source…** in the top bar, so the provider can
-be changed without signing out first.
+The login form has a **Source** switch: **Xtream** or **M3U**, plus a **Source
+Name** so each connection can be labelled (for example "Home Xtream" or
+"Living Room M3U"). The login can be reopened from **Account → Switch Sources…**
+in the top bar or **Add Source** in the source list, so providers can be added
+without signing out first.
 
 ### Xtream
 
@@ -92,14 +94,20 @@ the folder visibility settings work exactly as they do for Xtream. **M3U sources
 provide Live TV only** — Movies and Series need the provider's VOD detail
 endpoints, so those sections are hidden while an M3U source is active.
 
-### Staying signed in
+### Multiple sources
 
-With "Remember … on this Mac" enabled, the saved source is reused on the next
-launch. Xtream credentials are checked once with the panel; an M3U playlist is
-stored locally and restored without a network request. "Sign in automatically"
-in the account menu turns this off for the next launch; **Sign Out** turns it
-off immediately and deletes the saved password / playlist, so the next launch
-asks again.
+Every connection you add stays in the source list under the name you gave it.
+Click the source name in the sidebar (the card with the green dot) to see all
+saved sources and switch with one click — no sign-out, no credential prompt.
+**Account → Switch Sources…** in the top bar opens the same list with rename and
+remove controls. Each source keeps its own catalog cache, hidden folders and
+genre preferences, so switching back is instant and never mixes listings.
+
+Only sources added with "Remember … on this Mac" enabled survive a relaunch;
+the rest stay available until **Sign Out**. The active source is restored on
+launch when automatic sign-in is enabled. Xtream credentials are checked once
+with the panel; an M3U playlist is stored locally and restored without a
+network request. **Sign Out** clears every saved source and its cached listing.
 
 Xtream has no session token — every `player_api.php` call carries the
 credentials — so this is the closest thing to a persistent login.
@@ -130,14 +138,14 @@ python3 -m http.server 8100 --directory mock
 
 ## What it does
 
-- **Sources**: Xtream panel (`player_api.php`) or M3U playlist (URL or pasted
-  text), switchable from the login form and the account menu. Errors are
-  reported in the form; the chosen source is reused on later launches until you
-  sign out. M3U is Live TV only.
-- **Cached catalogs**: Live, Movies and Series are stored on disk, so a relaunch
-  shows the folders immediately instead of downloading ~22 MB of listings. Live
-  refreshes after 12 hours; the much larger VOD lists after 7 days (or whenever
-  you press Reload).
+- **Sources**: multiple named Xtream panels (`player_api.php`) and M3U playlists
+  (URL or pasted text), switchable by clicking the source name in the sidebar.
+  Sources can be added, renamed and removed without signing out. Errors are
+  reported in the login form. M3U is Live TV only.
+- **Cached catalogs**: each source stores its own Live, Movies and Series
+  listings on disk, so switching or relaunching shows folders immediately
+  instead of downloading ~22 MB again. Live refreshes after 12 hours; the much
+  larger VOD lists after 7 days (or whenever you press Reload).
 - **Live preview you control**: autoplay can be switched off, and the preview
   stops while the app is hidden or minimised.
 - **Live TV / Movies / Series** loaded from the panel, each with its categories.
@@ -382,10 +390,12 @@ The cache also stores the `library.json` favorites and resume progress.
 ## Credentials
 
 Stored in this app's `UserDefaults` (`~/Library/Preferences/com.tariq.XtreamPlayer.plist`)
-as plain text, only when "Remember credentials" is checked. For a local tool
+and in `~/Library/Application Support/XtreamPlayer/sources.json` as plain text,
+only for sources added with "Remember credentials" checked. For a local tool
 that's usually acceptable; a Keychain-backed store is the obvious improvement
-before sharing the app. **Sign Out** removes the password and turns off automatic
-sign-in; the server and username stay so the form is prefilled.
+before sharing the app. **Sign Out** removes all saved sources, their passwords
+and their playlist files, and turns off automatic sign-in; the last server and
+username stay so the form is prefilled.
 
 Clearing them:
 

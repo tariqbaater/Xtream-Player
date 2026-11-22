@@ -128,7 +128,8 @@ struct Session {
     let api: XtreamAPI?
     /// nil for Xtream sources.
     let m3uPlaylist: M3UPlaylist?
-    let username: String
+    /// Display label; mutable so renaming a source updates the live UI.
+    var username: String
     let status: String
     let expiry: String
     let maxConnections: String
@@ -180,6 +181,8 @@ final class AppState: ObservableObject {
 
     // Login form
     @Published var sourceKind: SourceKind
+    /// User-defined label for the connection being added.
+    @Published var sourceName = ""
     @Published var server: String
     @Published var username: String
     @Published var password: String
@@ -199,6 +202,8 @@ final class AppState: ObservableObject {
 
     // Session
     @Published private(set) var session: Session?
+    /// All saved connections, switchable without signing out.
+    @Published private(set) var savedSources: [SavedSource] = []
 
     // Browsing
     @Published var section: Section = .live
@@ -224,6 +229,8 @@ final class AppState: ObservableObject {
     @Published var categorySettingsSection: Section?
     /// Presented from the account menu to change provider without signing out.
     @Published var sourcePickerPresented = false
+    /// Saved-source list for switching, renaming and adding connections.
+    @Published var sourcesViewPresented = false
     /// Source selected when the picker opened, restored if the user cancels.
     var sourceKindBeforePicker: SourceKind?
 
@@ -285,7 +292,9 @@ final class AppState: ObservableObject {
     private var libraryObserver: AnyCancellable?
     private let yearsFileURL: URL
     private var genresFileURL: URL
+    /// Legacy single-playlist cache, migrated to a per-source file on launch.
     private let m3uFileURL: URL
+    private let sourcesFileURL: URL
     private var metadataTask: Task<Void, Never>?
     /// Incremented whenever the source changes, so an in-flight catalog fetch
     /// from the old source cannot write into the new one.
@@ -297,6 +306,7 @@ final class AppState: ObservableObject {
         static let username = "username"
         static let password = "password"
         static let m3uURL = "m3uURL"
+        static let activeSourceID = "activeSourceID"
         static let remember = "rememberPassword"
         /// Cleared by Sign Out, so the saved credentials are not reused.
         static let staySignedIn = "staySignedIn"
@@ -352,6 +362,70 @@ final class AppState: ObservableObject {
         return hidden
     }
 
+    // MARK: Saved sources
+
+    private static func loadSources(from url: URL) -> [SavedSource] {
+        guard let data = try? Data(contentsOf: url),
+              let sources = try? JSONDecoder().decode([SavedSource].self, from: data) else { return [] }
+        return sources
+    }
+
+    private func persistSources() {
+        // Sources added with "Remember" off live only in memory. Never write
+        // their credentials to disk, even when other sources are remembered.
+        let persistent = savedSources.filter(\.remember)
+        guard !persistent.isEmpty else {
+            try? FileManager.default.removeItem(at: sourcesFileURL)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(persistent) else { return }
+        try? data.write(to: sourcesFileURL, options: .atomic)
+    }
+
+    /// One-time upgrade from the pre-multi-source single saved connection.
+    private func migrateLegacySource() {
+        var source: SavedSource?
+        if sourceKind == .m3u, let playlist = loadSavedM3UPlaylist() {
+            source = SavedSource(
+                id: playlist.sourceID,
+                name: playlist.name,
+                kind: .m3u,
+                server: nil,
+                username: nil,
+                password: nil,
+                m3uURL: m3uURL.isEmpty ? nil : m3uURL,
+                m3uText: nil,
+                host: playlist.host,
+                expiry: nil,
+                remember: true
+            )
+            let legacy = m3uFileURL
+            let target = m3uFileURL(for: playlist.sourceID)
+            try? FileManager.default.moveItem(at: legacy, to: target)
+        } else if !username.trimmingCharacters(in: .whitespaces).isEmpty {
+            let trimmedServer = server.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            let id = "\(trimmedServer.lowercased())|\(trimmedUser.lowercased())"
+            source = SavedSource(
+                id: id,
+                name: trimmedUser,
+                kind: .xtream,
+                server: server,
+                username: username,
+                password: password.isEmpty ? nil : password,
+                m3uURL: nil,
+                m3uText: nil,
+                host: trimmedServer,
+                expiry: nil,
+                remember: rememberPassword
+            )
+        }
+        guard let source else { return }
+        savedSources = [source]
+        defaults.set(source.id, forKey: Key.activeSourceID)
+        persistSources()
+    }
+
     init() {
         let defaults = UserDefaults.standard
         sourceKind = SourceKind(rawValue: defaults.string(forKey: Key.sourceKind) ?? "") ?? .xtream
@@ -368,6 +442,7 @@ final class AppState: ObservableObject {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         yearsFileURL = folder.appendingPathComponent("movie-years.json")
         m3uFileURL = folder.appendingPathComponent("m3u-playlist.json")
+        sourcesFileURL = folder.appendingPathComponent("sources.json")
         let initialServer = UserDefaults.standard.string(forKey: Key.server) ?? ""
         let initialUser = UserDefaults.standard.string(forKey: Key.username) ?? ""
         let initialAccount = "\(initialServer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())|"
@@ -390,6 +465,8 @@ final class AppState: ObservableObject {
             movieYears = stored
         }
         loadMovieGenres()
+        savedSources = Self.loadSources(from: sourcesFileURL)
+        if savedSources.isEmpty { migrateLegacySource() }
 
         // Favorites and resume entries live in LibraryStore, but the sidebar,
         // folder grid and suggestions are driven by AppState — mirror changes.
@@ -411,23 +488,13 @@ final class AppState: ObservableObject {
         didAttemptRestore = true
 
         guard session == nil, !isLoggingIn, staySignedIn, rememberPassword else { return }
-
-        if sourceKind == .m3u {
-            guard let playlist = loadSavedM3UPlaylist() else { return }
-            isRestoringSession = true
-            defer { isRestoringSession = false }
-            install(makeM3USession(from: playlist))
-            // The cached snapshot may predate edits to the saved playlist.
-            await load(.live, force: true)
-            return
-        }
-
-        guard !username.trimmingCharacters(in: .whitespaces).isEmpty,
-              !password.isEmpty else { return }
+        let activeID = defaults.string(forKey: Key.activeSourceID)
+        guard let source = savedSources.first(where: { $0.id == activeID })
+                ?? savedSources.first else { return }
 
         isRestoringSession = true
         defer { isRestoringSession = false }
-        await login()
+        await connectToSavedSource(source)
     }
 
     func login() async {
@@ -453,6 +520,10 @@ final class AppState: ObservableObject {
             let account = try await api.account()
             let user = account.user
 
+            let sourceID = "\(trimmedServer.lowercased())|\(trimmedUser.lowercased())"
+            let displayName = sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedName = displayName.isEmpty ? (user.username.isEmpty ? trimmedUser : user.username) : displayName
+
             defaults.set(SourceKind.xtream.rawValue, forKey: Key.sourceKind)
             defaults.set(trimmedServer, forKey: Key.server)
             defaults.set(trimmedUser, forKey: Key.username)
@@ -464,20 +535,22 @@ final class AppState: ObservableObject {
             }
             staySignedIn = rememberPassword
 
-            install(
-                Session(
-                    sourceKind: .xtream,
-                    sourceID: "\(trimmedServer.lowercased())|\(trimmedUser.lowercased())",
-                    api: api,
-                    m3uPlaylist: nil,
-                    username: user.username.isEmpty ? trimmedUser : user.username,
-                    status: user.status,
-                    expiry: user.expiryLabel,
-                    maxConnections: user.maxConnections ?? "—",
-                    activeConnections: user.activeCons ?? "—",
-                    host: api.baseURL.host ?? trimmedServer
-                )
+            let session = Session(
+                sourceKind: .xtream,
+                sourceID: sourceID,
+                api: api,
+                m3uPlaylist: nil,
+                username: resolvedName,
+                status: user.status,
+                expiry: user.expiryLabel,
+                maxConnections: user.maxConnections ?? "—",
+                activeConnections: user.activeCons ?? "—",
+                host: api.baseURL.host ?? trimmedServer
             )
+            install(session)
+            saveSource(from: session, name: resolvedName, server: trimmedServer,
+                       username: trimmedUser, password: rememberPassword ? password : nil,
+                       m3uURL: nil, m3uText: nil, remember: rememberPassword)
 
             await load(.live)
         } catch {
@@ -509,6 +582,9 @@ final class AppState: ObservableObject {
                 playlist = try M3USource.parse(trimmedText, host: "Pasted playlist")
             }
 
+            let displayName = sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedName = displayName.isEmpty ? playlist.name : displayName
+
             defaults.set(SourceKind.m3u.rawValue, forKey: Key.sourceKind)
             defaults.set(rememberPassword, forKey: Key.remember)
             if rememberPassword, !trimmedURL.isEmpty {
@@ -519,11 +595,17 @@ final class AppState: ObservableObject {
             if rememberPassword {
                 persistM3UPlaylist(playlist)
             } else {
-                try? FileManager.default.removeItem(at: m3uFileURL)
+                try? FileManager.default.removeItem(at: m3uFileURL(for: playlist.sourceID))
             }
             staySignedIn = rememberPassword
 
-            install(makeM3USession(from: playlist))
+            let session = makeM3USession(from: playlist, name: resolvedName)
+            install(session)
+            saveSource(from: session, name: resolvedName, server: nil,
+                       username: nil, password: nil,
+                       m3uURL: rememberPassword && !trimmedURL.isEmpty ? trimmedURL : nil,
+                       m3uText: rememberPassword && trimmedURL.isEmpty ? trimmedText : nil,
+                       remember: rememberPassword)
             // Reconnecting to the same URL must pick up edits to the playlist
             // even when an older cache snapshot is still within its lifetime.
             await load(.live, force: true)
@@ -532,13 +614,13 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func makeM3USession(from playlist: M3UPlaylist) -> Session {
+    private func makeM3USession(from playlist: M3UPlaylist, name: String? = nil) -> Session {
         Session(
             sourceKind: .m3u,
             sourceID: playlist.sourceID,
             api: nil,
             m3uPlaylist: playlist,
-            username: playlist.name,
+            username: name ?? playlist.name,
             status: "Connected",
             expiry: "No expiry",
             maxConnections: "—",
@@ -547,14 +629,151 @@ final class AppState: ObservableObject {
         )
     }
 
+    /// One playlist cache per source, so switching between M3U lists never
+    /// mixes channels. The filename is a stable hash of the source id.
+    private func m3uFileURL(for account: String) -> URL {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in account.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1_099_511_628_211
+        }
+        return m3uFileURL.deletingLastPathComponent()
+            .appendingPathComponent(String(format: "m3u-playlist-%016llx.json", hash))
+    }
+
     private func persistM3UPlaylist(_ playlist: M3UPlaylist) {
+        persistM3UPlaylist(playlist, for: playlist.sourceID)
+    }
+
+    private func persistM3UPlaylist(_ playlist: M3UPlaylist, for account: String) {
         guard let data = try? JSONEncoder().encode(playlist) else { return }
-        try? data.write(to: m3uFileURL, options: .atomic)
+        try? data.write(to: m3uFileURL(for: account), options: .atomic)
     }
 
     private func loadSavedM3UPlaylist() -> M3UPlaylist? {
         guard let data = try? Data(contentsOf: m3uFileURL) else { return nil }
         return try? JSONDecoder().decode(M3UPlaylist.self, from: data)
+    }
+
+    private func loadSavedM3UPlaylist(for account: String) -> M3UPlaylist? {
+        guard let data = try? Data(contentsOf: m3uFileURL(for: account)) else { return nil }
+        return try? JSONDecoder().decode(M3UPlaylist.self, from: data)
+    }
+
+    /// Add or update a saved connection and make it the active one.
+    private func saveSource(
+        from session: Session,
+        name: String,
+        server: String?,
+        username: String?,
+        password: String?,
+        m3uURL: String?,
+        m3uText: String?,
+        remember: Bool
+    ) {
+        let source = SavedSource(
+            id: session.sourceID,
+            name: name,
+            kind: session.sourceKind,
+            server: server,
+            username: username,
+            password: password,
+            m3uURL: m3uURL,
+            m3uText: m3uText,
+            host: session.host,
+            expiry: session.expiry,
+            remember: remember
+        )
+        savedSources.removeAll { $0.id == source.id }
+        savedSources.append(source)
+        defaults.set(source.id, forKey: Key.activeSourceID)
+        persistSources()
+    }
+
+    /// Reconnect to a previously saved source without going through the form.
+    /// The catalogs are rebuilt by the same `install` path as a fresh login, so
+    /// no state from the previous source can leak in.
+    func connectToSavedSource(_ source: SavedSource) async {
+        guard source.id != session?.sourceID else { return }
+        guard !isLoggingIn else { return }
+
+        loginError = nil
+        // Switching must not change the user's auto-sign-in preference; the
+        // login helpers set it from the "Remember" checkbox on their own.
+        let previousStaySignedIn = staySignedIn
+        sourceKind = source.kind
+        sourceName = source.name
+        rememberPassword = source.remember
+
+        switch source.kind {
+        case .xtream:
+            guard let server = source.server,
+                  let username = source.username,
+                  let password = source.password else {
+                loginError = "This source's saved credentials are missing. Please add it again."
+                return
+            }
+            self.server = server
+            self.username = username
+            self.password = password
+            self.m3uURL = ""
+            self.m3uText = ""
+            await login()
+
+        case .m3u:
+            self.server = ""
+            self.username = ""
+            self.password = ""
+            self.m3uURL = source.m3uURL ?? ""
+            self.m3uText = source.m3uText ?? ""
+            if let playlist = loadSavedM3UPlaylist(for: source.id) {
+                isLoggingIn = true
+                defer { isLoggingIn = false }
+                install(makeM3USession(from: playlist, name: source.name))
+                await load(.live, force: true)
+            } else {
+                await loginM3U(url: self.m3uURL, text: self.m3uText)
+            }
+        }
+
+        staySignedIn = previousStaySignedIn
+        if session?.sourceID == source.id {
+            defaults.set(source.id, forKey: Key.activeSourceID)
+        }
+    }
+
+    /// Rename a saved source. The active session's label changes with it.
+    func renameSavedSource(_ source: SavedSource, to rawName: String) {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        guard let index = savedSources.firstIndex(where: { $0.id == source.id }) else { return }
+        savedSources[index].name = name
+        sourceName = name
+        if var active = session, active.sourceID == source.id {
+            active.username = name
+            session = active
+        }
+        persistSources()
+    }
+
+    /// Forget one saved connection. If it was active, the next saved source is
+    /// connected automatically; the user never lands on the login form while
+    /// other sources are still available.
+    func removeSavedSource(_ source: SavedSource) {
+        let wasActive = session?.sourceID == source.id
+        savedSources.removeAll { $0.id == source.id }
+        try? FileManager.default.removeItem(at: m3uFileURL(for: source.id))
+        persistSources()
+
+        if wasActive {
+            if let next = savedSources.first {
+                Task { await connectToSavedSource(next) }
+            } else {
+                logout(clearSources: false)
+            }
+        } else if defaults.string(forKey: Key.activeSourceID) == source.id {
+            defaults.set(savedSources.first?.id, forKey: Key.activeSourceID)
+        }
     }
 
     /// Swap in a connected source and throw away everything derived from the
@@ -563,6 +782,12 @@ final class AppState: ObservableObject {
     private func install(_ newSession: Session) {
         sessionGeneration += 1
         session = newSession
+        // A playing stream or open detail sheet belongs to the previous source.
+        playerItem = nil
+        seriesTarget = nil
+        infoTarget = nil
+        livePreviewID = nil
+        liveQueue = []
         section = .live
         searchText = ""
         categorySelection = [:]
@@ -576,6 +801,7 @@ final class AppState: ObservableObject {
         visibleItemCountCache.removeAll()
         suggestionsCache.removeAll()
         sourcePickerPresented = false
+        sourcesViewPresented = false
         sourceKindBeforePicker = nil
         categorySettingsSection = nil
         metadataTask?.cancel()
@@ -592,8 +818,11 @@ final class AppState: ObservableObject {
         loadMovieGenres()
     }
 
-    func logout() {
+    /// `clearSources` is false only when the active saved source is removed and
+    /// there are no other sources to connect; the list itself survives.
+    func logout(clearSources: Bool = true) {
         let previousAccount = catalogAccount
+        let currentSourceID = session?.sourceID
         sessionGeneration += 1
         session = nil
         playerItem = nil
@@ -619,6 +848,7 @@ final class AppState: ObservableObject {
         suggestionsCache.removeAll()
         categorySettingsSection = nil
         sourcePickerPresented = false
+        sourcesViewPresented = false
         sourceKindBeforePicker = nil
         hiddenCategories = [:]
         defaults.removeObject(forKey: Key.movieMetadataPass(previousAccount))
@@ -626,7 +856,19 @@ final class AppState: ObservableObject {
         staySignedIn = false
         defaults.removeObject(forKey: Key.password)
         defaults.removeObject(forKey: Key.m3uURL)
+        defaults.removeObject(forKey: Key.activeSourceID)
+        if let currentSourceID {
+            try? FileManager.default.removeItem(at: m3uFileURL(for: currentSourceID))
+        }
         try? FileManager.default.removeItem(at: m3uFileURL)
+
+        if clearSources {
+            for source in savedSources where source.kind == .m3u {
+                try? FileManager.default.removeItem(at: m3uFileURL(for: source.id))
+            }
+            savedSources = []
+            try? FileManager.default.removeItem(at: sourcesFileURL)
+        }
 
         CatalogCache.clear()
         Task { await ArtworkLoader.shared.clear() }
@@ -1146,6 +1388,10 @@ final class AppState: ObservableObject {
     /// survives the source abstraction.
     private var catalogAccount: String {
         if let session { return session.accountID }
+        let activeID = defaults.string(forKey: Key.activeSourceID)
+        if let source = savedSources.first(where: { $0.id == activeID }) ?? savedSources.first {
+            return source.id
+        }
         if sourceKind == .m3u,
            let playlist = loadSavedM3UPlaylist() {
             return playlist.sourceID
