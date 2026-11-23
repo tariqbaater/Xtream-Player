@@ -15,18 +15,18 @@ private struct PaletteCommand: Identifiable {
     let action: () -> Void
 }
 
-/// Searchable, keyboard-driven command overlay. It is deliberately independent
-/// of the in-app dropdowns: arrow-key handling is installed only while this
-/// overlay is on screen, via a local event monitor, so keys reach it even when
-/// the search field holds focus.
+/// Searchable, keyboard-driven command overlay. Navigation uses SwiftUI's
+/// focus system (`onMoveCommand` for arrows, `onKeyPress` for typing and
+/// actions) rather than an NSEvent monitor: a monitor is unreliable once the
+/// text field's AppKit field editor owns the key event. Nothing here touches
+/// the in-app dropdowns.
 struct CommandPaletteView: View {
     @EnvironmentObject private var state: AppState
     @Binding var isPresented: Bool
 
     @State private var query = ""
     @State private var selection = 0
-    @FocusState private var searchFocused: Bool
-    @State private var keyMonitor: Any?
+    @FocusState private var panelFocused: Bool
 
     private var commands: [PaletteCommand] {
         var result: [PaletteCommand] = []
@@ -131,6 +131,10 @@ struct CommandPaletteView: View {
         return filtered[min(max(selection, 0), filtered.count - 1)]
     }
 
+    private var selectedIndex: Int {
+        min(max(selection, 0), max(filtered.count - 1, 0))
+    }
+
     var body: some View {
         ZStack {
             Rectangle()
@@ -165,34 +169,61 @@ struct CommandPaletteView: View {
             )
             .themeShadow(.modal)
             .accessibilityLabel("Commands")
+            .focusable()
+            .focused($panelFocused)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
-            searchFocused = true
-            installKeyMonitor()
-        }
-        .onDisappear {
-            removeKeyMonitor()
+            // Focus has to be claimed after the view enters the hierarchy.
+            DispatchQueue.main.async { panelFocused = true }
         }
         .onChange(of: query) { selection = 0 }
         .onChange(of: state.session == nil) { signedOut in
             if signedOut { isPresented = false }
         }
+        // Apple's recommended API for arrow-key navigation. Returning
+        // `.ignored` from onKeyPress below lets arrows reach this modifier.
+        .onMoveCommand { direction in
+            switch direction {
+            case .down: move(1)
+            case .up: move(-1)
+            default: break
+            }
+        }
+        .onKeyPress { press in
+            handle(press)
+        }
     }
 
+    /// A search field look-alike. The panel itself holds focus, so typing is
+    /// handled in `handle(_:)`, where arrow keys cannot be swallowed by an
+    /// AppKit field editor.
     private var header: some View {
         HStack(spacing: Theme.Space.md) {
             Image(systemName: "command")
                 .font(.system(size: Theme.TextSize.title, weight: .semibold))
                 .foregroundStyle(Theme.textSecondary)
 
-            TextField("Search commands…", text: $query)
-                .textFieldStyle(.plain)
-                .font(.system(size: Theme.TextSize.subhead))
-                .foregroundStyle(Theme.textPrimary)
-                .focused($searchFocused)
-                .accessibilityLabel("Search commands")
-                .accessibilityHint("Type to filter, then press Return to run a command")
+            HStack(spacing: Theme.Space.sm) {
+                if query.isEmpty {
+                    Text("Search commands…")
+                        .foregroundStyle(Theme.textTertiary)
+                } else {
+                    Text(query)
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                }
+                Rectangle()
+                    .fill(Theme.accent)
+                    .frame(width: 1, height: 15)
+                    .opacity(panelFocused ? 1 : 0)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: Theme.TextSize.subhead))
+            .accessibilityLabel("Search commands")
+            .accessibilityValue(query.isEmpty ? "Empty" : query)
+            .contentShape(Rectangle())
+            .onTapGesture { panelFocused = true }
 
             Text("esc")
                 .font(.system(size: Theme.TextSize.micro, weight: .semibold))
@@ -275,6 +306,16 @@ struct CommandPaletteView: View {
                 RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
                     .fill(isSelected ? Theme.fillSelected : .clear)
             )
+            // Strong, unambiguous selected state — a faint fill alone made
+            // keyboard movement hard to see.
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Theme.accent)
+                        .frame(width: 2)
+                        .padding(.vertical, Theme.Space.sm)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -297,10 +338,6 @@ struct CommandPaletteView: View {
         .padding(.vertical, Theme.Space.md)
     }
 
-    private var selectedIndex: Int {
-        min(max(selection, 0), max(filtered.count - 1, 0))
-    }
-
     private func run(_ command: PaletteCommand) {
         isPresented = false
         command.action()
@@ -311,39 +348,38 @@ struct CommandPaletteView: View {
         selection = (selectedIndex + delta + filtered.count) % filtered.count
     }
 
-    private func installKeyMonitor() {
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else {
-                return event
-            }
-            // While an input method is composing text, Return belongs to the
-            // IME — letting it confirm a candidate instead of running a command.
-            if let field = NSApp.keyWindow?.firstResponder as? NSTextView,
-               field.markedRange().length > 0 {
-                return event
-            }
-            switch Int(event.keyCode) {
-            case 125: // down arrow
-                move(1)
-                return nil
-            case 126: // up arrow
-                move(-1)
-                return nil
-            case 36: // return
-                if let selectedCommand { run(selectedCommand) }
-                return nil
-            case 53: // escape
-                isPresented = false
-                return nil
+    @discardableResult
+    private func handle(_ press: KeyPress) -> KeyPress.Result {
+        if press.key == .return {
+            if let selectedCommand { run(selectedCommand) }
+            return .handled
+        }
+        if press.key == .escape {
+            isPresented = false
+            return .handled
+        }
+        if press.key == .delete {
+            if !query.isEmpty { query.removeLast() }
+            return .handled
+        }
+        if press.modifiers.contains(.command) {
+            switch press.characters.lowercased() {
+            case "v":
+                if let pasted = NSPasteboard.general.string(forType: .string) {
+                    query += pasted
+                }
+                return .handled
+            case "a":
+                query = ""
+                return .handled
             default:
-                return event
+                return .ignored
             }
         }
-    }
-
-    private func removeKeyMonitor() {
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        keyMonitor = nil
+        // Arrow presses have no characters; leave them for onMoveCommand.
+        guard !press.characters.isEmpty, press.modifiers.isEmpty else { return .ignored }
+        query += press.characters
+        return .handled
     }
 }
 
