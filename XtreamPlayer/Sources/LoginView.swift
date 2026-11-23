@@ -44,7 +44,7 @@ struct LoginView: View {
                 endRadius: 620
             )
             RadialGradient(
-                colors: [Color(red: 0.20, green: 0.35, blue: 0.70).opacity(0.14), .clear],
+                colors: [Theme.loginGlow, .clear],
                 center: .init(x: 0.9, y: 0.95),
                 startRadius: 10,
                 endRadius: 560
@@ -56,23 +56,23 @@ struct LoginView: View {
     private var header: some View {
         VStack(spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.xxxl, style: .continuous)
                     .fill(Theme.accentGradient)
                     .frame(width: 60, height: 60)
-                    .shadow(color: Theme.accent.opacity(0.45), radius: 18, y: 6)
+                    .themeShadow(.accentGlow)
                 Image(systemName: "play.tv.fill")
-                    .font(.system(size: 26, weight: .bold))
+                    .font(.system(size: Theme.TextSize.hero, weight: .bold))
                     .foregroundStyle(.white)
             }
 
             VStack(spacing: 4) {
                 Text("Xtream Player")
-                    .font(.system(size: 24, weight: .heavy, design: .rounded))
+                    .font(.system(size: Theme.TextSize.displayWide, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
                 Text(state.sourceKind == .m3u
                      ? "Connect to an M3U playlist"
                      : "Sign in with the details from your IPTV provider")
-                    .font(.system(size: 12))
+                    .font(.system(size: Theme.TextSize.control))
                     .foregroundStyle(Theme.textSecondary)
             }
         }
@@ -94,7 +94,7 @@ struct LoginView: View {
                     text: $state.sourceName
                 )
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(.system(size: Theme.TextSize.subhead))
                 .focused($focus, equals: .name)
                 .accessibilityLabel("Source name")
                 .onSubmit { focus = state.sourceKind == .m3u ? .m3uURL : .server }
@@ -108,10 +108,10 @@ struct LoginView: View {
             if let error = state.loginError {
                 HStack(alignment: .top, spacing: 7) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: Theme.TextSize.body))
                         .foregroundStyle(Theme.accentSoft)
                     Text(error)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: Theme.TextSize.row))
                         .foregroundStyle(Theme.accentSoft)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -126,17 +126,17 @@ struct LoginView: View {
                             .tint(.white)
                     }
                     Text(state.isLoggingIn ? "Connecting…" : "Connect")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                     if !state.isLoggingIn {
                         Image(systemName: "arrow.right")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: Theme.TextSize.body, weight: .bold))
                     }
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
                 .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
                         .fill(Theme.accentGradient)
                 )
                 .opacity(state.isLoggingIn ? 0.75 : 1)
@@ -153,14 +153,14 @@ struct LoginView: View {
                 isOn: $state.rememberPassword
             )
             .toggleStyle(.checkbox)
-            .font(.system(size: 11.5))
+            .font(.system(size: Theme.TextSize.row))
             .foregroundStyle(Theme.textSecondary)
             .padding(.top, 2)
 
             if let onCancel {
                 Button("Cancel", action: onCancel)
                     .buttonStyle(.plain)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: Theme.TextSize.row))
                     .foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 2)
@@ -168,14 +168,14 @@ struct LoginView: View {
         }
         .padding(22)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.xxxl, style: .continuous)
                 .fill(Theme.surface)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.xxxl, style: .continuous)
                 .stroke(Theme.stroke)
         )
-        .shadow(color: .black.opacity(0.35), radius: 30, y: 14)
+        .themeShadow(.panel)
     }
 
     private var xtreamFields: some View {
@@ -184,7 +184,7 @@ struct LoginView: View {
             FieldShell(icon: "globe") {
                 TextField("http://example.com:8080", text: $state.server)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(.system(size: Theme.TextSize.subhead))
                     .textContentType(.URL)
                     .focused($focus, equals: .server)
                     .accessibilityLabel("Server address")
@@ -195,7 +195,7 @@ struct LoginView: View {
             FieldShell(icon: "person") {
                 TextField("username", text: $state.username)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(.system(size: Theme.TextSize.subhead))
                     .textContentType(.username)
                     .focused($focus, equals: .username)
                     .accessibilityLabel("Username")
@@ -206,7 +206,7 @@ struct LoginView: View {
             FieldShell(icon: "key") {
                 SecureField("password", text: $state.password)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(.system(size: Theme.TextSize.subhead))
                     .textContentType(.password)
                     .focused($focus, equals: .password)
                     .accessibilityLabel("Password")
@@ -221,7 +221,7 @@ struct LoginView: View {
             FieldShell(icon: "link") {
                 TextField("https://example.com/playlist.m3u8", text: $state.m3uURL)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(.system(size: Theme.TextSize.subhead))
                     .textContentType(.URL)
                     .focused($focus, equals: .m3uURL)
                     .accessibilityLabel("Playlist URL")
@@ -231,7 +231,7 @@ struct LoginView: View {
             HStack(spacing: 10) {
                 Rectangle().fill(Theme.stroke).frame(height: 1)
                 Text("OR PASTE")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.caption, weight: .semibold))
                     .foregroundStyle(Theme.textTertiary)
                 Rectangle().fill(Theme.stroke).frame(height: 1)
             }
@@ -239,23 +239,23 @@ struct LoginView: View {
 
             fieldLabel("M3U Content")
             TextEditor(text: $state.m3uText)
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.system(size: Theme.TextSize.row, design: .monospaced))
                 .scrollContentBackground(.hidden)
                 .focused($focus, equals: .m3uText)
                 .accessibilityLabel("M3U playlist content")
                 .frame(height: 118)
                 .padding(6)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.white.opacity(0.055))
+                    RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                        .fill(Theme.fillControl)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                         .stroke(Theme.stroke)
                 )
 
             Text("Paste the whole playlist, including #EXTM3U and #EXTINF lines. M3U sources provide Live TV only.")
-                .font(.system(size: 10.5))
+                .font(.system(size: Theme.TextSize.metaPlus))
                 .foregroundStyle(Theme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -270,14 +270,14 @@ struct LoginView: View {
                 Text("The address is usually the same one you use in other IPTV apps, e.g. http://host:8080")
             }
         }
-        .font(.system(size: 10.5))
+        .font(.system(size: Theme.TextSize.metaPlus))
         .foregroundStyle(Theme.textTertiary)
         .multilineTextAlignment(.center)
     }
 
     private func fieldLabel(_ text: String) -> some View {
         Text(text.uppercased())
-            .font(.system(size: 9.5, weight: .semibold))
+            .font(.system(size: Theme.TextSize.captionPlus, weight: .semibold))
             .tracking(1.1)
             .foregroundStyle(Theme.textTertiary)
             .padding(.horizontal, 1)
@@ -315,7 +315,7 @@ private struct FieldShell<Content: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: Theme.TextSize.control, weight: .semibold))
                 .foregroundStyle(Theme.textTertiary)
                 .frame(width: 16)
             content
@@ -324,11 +324,11 @@ private struct FieldShell<Content: View>: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.white.opacity(0.055))
+            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                .fill(Theme.fillControl)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                 .stroke(Theme.stroke)
         )
     }

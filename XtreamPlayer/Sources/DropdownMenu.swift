@@ -88,14 +88,14 @@ struct DropdownMenu<Label: View, Content: View>: View {
                 }
                 .padding(5)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                         .fill(Theme.surfaceRaised)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                         .stroke(Theme.stroke)
                 )
-                .shadow(color: .black.opacity(0.55), radius: 16, y: 8)
+                .themeShadow(.dropdown)
                 .fixedSize()
                 .padding(.top, panelTopOffset)
                 .onHover { hovering in
@@ -153,27 +153,27 @@ struct DropdownRow: View {
             HStack(spacing: 8) {
                 if let icon {
                     Image(systemName: icon)
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.meta, weight: .semibold))
                         .frame(width: 14)
                 }
                 Text(title)
-                    .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                    .font(.system(size: Theme.TextSize.row, weight: selected ? .semibold : .regular))
                     .lineLimit(1)
                 Spacer(minLength: 12)
                 if selected {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(size: Theme.TextSize.captionPlus, weight: .bold))
                 }
             }
             .foregroundStyle(foreground)
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                     .fill(background)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                     .stroke(Theme.accent.opacity(0.5), lineWidth: focused ? 1 : 0)
             )
             .contentShape(Rectangle())
@@ -189,7 +189,7 @@ struct DropdownRow: View {
 
     private var foreground: Color {
         if destructive {
-            return hovering || pressed ? Color(red: 1.0, green: 0.48, blue: 0.42) : Theme.accent
+            return hovering || pressed ? Theme.accentPressed : Theme.accent
         }
         if selected || hovering || focused {
             return Theme.textPrimary
@@ -231,19 +231,19 @@ struct DropdownToggleRow: View {
         } label: {
             HStack(spacing: 8) {
                 Text(title)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: Theme.TextSize.row))
                     .lineLimit(1)
                 Spacer(minLength: 12)
                 Image(systemName: isOn ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.body, weight: .semibold))
                     .foregroundStyle(isOn ? Theme.accentSoft : Theme.textTertiary)
             }
             .foregroundStyle(hovering || focused ? Theme.textPrimary : Theme.textSecondary)
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(hovering || focused ? Color.white.opacity(0.09) : .clear)
+                RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                    .fill(hovering || focused ? Theme.fillHover : .clear)
             )
             .contentShape(Rectangle())
         }
@@ -271,11 +271,11 @@ struct DropdownHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: Theme.TextSize.body, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
             if let detail {
                 Text(detail)
-                    .font(.system(size: 10))
+                    .font(.system(size: Theme.TextSize.meta))
                     .foregroundStyle(Theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }

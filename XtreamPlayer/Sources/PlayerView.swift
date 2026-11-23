@@ -343,7 +343,7 @@ struct PlayerView: View {
     private var volumeHUD: some View {
         HStack(spacing: 10) {
             Image(systemName: volumeSymbol)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: Theme.TextSize.headline, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 20)
 
@@ -357,15 +357,15 @@ struct PlayerView: View {
             }
 
             Text(model.isMuted ? "Muted" : "\(Int((model.volume * 100).rounded()))%")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.85))
+                .font(.system(size: Theme.TextSize.body, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Theme.textHover)
                 .frame(width: 44, alignment: .trailing)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(.black.opacity(0.78), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.12)))
-        .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+        .overlay(Capsule().stroke(Theme.overlayStrong))
+        .themeShadow(.card)
     }
 
     // MARK: Top bar
@@ -374,10 +374,10 @@ struct PlayerView: View {
         HStack(spacing: 10) {
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: Theme.TextSize.body, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(width: 26, height: 26)
-                    .background(.white.opacity(0.14), in: Circle())
+                    .background(Theme.overlayStronger, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -387,12 +387,12 @@ struct PlayerView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.controlPlus, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 10))
+                        .font(.system(size: Theme.TextSize.meta))
                         .foregroundStyle(.white.opacity(0.6))
                         .lineLimit(1)
                 }
@@ -418,10 +418,10 @@ struct PlayerView: View {
                     )
                 } label: {
                     Image(systemName: isFavorite ? "star.fill" : "star")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(isFavorite ? Color(red: 0.98, green: 0.82, blue: 0.31) : .white.opacity(0.85))
+                        .font(.system(size: Theme.TextSize.control, weight: .semibold))
+                        .foregroundStyle(isFavorite ? Theme.favorite : Theme.textHover)
                         .frame(width: 26, height: 26)
-                        .background(.white.opacity(0.14), in: Circle())
+                        .background(Theme.overlayStronger, in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -434,8 +434,8 @@ struct PlayerView: View {
                     showEpisodes.toggle()
                 } label: {
                     Image(systemName: "list.bullet")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .font(.system(size: Theme.TextSize.control, weight: .semibold))
+                        .foregroundStyle(Theme.textHover)
                         .frame(width: 26, height: 26)
                         .background(.white.opacity(showEpisodes ? 0.28 : 0.14), in: Circle())
                         .contentShape(Circle())
@@ -450,8 +450,8 @@ struct PlayerView: View {
                     showChannels.toggle()
                 } label: {
                     Image(systemName: "list.bullet")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .font(.system(size: Theme.TextSize.control, weight: .semibold))
+                        .foregroundStyle(Theme.textHover)
                         .frame(width: 26, height: 26)
                         .background(.white.opacity(showChannels ? 0.28 : 0.14), in: Circle())
                         .contentShape(Circle())
@@ -465,8 +465,8 @@ struct PlayerView: View {
                 showInfo.toggle()
             } label: {
                 Image(systemName: showInfo ? "info.circle.fill" : "info.circle")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .font(.system(size: Theme.TextSize.control, weight: .semibold))
+                    .foregroundStyle(Theme.textHover)
                     .frame(width: 26, height: 26)
                     .background(.white.opacity(showInfo ? 0.28 : 0.14), in: Circle())
                     .contentShape(Circle())
@@ -544,10 +544,10 @@ struct PlayerView: View {
                     model.togglePlayPause()
                 } label: {
                     Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: Theme.TextSize.subhead, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 30, height: 30)
-                        .background(.white.opacity(0.14), in: Circle())
+                        .background(Theme.overlayStronger, in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -576,28 +576,28 @@ struct PlayerView: View {
 
                 if !isLiveItem {
                     Text(timeLabel(scrubbing ? scrubPosition : model.position))
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .font(.system(size: Theme.TextSize.metaPlus, design: .monospaced))
+                        .foregroundStyle(Theme.textHover)
                         .padding(.leading, 6)
                     Text("/")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: Theme.TextSize.metaPlus))
                         .foregroundStyle(.white.opacity(0.35))
                     Text(timeLabel(model.duration))
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.system(size: Theme.TextSize.metaPlus, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.55))
                 } else {
                     HStack(spacing: 4) {
                         Circle().fill(Theme.accent).frame(width: 5, height: 5)
                         Text("LIVE")
-                            .font(.system(size: 9.5, weight: .heavy))
+                            .font(.system(size: Theme.TextSize.captionPlus, weight: .heavy))
                             .tracking(0.6)
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(Theme.textHover)
                     }
                     .padding(.leading, 8)
 
                     if let position = state.livePosition(), position.count > 1 {
                         Text("\(position.index) / \(position.count)")
-                            .font(.system(size: 9.5, design: .monospaced))
+                            .font(.system(size: Theme.TextSize.captionPlus, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.45))
                             .padding(.leading, 2)
                     }
@@ -624,7 +624,7 @@ struct PlayerView: View {
                 }
 
                 Text(model.engine == .vlc ? "VLC" : "HLS")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(size: Theme.TextSize.microPlus, weight: .bold))
                     .tracking(0.5)
                     .foregroundStyle(.white.opacity(0.35))
                     .padding(.leading, 2)
@@ -672,20 +672,20 @@ struct PlayerView: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(state.liveQueueTitle)
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         Text("\(state.liveQueue.count) channel\(state.liveQueue.count == 1 ? "" : "s")")
-                            .font(.system(size: 10))
+                            .font(.system(size: Theme.TextSize.meta))
                             .foregroundStyle(.white.opacity(0.5))
                     }
                     Spacer(minLength: 6)
                     Button { showChannels = false } label: {
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: Theme.TextSize.meta, weight: .bold))
                             .foregroundStyle(.white.opacity(0.8))
                             .frame(width: 22, height: 22)
-                            .background(.white.opacity(0.12), in: Circle())
+                            .background(Theme.overlayStrong, in: Circle())
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -806,25 +806,25 @@ struct PlayerView: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
                 Image(systemName: "forward.end.fill")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(size: Theme.TextSize.microPlus, weight: .bold))
                     .foregroundStyle(Theme.accentSoft)
                 Text("UP NEXT")
-                    .font(.system(size: 9, weight: .heavy))
+                    .font(.system(size: Theme.TextSize.caption, weight: .heavy))
                     .tracking(0.8)
                     .foregroundStyle(Theme.accentSoft)
                 Spacer()
                 Text(upNextCountdown > 0 ? "Playing in \(upNextCountdown)s" : "Starting…")
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: Theme.TextSize.meta, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.5))
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(episode.title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Text("S\(episode.season) · E\(episode.episodeNum)")
-                    .font(.system(size: 10))
+                    .font(.system(size: Theme.TextSize.meta))
                     .foregroundStyle(.white.opacity(0.5))
             }
 
@@ -833,7 +833,7 @@ struct PlayerView: View {
                     playNext(episode)
                 } label: {
                     Text("Play Now")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.body, weight: .semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
@@ -847,11 +847,11 @@ struct PlayerView: View {
                     upNextDismissed = true
                 } label: {
                     Text("Cancel")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: Theme.TextSize.body, weight: .medium))
                         .foregroundStyle(.white.opacity(0.7))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(.white.opacity(0.12), in: Capsule())
+                        .background(Theme.overlayStrong, in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -860,12 +860,12 @@ struct PlayerView: View {
         }
         .padding(14)
         .frame(width: 300, alignment: .leading)
-        .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(.white.opacity(0.14))
+            RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
+                .stroke(Theme.overlayStronger)
         )
-        .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
+        .themeShadow(.floating)
     }
 
     // MARK: Details
@@ -880,15 +880,15 @@ struct PlayerView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     Text("Details")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                         .foregroundStyle(.white)
                     Spacer()
                     Button { showInfo = false } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: Theme.TextSize.meta, weight: .bold))
                             .foregroundStyle(.white.opacity(0.8))
                             .frame(width: 22, height: 22)
-                            .background(.white.opacity(0.12), in: Circle())
+                            .background(Theme.overlayStrong, in: Circle())
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -917,12 +917,12 @@ struct PlayerView: View {
                 }
             }
             .frame(width: 600, height: 520)
-            .background(Theme.background.opacity(0.98), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Theme.background.opacity(0.98), in: RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(.white.opacity(0.12))
+                RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)
+                    .stroke(Theme.overlayStrong)
             )
-            .shadow(color: .black.opacity(0.5), radius: 30, y: 12)
+            .themeShadow(.modal)
         }
         .transition(.opacity)
     }
@@ -935,22 +935,22 @@ struct PlayerView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.seriesTitle ?? "Episodes")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if let series, !series.sortedSeasons.isEmpty {
                         Text("\(series.sortedSeasons.count) season\(series.sortedSeasons.count == 1 ? "" : "s")")
-                            .font(.system(size: 10))
+                            .font(.system(size: Theme.TextSize.meta))
                             .foregroundStyle(.white.opacity(0.5))
                     }
                 }
                 Spacer()
                 Button { showEpisodes = false } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: Theme.TextSize.meta, weight: .bold))
                         .foregroundStyle(.white.opacity(0.8))
                         .frame(width: 22, height: 22)
-                        .background(.white.opacity(0.12), in: Circle())
+                        .background(Theme.overlayStrong, in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1010,11 +1010,11 @@ struct PlayerView: View {
                     let active = currentSeason(series) == value
                     Button { season = value } label: {
                         Text("S\(value)")
-                            .font(.system(size: 11, weight: active ? .semibold : .regular))
+                            .font(.system(size: Theme.TextSize.body, weight: active ? .semibold : .regular))
                             .foregroundStyle(active ? .black : .white.opacity(0.75))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(active ? Color.white : Color.white.opacity(0.1), in: Capsule())
+                            .background(active ? Color.white : Theme.fillSelected, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -1038,14 +1038,14 @@ struct PlayerView: View {
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 Text(String(format: "%02d", episode.episodeNum))
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold, design: .monospaced))
                     .foregroundStyle(active ? Theme.accentSoft : .white.opacity(0.4))
                     .frame(width: 22, alignment: .trailing)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(episode.title)
-                        .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? .white : .white.opacity(0.85))
+                        .font(.system(size: Theme.TextSize.row, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? .white : Theme.textHover)
                         .lineLimit(1)
                     HStack(spacing: 5) {
                         if active {
@@ -1056,14 +1056,14 @@ struct PlayerView: View {
                             Text(duration).foregroundStyle(.white.opacity(0.4))
                         }
                     }
-                    .font(.system(size: 9.5))
+                    .font(.system(size: Theme.TextSize.captionPlus))
                 }
 
                 Spacer(minLength: 0)
 
                 if active {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 8))
+                        .font(.system(size: Theme.TextSize.micro))
                         .foregroundStyle(Theme.accentSoft)
                         .padding(.top, 3)
                 }
@@ -1071,8 +1071,8 @@ struct PlayerView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(active ? Color.white.opacity(0.09) : .clear)
+                RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                    .fill(active ? Theme.fillHover : .clear)
             )
             .contentShape(Rectangle())
         }
@@ -1139,27 +1139,27 @@ struct PlayerView: View {
     private func errorCard(_ message: String) -> some View {
         VStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 22))
+                .font(.system(size: Theme.TextSize.displayLarge))
                 .foregroundStyle(Theme.accentSoft)
             Text("This stream won't play")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: Theme.TextSize.headline, weight: .semibold))
                 .foregroundStyle(.white)
             Text(message)
-                .font(.system(size: 11.5))
+                .font(.system(size: Theme.TextSize.row))
                 .foregroundStyle(.white.opacity(0.65))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
             Text("The stream may be offline, or your provider may already be using your one allowed connection.")
-                .font(.system(size: 10.5))
+                .font(.system(size: Theme.TextSize.metaPlus))
                 .foregroundStyle(.white.opacity(0.4))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
         }
         .padding(22)
-        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(.white.opacity(0.12))
+            RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)
+                .stroke(Theme.overlayStrong)
         )
     }
 }

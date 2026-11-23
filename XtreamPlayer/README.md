@@ -257,7 +257,7 @@ XtreamPlayer/
 │   ├── SeriesDetailView.swift  seasons and episodes sheet
 │   ├── Models.swift         Xtream models with tolerant decoding
 │   ├── XtreamAPI.swift      panel endpoints and stream URL builder
-│   └── Theme.swift          palette, image/state components
+│   └── Theme.swift          design tokens, shadow modifier, state view
 ├── Vendor/                  VLCKit.framework (downloaded, git-ignored)
 ├── Info.plist               bundle metadata + ATS exception for HTTP panels
 ├── build.sh                 compile → bundle → embed/sign VLCKit → launch
@@ -401,6 +401,19 @@ rm -rf ~/Library/Application\ Support/XtreamPlayer
 ```
 
 The cache also stores the `library.json` favorites and resume progress.
+
+## Design system
+
+`Sources/Theme.swift` is the single source of truth for colour, elevation,
+dividers, semantic accents and type/radius scales. Views name roles
+(`Theme.fillHover`, `Theme.stroke`, `Theme.TextSize.meta`,
+`Theme.Radius.md`, `.themeShadow(.card)`) instead of repeating raw literals;
+`StateView` is the shared empty/error state. The AppKit AirPlay route picker
+uses `Theme.AppKitColors` for the same hover/success colours.
+
+New styling belongs in `Theme.swift` first. Tokens intentionally preserve the
+existing pixel values, so this pass is structural — a visual change should be
+a deliberate edit to a token, not a new inline literal.
 
 ## Credentials
 

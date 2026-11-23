@@ -186,7 +186,7 @@ struct RemoteImage: View {
             )
             if failed {
                 Image(systemName: "photo")
-                    .font(.system(size: 20, weight: .light))
+                    .font(.system(size: Theme.TextSize.display, weight: .light))
                     .foregroundStyle(Theme.textTertiary)
             } else if showsProgress {
                 ProgressView()

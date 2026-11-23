@@ -57,10 +57,10 @@ struct CategorySettingsView: View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Categories")
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.system(size: Theme.TextSize.displayLarge, weight: .bold))
                     .foregroundStyle(Theme.textPrimary)
                 Text("Pick the folders you want to see. Hidden folders also stay out of search and recommendations.")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: Theme.TextSize.row))
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -71,7 +71,7 @@ struct CategorySettingsView: View {
                 dismiss()
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 18))
+                    .font(.system(size: Theme.TextSize.displaySmall))
                     .foregroundStyle(Theme.textTertiary)
                     .contentShape(Circle())
             }
@@ -97,12 +97,12 @@ struct CategorySettingsView: View {
         VStack(spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.body, weight: .semibold))
                     .foregroundStyle(Theme.textTertiary)
 
                 TextField("Filter categories", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(.system(size: Theme.TextSize.control))
                     .foregroundStyle(Theme.textPrimary)
 
                 if !query.isEmpty {
@@ -110,7 +110,7 @@ struct CategorySettingsView: View {
                         query = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
+                            .font(.system(size: Theme.TextSize.body))
                             .foregroundStyle(Theme.textTertiary)
                     }
                     .buttonStyle(.plain)
@@ -121,17 +121,17 @@ struct CategorySettingsView: View {
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                     .fill(Theme.surfaceRaised)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                     .stroke(Theme.stroke)
             )
 
             HStack(spacing: 8) {
                 Text("\(visibleCount) of \(allCategories.count) shown")
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: Theme.TextSize.metaPlus, design: .monospaced))
                     .foregroundStyle(Theme.textTertiary)
 
                 Spacer()
@@ -140,19 +140,19 @@ struct CategorySettingsView: View {
                     state.showAllCategories(in: section)
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: Theme.TextSize.metaPlus, weight: .medium))
                 .foregroundStyle(visibleCount == allCategories.count ? Theme.textTertiary : Theme.accentSoft)
                 .disabled(visibleCount == allCategories.count)
 
                 Text("·")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: Theme.TextSize.metaPlus))
                     .foregroundStyle(Theme.textTertiary)
 
                 Button("Hide All") {
                     state.hideAllCategories(in: section)
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: Theme.TextSize.metaPlus, weight: .medium))
                 .foregroundStyle(visibleCount == 0 ? Theme.textTertiary : Theme.textSecondary)
                 .disabled(visibleCount == 0)
             }
@@ -171,20 +171,20 @@ struct CategorySettingsView: View {
                     Text("Loading \(section.title)…")
                 } else {
                     Image(systemName: "folder")
-                        .font(.system(size: 28, weight: .light))
+                        .font(.system(size: Theme.TextSize.heroLarge, weight: .light))
                         .foregroundStyle(Theme.textTertiary)
                     Text("No categories yet")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.headline, weight: .semibold))
                         .foregroundStyle(Theme.textPrimary)
                     Text("Load \(section.title) first, then come back here.")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: Theme.TextSize.row))
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if filteredCategories.isEmpty {
             Text("No categories match “\(query)”.")
-                .font(.system(size: 12))
+                .font(.system(size: Theme.TextSize.control))
                 .foregroundStyle(Theme.textSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -205,18 +205,18 @@ struct CategorySettingsView: View {
         let count = state.categoryCount(for: category.id, in: section)
         return HStack(spacing: 12) {
             Image(systemName: section == .live ? "dot.radiowaves.left.and.right" : "folder.fill")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: Theme.TextSize.body, weight: .semibold))
                 .foregroundStyle(visible ? Theme.accentSoft : Theme.textTertiary)
                 .frame(width: 20)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(category.name)
-                    .font(.system(size: 12.5, weight: visible ? .medium : .regular))
+                    .font(.system(size: Theme.TextSize.controlPlus, weight: visible ? .medium : .regular))
                     .foregroundStyle(visible ? Theme.textPrimary : Theme.textTertiary)
                     .lineLimit(1)
 
                 Text("\(count) \(unit)\(count == 1 ? "" : "s")")
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: Theme.TextSize.meta, design: .monospaced))
                     .foregroundStyle(Theme.textTertiary)
             }
 
@@ -233,7 +233,7 @@ struct CategorySettingsView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
                 .fill(visible ? Theme.surfaceRaised.opacity(0.55) : .clear)
         )
         .contentShape(Rectangle())
@@ -242,7 +242,7 @@ struct CategorySettingsView: View {
     private var footer: some View {
         HStack(spacing: 10) {
             Text("Hidden folders stay hidden after a reload.")
-                .font(.system(size: 10))
+                .font(.system(size: Theme.TextSize.meta))
                 .foregroundStyle(Theme.textTertiary)
             Spacer()
             Button("Done") {

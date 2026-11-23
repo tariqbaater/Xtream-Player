@@ -30,14 +30,14 @@ struct AirPlayRoutePicker: NSViewRepresentable {
 
     private func applyColors(to view: AVRoutePickerView) {
         view.setRoutePickerButtonColor(
-            NSColor.white.withAlphaComponent(0.85), for: .normal
+            Theme.AppKitColors.textHover, for: .normal
         )
         view.setRoutePickerButtonColor(.white, for: .normalHighlighted)
         view.setRoutePickerButtonColor(
-            NSColor(red: 0.30, green: 0.85, blue: 0.50, alpha: 1), for: .active
+            Theme.AppKitColors.success, for: .active
         )
         view.setRoutePickerButtonColor(
-            NSColor(red: 0.30, green: 0.85, blue: 0.50, alpha: 1), for: .activeHighlighted
+            Theme.AppKitColors.success, for: .activeHighlighted
         )
     }
 }

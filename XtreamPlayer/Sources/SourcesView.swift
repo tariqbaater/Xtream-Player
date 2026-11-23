@@ -78,10 +78,10 @@ struct SourcesView: View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Sources")
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .font(.system(size: Theme.TextSize.title, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
                 Text("Click a name to switch without signing out")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: Theme.TextSize.metaPlus))
                     .foregroundStyle(Theme.textTertiary)
             }
             Spacer()
@@ -89,7 +89,7 @@ struct SourcesView: View {
                 dismiss()
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 15))
+                    .font(.system(size: Theme.TextSize.titleSmall))
                     .foregroundStyle(Theme.textTertiary)
             }
             .buttonStyle(.plain)
@@ -103,7 +103,7 @@ struct SourcesView: View {
     private var footer: some View {
         HStack {
             Text("\(state.savedSources.count) saved \(state.savedSources.count == 1 ? "source" : "sources")")
-                .font(.system(size: 10.5))
+                .font(.system(size: Theme.TextSize.metaPlus))
                 .foregroundStyle(Theme.textTertiary)
             Spacer()
             Button {
@@ -113,15 +113,15 @@ struct SourcesView: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "plus")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: Theme.TextSize.meta, weight: .bold))
                     Text("Add Source")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.row, weight: .semibold))
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 6)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
                         .fill(Theme.accentGradient)
                 )
                 .contentShape(Rectangle())
@@ -137,24 +137,24 @@ struct SourcesView: View {
         let active = source.id == state.session?.sourceID
         return HStack(spacing: 10) {
             Image(systemName: source.icon)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                 .foregroundStyle(active ? Theme.accentSoft : Theme.textSecondary)
                 .frame(width: 20)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(source.name)
-                        .font(.system(size: 12, weight: active ? .semibold : .medium))
+                        .font(.system(size: Theme.TextSize.control, weight: active ? .semibold : .medium))
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                     if active {
                         Text("ACTIVE")
-                            .font(.system(size: 8, weight: .bold))
+                            .font(.system(size: Theme.TextSize.micro, weight: .bold))
                             .foregroundStyle(Theme.accentSoft)
                     }
                 }
                 Text(source.subtitle)
-                    .font(.system(size: 10))
+                    .font(.system(size: Theme.TextSize.meta))
                     .foregroundStyle(Theme.textTertiary)
                     .lineLimit(1)
             }
@@ -167,7 +167,7 @@ struct SourcesView: View {
                     dismiss()
                 } label: {
                     Text("Switch")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
                         .foregroundStyle(Theme.textSecondary)
                 }
                 .buttonStyle(.plain)
@@ -179,7 +179,7 @@ struct SourcesView: View {
                 renameTarget = source
             } label: {
                 Image(systemName: "pencil")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: Theme.TextSize.metaPlus))
                     .foregroundStyle(Theme.textTertiary)
             }
             .buttonStyle(.plain)
@@ -190,7 +190,7 @@ struct SourcesView: View {
                 removeTarget = source
             } label: {
                 Image(systemName: "trash")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: Theme.TextSize.metaPlus))
                     .foregroundStyle(Theme.accent.opacity(0.85))
             }
             .buttonStyle(.plain)
@@ -200,11 +200,11 @@ struct SourcesView: View {
         .padding(.horizontal, 11)
         .padding(.vertical, 9)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(active ? Color.white.opacity(0.07) : Theme.surface)
+            RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
+                .fill(active ? Theme.fillHoverQuiet : Theme.surface)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
                 .stroke(active ? Theme.accent.opacity(0.45) : Theme.stroke)
         )
         .contentShape(Rectangle())

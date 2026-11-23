@@ -77,13 +77,13 @@ struct MediaInfoCard: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(title)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.titleSmall, weight: .semibold))
                         .foregroundStyle(.white)
                         .fixedSize(horizontal: false, vertical: true)
 
                     if let subtitle, !subtitle.isEmpty, subtitle != title {
                         Text(subtitle)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: Theme.TextSize.metaPlus))
                             .foregroundStyle(.white.opacity(0.5))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -93,11 +93,11 @@ struct MediaInfoCard: View {
                         if let rating = info?.rating, let value = Double(rating) {
                             HStack(spacing: 3) {
                                 Image(systemName: "star.fill")
-                                    .font(.system(size: 8))
-                                    .foregroundStyle(Color(red: 0.98, green: 0.82, blue: 0.31))
+                                    .font(.system(size: Theme.TextSize.micro))
+                                    .foregroundStyle(Theme.favorite)
                                 Text(String(format: "%.1f", value))
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.85))
+                                    .font(.system(size: Theme.TextSize.meta, weight: .semibold))
+                                    .foregroundStyle(Theme.textHover)
                             }
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
@@ -111,7 +111,7 @@ struct MediaInfoCard: View {
 
                     if let genres = info?.genres {
                         Text(genres)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: Theme.TextSize.metaPlus))
                             .foregroundStyle(Theme.accentSoft)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -129,18 +129,18 @@ struct MediaInfoCard: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).tint(.white)
                     Text("Loading details…")
-                        .font(.system(size: 11))
+                        .font(.system(size: Theme.TextSize.body))
                         .foregroundStyle(.white.opacity(0.55))
                 }
             } else if let plot = info?.plot {
                 Text(plot)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: Theme.TextSize.row))
                     .foregroundStyle(.white.opacity(0.8))
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Your provider didn't include a description for this title.")
-                    .font(.system(size: 11))
+                    .font(.system(size: Theme.TextSize.body))
                     .foregroundStyle(.white.opacity(0.45))
             }
 
@@ -166,15 +166,15 @@ struct MediaInfoCard: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "play.rectangle.fill")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.caption, weight: .semibold))
                 Text("Trailer")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
             }
             .foregroundStyle(.white.opacity(0.9))
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(.white.opacity(0.12), in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.14)))
+            .background(Theme.overlayStrong, in: Capsule())
+            .overlay(Capsule().stroke(Theme.overlayStronger))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -196,7 +196,7 @@ struct MediaInfoCard: View {
                 }
             }
             .frame(width: 130, height: 195)
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous))
         } else {
             posterPlaceholder
                 .frame(width: 130, height: 195)
@@ -204,18 +204,18 @@ struct MediaInfoCard: View {
     }
 
     private var posterPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
+        RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
             .fill(.white.opacity(0.07))
             .overlay {
                 Image(systemName: posterPlaceholderSymbol)
-                    .font(.system(size: 20))
+                    .font(.system(size: Theme.TextSize.display))
                     .foregroundStyle(.white.opacity(0.25))
             }
     }
 
     private func chip(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 10, weight: .medium))
+            .font(.system(size: Theme.TextSize.meta, weight: .medium))
             .foregroundStyle(.white.opacity(0.8))
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
@@ -225,7 +225,7 @@ struct MediaInfoCard: View {
     private func detailRow(_ label: String, _ value: String, monospaced: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label.uppercased())
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: Theme.TextSize.caption, weight: .semibold))
                 .tracking(0.6)
                 .foregroundStyle(.white.opacity(0.35))
             Text(value)
@@ -256,18 +256,18 @@ struct MediaInfoSheet: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Details")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.body, weight: .semibold))
                         .tracking(0.4)
                         .foregroundStyle(Theme.textTertiary)
                     Text(target.title)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.titleSmall, weight: .semibold))
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                 }
                 Spacer()
                 Button("Close") { state.infoTarget = nil }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: Theme.TextSize.body, weight: .medium))
                     .foregroundStyle(Theme.textSecondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -290,8 +290,8 @@ struct MediaInfoSheet: View {
 
                     if let error {
                         Text(error)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(Color(red: 0.95, green: 0.55, blue: 0.45))
+                            .font(.system(size: Theme.TextSize.metaPlus))
+                            .foregroundStyle(Theme.danger)
                     }
                 }
                 .padding(16)
@@ -301,7 +301,7 @@ struct MediaInfoSheet: View {
 
             HStack(spacing: 10) {
                 Text(target.kind == .series ? "Opens the season list" : "Starts the stream")
-                    .font(.system(size: 10.5))
+                    .font(.system(size: Theme.TextSize.metaPlus))
                     .foregroundStyle(Theme.textTertiary)
                 Spacer()
                 Button {
@@ -319,9 +319,9 @@ struct MediaInfoSheet: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.system(size: Theme.TextSize.caption, weight: .bold))
                         Text(target.kind == .series ? "Choose Episode" : "Play")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: Theme.TextSize.row, weight: .semibold))
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)

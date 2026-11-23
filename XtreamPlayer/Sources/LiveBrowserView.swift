@@ -89,11 +89,11 @@ struct LiveBrowserView: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(preview?.title ?? "No channel selected")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.titleSmall, weight: .semibold))
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                     Text(previewCaption)
-                        .font(.system(size: 10.5))
+                        .font(.system(size: Theme.TextSize.metaPlus))
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)
                 }
@@ -107,9 +107,9 @@ struct LiveBrowserView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.system(size: Theme.TextSize.caption, weight: .bold))
                         Text("Watch")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: Theme.TextSize.row, weight: .semibold))
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 13)
@@ -128,7 +128,7 @@ struct LiveBrowserView: View {
 
     private var previewStage: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
                 .fill(Color.black)
 
             if isStreaming, let preview, let url = previewURL {
@@ -136,16 +136,16 @@ struct LiveBrowserView: View {
                 // fresh engine; same-container changes reuse it via `load`.
                 LivePreviewSurface(url: url, muted: muted, engine: .vlc)
                     .id(preview.id)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
             } else if state.playerItem != nil {
                 // Full player is on top: releasing the preview frees the single
                 // provider connection for it.
                 VStack(spacing: 8) {
                     Image(systemName: "play.rectangle.on.rectangle")
-                        .font(.system(size: 26))
+                        .font(.system(size: Theme.TextSize.hero))
                         .foregroundStyle(.white.opacity(0.3))
                     Text("Playing in the player")
-                        .font(.system(size: 11))
+                        .font(.system(size: Theme.TextSize.body))
                         .foregroundStyle(.white.opacity(0.45))
                 }
             } else if let preview {
@@ -154,12 +154,12 @@ struct LiveBrowserView: View {
                 idlePreview(preview)
             } else {
                 Text("Pick a channel")
-                    .font(.system(size: 12))
+                    .font(.system(size: Theme.TextSize.control))
                     .foregroundStyle(.white.opacity(0.4))
             }
 
             // Transparent click target: AVPlayerView swallows mouse events.
-            Color.black.opacity(0.001)
+            Theme.fillInvisible
                 .contentShape(Rectangle())
                 .onTapGesture {
                     if isStreaming {
@@ -181,7 +181,7 @@ struct LiveBrowserView: View {
                     HStack(spacing: 4) {
                         Circle().fill(Theme.accent).frame(width: 5, height: 5)
                         Text("LIVE")
-                            .font(.system(size: 8.5, weight: .heavy))
+                            .font(.system(size: Theme.TextSize.microPlus, weight: .heavy))
                             .tracking(0.6)
                             .foregroundStyle(.white)
                     }
@@ -191,7 +191,7 @@ struct LiveBrowserView: View {
 
                     if let position = previewPosition {
                         Text("\(position.index) / \(position.count)")
-                            .font(.system(size: 9, design: .monospaced))
+                            .font(.system(size: Theme.TextSize.caption, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.7))
                     }
 
@@ -220,10 +220,10 @@ struct LiveBrowserView: View {
         }
         .aspectRatio(16.0 / 9.0, contentMode: .fit)
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
                 .stroke(Theme.stroke)
         )
-        .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+        .themeShadow(.card)
         .help(isStreaming ? "Click to watch this channel" : "Click to start the preview")
     }
 
@@ -236,14 +236,14 @@ struct LiveBrowserView: View {
                 .opacity(0.9)
 
             Text(hostVisible ? "Preview paused" : "Paused in the background")
-                .font(.system(size: 11))
+                .font(.system(size: Theme.TextSize.body))
                 .foregroundStyle(.white.opacity(0.55))
 
             HStack(spacing: 5) {
                 Image(systemName: "play.fill")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: Theme.TextSize.micro, weight: .bold))
                 Text("Play preview")
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 11)
@@ -288,7 +288,7 @@ struct LiveBrowserView: View {
                                    action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
                 .foregroundStyle(active ? Theme.accentSoft : .white.opacity(0.9))
                 .frame(width: 26, height: 24)
                 .contentShape(Rectangle())
@@ -305,11 +305,11 @@ struct LiveBrowserView: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.control, weight: .semibold))
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                     Text("\(channels.count) channel\(channels.count == 1 ? "" : "s")")
-                        .font(.system(size: 10))
+                        .font(.system(size: Theme.TextSize.meta))
                         .foregroundStyle(Theme.textTertiary)
                 }
                 Spacer()
@@ -317,7 +317,7 @@ struct LiveBrowserView: View {
                     withAnimation(.easeInOut(duration: 0.2)) { listCollapsed = true }
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: Theme.TextSize.meta, weight: .bold))
                         .foregroundStyle(Theme.textSecondary)
                         .frame(width: 22, height: 22)
                         .background(Theme.surfaceRaised, in: Circle())
@@ -441,10 +441,10 @@ private struct LivePreviewSurface: View {
             if let error = model.error {
                 VStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 18))
+                        .font(.system(size: Theme.TextSize.displaySmall))
                         .foregroundStyle(.white.opacity(0.5))
                     Text(error)
-                        .font(.system(size: 10))
+                        .font(.system(size: Theme.TextSize.meta))
                         .foregroundStyle(.white.opacity(0.6))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 20)
@@ -480,17 +480,17 @@ struct LiveChannelRow: View {
             RemoteImage(url: channel.image, contentMode: .fit)
                 .padding(3)
                 .frame(width: 52, height: 34)
-                .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .background(Theme.scrim, in: RoundedRectangle(cornerRadius: Theme.Radius.xsPlus, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xsPlus, style: .continuous))
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(channel.title)
-                    .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                    .font(.system(size: Theme.TextSize.row, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
                     .lineLimit(1)
                 if selected {
                     Text(selectedLabel)
-                        .font(.system(size: 9))
+                        .font(.system(size: Theme.TextSize.caption))
                         .foregroundStyle(Theme.accentSoft)
                 }
             }
@@ -500,8 +500,8 @@ struct LiveChannelRow: View {
             if hover || selected {
                 Button(action: onPlay) {
                     Image(systemName: "play.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.85))
+                        .font(.system(size: Theme.TextSize.subhead))
+                        .foregroundStyle(Theme.textHover)
                         .frame(width: 20, height: 20)
                         .contentShape(Circle())
                 }
@@ -515,12 +515,12 @@ struct LiveChannelRow: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 5)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
                 .fill(selected ? Theme.accent.opacity(0.18)
-                               : (hover ? Color.white.opacity(0.05) : .clear))
+                               : (hover ? Theme.fillQuiet : .clear))
         )
         .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 2)
+            RoundedRectangle(cornerRadius: Theme.Radius.xxs)
                 .fill(Theme.accent)
                 .frame(width: 2.5, height: 16)
                 .padding(.leading, 1)

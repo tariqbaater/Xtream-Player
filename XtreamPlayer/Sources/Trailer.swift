@@ -165,11 +165,11 @@ struct TrailerSheet: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Trailer")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.body, weight: .semibold))
                         .tracking(0.4)
                         .foregroundStyle(Theme.textTertiary)
                     Text(title?.nonEmpty ?? "YouTube")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.headline, weight: .semibold))
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                 }
@@ -180,9 +180,9 @@ struct TrailerSheet: View {
                     Link(destination: watch) {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.up.forward.app")
-                                .font(.system(size: 9, weight: .semibold))
+                                .font(.system(size: Theme.TextSize.caption, weight: .semibold))
                             Text("Open in YouTube")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.system(size: Theme.TextSize.body, weight: .medium))
                         }
                         .foregroundStyle(Theme.textSecondary)
                         .padding(.horizontal, 10)
@@ -195,7 +195,7 @@ struct TrailerSheet: View {
 
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: Theme.TextSize.meta, weight: .bold))
                         .foregroundStyle(Theme.textSecondary)
                         .frame(width: 22, height: 22)
                         .background(Theme.surfaceRaised, in: Circle())

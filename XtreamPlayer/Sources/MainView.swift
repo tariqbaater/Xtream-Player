@@ -127,7 +127,7 @@ private struct SidebarView: View {
                             }
 
                             Text("GENRES")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: Theme.TextSize.captionPlus, weight: .semibold))
                                 .tracking(1.1)
                                 .foregroundStyle(Theme.textTertiary)
                             Spacer(minLength: 0)
@@ -162,15 +162,15 @@ private struct SidebarView: View {
     private var brand: some View {
         HStack(spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                     .fill(Theme.accentGradient)
                     .frame(width: 30, height: 30)
                 Image(systemName: "play.tv.fill")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: Theme.TextSize.subhead, weight: .bold))
                     .foregroundStyle(.white)
             }
             Text("Xtream Player")
-                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .font(.system(size: Theme.TextSize.headline, weight: .bold, design: .rounded))
                 .foregroundStyle(Theme.textPrimary)
             Spacer()
         }
@@ -218,34 +218,34 @@ private struct SidebarView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(Color(red: 0.30, green: 0.85, blue: 0.50))
+                    .fill(Theme.success)
                     .frame(width: 6, height: 6)
                 Text(state.session?.username ?? "—")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.control, weight: .semibold))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: Theme.TextSize.micro, weight: .bold))
                     .foregroundStyle(hovering || open ? Theme.textPrimary : Theme.textTertiary)
             }
             Text(state.session?.sourceKind == .m3u
                  ? "M3U playlist" : "expires \(state.session?.expiry ?? "—")")
-                .font(.system(size: 10))
+                .font(.system(size: Theme.TextSize.meta))
                 .foregroundStyle(Theme.textSecondary)
             Text(state.session?.host ?? "")
-                .font(.system(size: 10))
+                .font(.system(size: Theme.TextSize.meta))
                 .foregroundStyle(Theme.textTertiary)
                 .lineLimit(1)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(hovering || open ? Color.white.opacity(0.09) : Theme.surfaceRaised)
+            RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
+                .fill(hovering || open ? Theme.fillHover : Theme.surfaceRaised)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
                 .stroke(Theme.stroke)
         )
         .contentShape(Rectangle())
@@ -276,13 +276,13 @@ private struct SidebarView: View {
             }
 
             Text("CATEGORIES")
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: Theme.TextSize.captionPlus, weight: .semibold))
                 .tracking(1.1)
                 .foregroundStyle(Theme.textTertiary)
             Spacer()
             if state.isLoading(state.section) {
                 Text("loading")
-                    .font(.system(size: 9))
+                    .font(.system(size: Theme.TextSize.caption))
                     .foregroundStyle(Theme.textTertiary)
             }
             SidebarIconButton(
@@ -359,18 +359,18 @@ private struct SidebarView: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "rectangle.portrait.and.arrow.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.meta, weight: .semibold))
                     Text("Sign out")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: Theme.TextSize.body, weight: .medium))
                 }
                 .foregroundStyle(signOutHovering
-                    ? Color(red: 1.0, green: 0.48, blue: 0.42)
+                    ? Theme.accentPressed
                     : Theme.accent)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(signOutHovering ? Color.white.opacity(0.07) : .clear)
+                    RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                        .fill(signOutHovering ? Theme.fillHoverQuiet : .clear)
                 )
                 .contentShape(Rectangle())
             }
@@ -393,7 +393,7 @@ private struct SidebarView: View {
             Spacer()
 
             Text("v1.0")
-                .font(.system(size: 9.5, design: .monospaced))
+                .font(.system(size: Theme.TextSize.captionPlus, design: .monospaced))
                 .foregroundStyle(Theme.textTertiary)
         }
         .padding(.horizontal, 14)
@@ -417,29 +417,29 @@ private struct SidebarSectionRow: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: section.icon)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.control, weight: .semibold))
                     .frame(width: 18)
                 Text(section.title)
-                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                    .font(.system(size: Theme.TextSize.controlPlus, weight: selected ? .semibold : .medium))
                 Spacer()
                 if state.isLoading(section) {
                     ProgressView().controlSize(.mini)
                 } else if state.itemCount(for: section) > 0 {
                     Text("\(state.itemCount(for: section))")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .font(.system(size: Theme.TextSize.meta, weight: .medium, design: .monospaced))
                         .foregroundStyle(Theme.textTertiary)
                 }
             }
-            .foregroundStyle(selected ? Theme.textPrimary : (hovering ? Color.white.opacity(0.85) : Theme.textSecondary))
+            .foregroundStyle(selected ? Theme.textPrimary : (hovering ? Theme.textHover : Theme.textSecondary))
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(selected ? Color.white.opacity(0.10)
-                          : (hovering ? Color.white.opacity(0.055) : .clear))
+                RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                    .fill(selected ? Theme.fillSelected
+                          : (hovering ? Theme.fillControl : .clear))
             )
             .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: Theme.Radius.xxs)
                     .fill(Theme.accentGradient)
                     .frame(width: 2.5, height: 14)
                     .opacity(selected ? 1 : 0)
@@ -470,17 +470,17 @@ private struct SidebarSelectionRow: View {
             HStack(spacing: 8) {
                 if let icon {
                     Image(systemName: icon)
-                        .font(.system(size: 9))
+                        .font(.system(size: Theme.TextSize.caption))
                         .foregroundStyle(icon == "star.fill" ? Theme.accentSoft.opacity(0.9) : Theme.textTertiary)
                         .frame(width: 12)
                 }
                 Text(title)
-                    .font(.system(size: 11.5, weight: selected || hovering ? .semibold : .regular))
+                    .font(.system(size: Theme.TextSize.row, weight: selected || hovering ? .semibold : .regular))
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(.system(size: Theme.TextSize.captionPlus, design: .monospaced))
                         .foregroundStyle(Theme.textTertiary)
                 }
             }
@@ -488,9 +488,9 @@ private struct SidebarSelectionRow: View {
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(selected ? Color.white.opacity(0.09)
-                          : (hovering ? Color.white.opacity(0.055) : .clear))
+                RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                    .fill(selected ? Theme.fillHover
+                          : (hovering ? Theme.fillControl : .clear))
             )
             .contentShape(Rectangle())
         }
@@ -517,8 +517,8 @@ private struct SidebarIconButton: View {
                 .foregroundStyle(hovering ? Theme.textPrimary : Theme.textTertiary)
                 .frame(width: width, height: 18)
                 .background(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(hovering ? Color.white.opacity(0.09) : .clear)
+                    RoundedRectangle(cornerRadius: Theme.Radius.xsPlus, style: .continuous)
+                        .fill(hovering ? Theme.fillHover : .clear)
                 )
                 .contentShape(Rectangle())
         }
@@ -543,7 +543,7 @@ private struct TopBarView: View {
                 withAnimation(.easeInOut(duration: 0.2)) { sidebarCollapsed.toggle() }
             } label: {
                 Image(systemName: "sidebar.left")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.body, weight: .semibold))
                     .foregroundStyle(sidebarCollapsed ? Theme.textTertiary : Theme.textSecondary)
                     .frame(width: 28, height: 28)
                     .background(Theme.surfaceRaised, in: Circle())
@@ -558,7 +558,7 @@ private struct TopBarView: View {
                     state.backToCategories()
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: Theme.TextSize.body, weight: .bold))
                         .foregroundStyle(Theme.textSecondary)
                         .frame(width: 28, height: 28)
                         .background(Theme.surfaceRaised, in: Circle())
@@ -571,11 +571,11 @@ private struct TopBarView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(state.browsingTitle(for: state.section) ?? state.section.title)
-                    .font(.system(size: 20, weight: .bold))
+                    .font(.system(size: Theme.TextSize.display, weight: .bold))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.system(size: 11))
+                    .font(.system(size: Theme.TextSize.body))
                     .foregroundStyle(Theme.textSecondary)
             }
 
@@ -586,7 +586,7 @@ private struct TopBarView: View {
                     ProgressView()
                         .controlSize(.mini)
                     Text("Genres \(lookup.done)/\(lookup.total)")
-                        .font(.system(size: 10))
+                        .font(.system(size: Theme.TextSize.meta))
                         .foregroundStyle(Theme.textTertiary)
                         .monospacedDigit()
                 }
@@ -603,15 +603,15 @@ private struct TopBarView: View {
                 state.reloadCurrentSection()
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.control, weight: .semibold))
                     .foregroundStyle(Theme.textSecondary)
                     .frame(width: 30, height: 26)
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
                             .fill(Theme.surfaceRaised)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
                             .stroke(Theme.stroke)
                     )
                     .contentShape(Rectangle())
@@ -644,12 +644,12 @@ private struct TopBarView: View {
         return DropdownMenu { hovering, open in
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up.arrow.down")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.meta, weight: .semibold))
                 Text(current.chipTitle)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: Theme.TextSize.metaPlus, weight: .medium))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: Theme.TextSize.micro, weight: .bold))
                     .rotationEffect(.degrees(open ? 180 : 0))
             }
             .foregroundStyle(
@@ -660,12 +660,12 @@ private struct TopBarView: View {
             .padding(.horizontal, 9)
             .frame(height: 26)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
                     .fill(Theme.surfaceRaised)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(hovering || open ? Color.white.opacity(0.20) : Theme.stroke)
+                RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                    .stroke(hovering || open ? Theme.overlayEmphasis : Theme.stroke)
             )
             .contentShape(Rectangle())
         } content: { close in
@@ -743,12 +743,12 @@ private struct TopBarView: View {
     private var searchField: some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: Theme.TextSize.body, weight: .semibold))
                 .foregroundStyle(Theme.textTertiary)
 
             TextField("Search \(state.section.shortTitle.lowercased())", text: $state.searchText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.system(size: Theme.TextSize.control))
                 .foregroundStyle(Theme.textPrimary)
                 .focused($searchFocused)
                 .onSubmit { searchFocused = false }
@@ -758,7 +758,7 @@ private struct TopBarView: View {
                     state.searchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: Theme.TextSize.body))
                         .foregroundStyle(Theme.textTertiary)
                 }
                 .buttonStyle(.plain)
@@ -768,11 +768,11 @@ private struct TopBarView: View {
         .padding(.vertical, 7)
         .frame(width: 230)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                 .fill(Theme.surfaceRaised)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                 .stroke(Theme.stroke)
         )
     }
@@ -780,12 +780,12 @@ private struct TopBarView: View {
     private var accountMenu: some View {
         DropdownMenu { hovering, open in
             Image(systemName: "person.crop.circle")
-                .font(.system(size: 17, weight: .regular))
+                .font(.system(size: Theme.TextSize.titleLarge, weight: .regular))
                 .foregroundStyle(hovering || open ? Theme.textPrimary : Theme.textSecondary)
                 .frame(width: 28, height: 28)
                 .background(
                     Circle()
-                        .fill(hovering || open ? Color.white.opacity(0.10) : .clear)
+                        .fill(hovering || open ? Theme.fillSelected : .clear)
                 )
                 .contentShape(Circle())
         } content: { close in
@@ -1134,13 +1134,13 @@ private struct RecommendationRow: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(title)
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: Theme.TextSize.titleSmall, weight: .bold))
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
 
                     if let subtitle {
                         Text(subtitle)
-                            .font(.system(size: 10.5))
+                            .font(.system(size: Theme.TextSize.metaPlus))
                             .foregroundStyle(Theme.textTertiary)
                             .lineLimit(1)
                     }
@@ -1152,13 +1152,13 @@ private struct RecommendationRow: View {
                             HStack(spacing: 3) {
                                 Text("See All")
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 8, weight: .bold))
+                                    .font(.system(size: Theme.TextSize.micro, weight: .bold))
                             }
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: Theme.TextSize.metaPlus, weight: .medium))
                             .foregroundStyle(Theme.accentSoft)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.06), in: Capsule())
+                            .background(Theme.fillCapsule, in: Capsule())
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -1207,7 +1207,7 @@ private struct PosterCard: View {
             }
 
             Text(item.title)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: Theme.TextSize.row, weight: .medium))
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
@@ -1222,21 +1222,21 @@ private struct PosterCard: View {
     }
 
     private var poster: some View {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                 .fill(Theme.surfaceRaised)
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay {
                     RemoteImage(url: item.image, contentMode: .fill)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .overlay(alignment: .topLeading) {
                     if let subtitle = item.subtitle, !subtitle.isEmpty, subtitle != "0" {
                         Text(subtitle)
-                            .font(.system(size: 9, weight: .bold))
+                            .font(.system(size: Theme.TextSize.caption, weight: .bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 4))
+                            .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: Theme.Radius.xs))
                             .padding(6)
                     }
                 }
@@ -1245,7 +1245,7 @@ private struct PosterCard: View {
                 }
                 .overlay(alignment: .center) {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 19, weight: .bold))
+                        .font(.system(size: Theme.TextSize.displayCompact, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(12)
                         .background(.black.opacity(0.45), in: Circle())
@@ -1253,11 +1253,11 @@ private struct PosterCard: View {
                         .scaleEffect(hover ? 1 : 0.8)
                 }
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                         .stroke(hover ? Theme.accent.opacity(0.85) : Theme.stroke,
                                 lineWidth: hover ? 1.5 : 1)
                 )
-                .shadow(color: .black.opacity(hover ? 0.5 : 0.2), radius: hover ? 12 : 5, y: hover ? 6 : 3)
+                .themeShadow(hover ? .cardHover : .cardRest)
                 .scaleEffect(hover ? 1.015 : 1)
                 .contentShape(Rectangle())
                 .onTapGesture { onOpen?() }
@@ -1268,7 +1268,7 @@ private struct PosterCard: View {
             if let onRemoveFromResume, hover {
                 Button(action: onRemoveFromResume) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: Theme.TextSize.caption, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 22, height: 22)
                         .background(.black.opacity(0.62), in: Circle())
@@ -1281,7 +1281,7 @@ private struct PosterCard: View {
             if let onShowInfo, hover {
                 Button(action: onShowInfo) {
                     Image(systemName: "info.circle.fill")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: Theme.TextSize.meta, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 22, height: 22)
                         .background(.black.opacity(0.62), in: Circle())
@@ -1303,21 +1303,21 @@ private struct LiveCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                 .fill(Theme.surfaceRaised)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .overlay {
                     RemoteImage(url: item.image, contentMode: .fit)
                         .padding(18)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .overlay(alignment: .topLeading) {
                     HStack(spacing: 4) {
                         Circle()
                             .fill(Theme.accent)
                             .frame(width: 5, height: 5)
                         Text("LIVE")
-                            .font(.system(size: 8.5, weight: .heavy))
+                            .font(.system(size: Theme.TextSize.microPlus, weight: .heavy))
                             .tracking(0.6)
                             .foregroundStyle(.white)
                     }
@@ -1332,7 +1332,7 @@ private struct LiveCard: View {
                 }
                 .overlay(alignment: .center) {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 17, weight: .bold))
+                        .font(.system(size: Theme.TextSize.titleLarge, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(11)
                         .background(.black.opacity(0.45), in: Circle())
@@ -1340,15 +1340,15 @@ private struct LiveCard: View {
                         .scaleEffect(hover ? 1 : 0.8)
                 }
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                         .stroke(hover ? Theme.accent.opacity(0.85) : Theme.stroke,
                                 lineWidth: hover ? 1.5 : 1)
                 )
-                .shadow(color: .black.opacity(hover ? 0.5 : 0.2), radius: hover ? 12 : 5, y: hover ? 6 : 3)
+                .themeShadow(hover ? .cardHover : .cardRest)
                 .scaleEffect(hover ? 1.015 : 1)
 
             Text(item.title)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: Theme.TextSize.row, weight: .medium))
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1374,8 +1374,8 @@ struct FavoriteButton: View {
             library.toggleFavorite(item)
         } label: {
             Image(systemName: active ? "star.fill" : "star")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(active ? Color(red: 0.98, green: 0.82, blue: 0.31) : .white.opacity(0.95))
+                .font(.system(size: Theme.TextSize.meta, weight: .bold))
+                .foregroundStyle(active ? Theme.favorite : .white.opacity(0.95))
                 .frame(width: 21, height: 21)
                 .background(.black.opacity(0.55), in: Circle())
                 .contentShape(Circle())

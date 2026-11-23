@@ -76,21 +76,21 @@ private struct RestoringView: View {
     var body: some View {
         VStack(spacing: 18) {
             ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.xxxl, style: .continuous)
                     .fill(Theme.accentGradient)
                     .frame(width: 60, height: 60)
-                    .shadow(color: Theme.accent.opacity(0.45), radius: 18, y: 6)
+                    .themeShadow(.accentGlow)
                 Image(systemName: "play.tv.fill")
-                    .font(.system(size: 26, weight: .bold))
+                    .font(.system(size: Theme.TextSize.hero, weight: .bold))
                     .foregroundStyle(.white)
             }
 
             VStack(spacing: 6) {
                 Text("Xtream Player")
-                    .font(.system(size: 20, weight: .heavy, design: .rounded))
+                    .font(.system(size: Theme.TextSize.display, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
                 Text(state.username.isEmpty ? "Signing in…" : "Signing in as \(state.username)…")
-                    .font(.system(size: 12))
+                    .font(.system(size: Theme.TextSize.control))
                     .foregroundStyle(Theme.textSecondary)
             }
 

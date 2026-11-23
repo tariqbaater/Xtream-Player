@@ -42,21 +42,21 @@ struct SeriesDetailView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 18) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                 .fill(Theme.surfaceRaised)
                 .frame(width: 116, height: 174)
                 .overlay {
                     RemoteImage(url: item.image, contentMode: .fill)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                         .stroke(Theme.stroke)
                 )
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(title)
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.system(size: Theme.TextSize.displayLarge, weight: .bold))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(2)
 
@@ -77,7 +77,7 @@ struct SeriesDetailView: View {
 
                 ScrollView {
                     Text(plotText)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: Theme.TextSize.row))
                         .foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -91,9 +91,9 @@ struct SeriesDetailView: View {
                 library.toggleFavorite(item)
             } label: {
                 Image(systemName: library.isFavorite(item) ? "star.fill" : "star")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: Theme.TextSize.body, weight: .bold))
                     .foregroundStyle(library.isFavorite(item)
-                                     ? Color(red: 0.98, green: 0.82, blue: 0.31)
+                                     ? Theme.favorite
                                      : Theme.textSecondary)
                     .frame(width: 26, height: 26)
                     .background(Theme.surfaceRaised, in: Circle())
@@ -106,7 +106,7 @@ struct SeriesDetailView: View {
                 dismiss()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: Theme.TextSize.body, weight: .bold))
                     .foregroundStyle(Theme.textSecondary)
                     .frame(width: 26, height: 26)
                     .background(Theme.surfaceRaised, in: Circle())
@@ -127,17 +127,17 @@ struct SeriesDetailView: View {
         HStack(spacing: 4) {
             if let icon {
                 Image(systemName: icon)
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: Theme.TextSize.micro, weight: .bold))
                     .foregroundStyle(Theme.accentSoft)
             }
             Text(text)
-                .font(.system(size: 10, weight: .medium))
+                .font(.system(size: Theme.TextSize.meta, weight: .medium))
                 .lineLimit(1)
         }
         .foregroundStyle(Theme.textSecondary)
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(Color.white.opacity(0.06), in: Capsule())
+        .background(Theme.fillCapsule, in: Capsule())
     }
 
     // MARK: Body
@@ -184,14 +184,14 @@ struct SeriesDetailView: View {
                         season = value
                     } label: {
                         Text("Season \(value)")
-                            .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                            .font(.system(size: Theme.TextSize.row, weight: selected ? .semibold : .regular))
                             .foregroundStyle(selected ? .white : Theme.textSecondary)
                             .padding(.horizontal, 11)
                             .padding(.vertical, 5)
                             .background(
                                 Capsule()
                                     .fill(selected ? AnyShapeStyle(Theme.accentGradient)
-                                                   : AnyShapeStyle(Color.white.opacity(0.06)))
+                                                   : AnyShapeStyle(Theme.fillCapsule))
                             )
                             .contentShape(Capsule())
                     }
@@ -222,18 +222,18 @@ struct SeriesDetailView: View {
         } label: {
             HStack(spacing: 12) {
                 Text(String(format: "%02d", episode.episodeNum))
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .font(.system(size: Theme.TextSize.body, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Theme.textTertiary)
                     .frame(width: 24, alignment: .trailing)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(episode.title)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: Theme.TextSize.control, weight: .medium))
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                     if let plot = episode.info?.plot, !plot.isEmpty {
                         Text(plot)
-                            .font(.system(size: 10))
+                            .font(.system(size: Theme.TextSize.meta))
                             .foregroundStyle(Theme.textTertiary)
                             .lineLimit(1)
                     }
@@ -244,25 +244,25 @@ struct SeriesDetailView: View {
                 if let resume = library.resumeEntry(kind: .series, itemID: episode.id),
                    !resume.isFinished {
                     Text("\(Int(resume.progress * 100))%")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .font(.system(size: Theme.TextSize.captionPlus, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Theme.accentSoft)
                 }
 
                 if let duration = episode.info?.duration, !duration.isEmpty {
                     Text(duration)
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: Theme.TextSize.meta, design: .monospaced))
                         .foregroundStyle(Theme.textTertiary)
                 }
 
                 Image(systemName: "play.circle.fill")
-                    .font(.system(size: 16))
+                    .font(.system(size: Theme.TextSize.title))
                     .foregroundStyle(Theme.accent)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.white.opacity(0.03))
+                RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                    .fill(Theme.fillSubtle)
             )
             .contentShape(Rectangle())
         }

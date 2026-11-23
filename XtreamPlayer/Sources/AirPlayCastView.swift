@@ -27,9 +27,9 @@ struct AirPlayCastView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("AirPlay")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.headline, weight: .semibold))
                     Text(title)
-                        .font(.system(size: 11))
+                        .font(.system(size: Theme.TextSize.body))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -41,7 +41,7 @@ struct AirPlayCastView: View {
             AVPlayerSurface(player: session.player, showsControls: true)
                 .frame(minHeight: 260)
                 .background(Color.black)
-                .cornerRadius(8)
+                .cornerRadius(Theme.Radius.md)
 
             HStack(spacing: 10) {
                 AirPlayRoutePicker(player: session.player)
@@ -51,9 +51,9 @@ struct AirPlayCastView: View {
                     Text(session.isAirPlayActive
                          ? "Playing on your AirPlay device"
                          : "Choose a TV or home box, then press play")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.body, weight: .semibold))
                     Text("4K HEVC channels may not cast. Close this window to return to VLC playback.")
-                        .font(.system(size: 10))
+                        .font(.system(size: Theme.TextSize.meta))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
