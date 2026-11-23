@@ -402,6 +402,15 @@ rm -rf ~/Library/Application\ Support/XtreamPlayer
 
 The cache also stores the `library.json` favorites and resume progress.
 
+## Command palette
+
+`⌘K` (also **Playback → Commands…**, or the `⌘` button in the top bar) opens a
+searchable command overlay. Type to filter, `↑`/`↓` to move, `Return` to run,
+`Esc` to close; rows are also plain buttons for mouse and VoiceOver. Offers are
+built from current state, so commands for unavailable sections or a closed
+player are omitted. The palette installs its arrow-key handling only while it
+is on screen and does not change the in-app dropdowns.
+
 ## Design system
 
 `Sources/Theme.swift` is the single source of truth for colour, elevation,

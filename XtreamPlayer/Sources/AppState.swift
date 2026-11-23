@@ -245,6 +245,9 @@ final class AppState: ObservableObject {
     @Published var sourcePickerPresented = false
     /// Saved-source list for switching, renaming and adding connections.
     @Published var sourcesViewPresented = false
+    /// ⌘K command palette. Kept here so it can be opened from any view,
+    /// including the full-screen player where the top bar is not present.
+    @Published var commandPalettePresented = false
     /// Source selected when the picker opened, restored if the user cancels.
     var sourceKindBeforePicker: SourceKind?
 

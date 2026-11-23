@@ -600,6 +600,27 @@ private struct TopBarView: View {
             searchField
 
             Button {
+                state.commandPalettePresented = true
+            } label: {
+                Image(systemName: "command")
+                    .font(.system(size: Theme.TextSize.control, weight: .semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: 30, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                            .fill(Theme.surfaceRaised)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                            .stroke(Theme.stroke)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Commands (⌘K)")
+            .accessibilityLabel("Commands")
+
+            Button {
                 state.reloadCurrentSection()
             } label: {
                 Image(systemName: "arrow.clockwise")

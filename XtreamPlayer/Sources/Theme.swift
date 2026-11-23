@@ -58,6 +58,8 @@ enum Theme {
     static let accentPressed = Color(red: 1.0, green: 0.48, blue: 0.42)
     /// Dark veil behind sheets and over artwork.
     static let scrim = Color.black.opacity(0.35)
+    /// Stronger veil behind the command palette.
+    static let scrimStrong = Color.black.opacity(0.55)
     /// Cool wash behind the sign-in panel.
     static let loginGlow = Color(red: 0.20, green: 0.35, blue: 0.70).opacity(0.14)
 

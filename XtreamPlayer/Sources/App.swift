@@ -17,6 +17,9 @@ struct XtreamPlayerApp: App {
             CommandGroup(replacing: .newItem) {}
 
             CommandMenu("Playback") {
+                Button("Commands…") { state.commandPalettePresented = true }
+                    .keyboardShortcut("k", modifiers: .command)
+                Divider()
                 Button("Live TV") { state.select(.live) }
                     .keyboardShortcut("1", modifiers: .command)
                 Button("Movies") { state.select(.movies) }
@@ -63,6 +66,12 @@ struct RootView: View {
         .frame(minWidth: 960, minHeight: 620)
         .preferredColorScheme(.dark)
         .animation(.easeInOut(duration: 0.22), value: state.session == nil)
+        .overlay {
+            if state.commandPalettePresented, state.session != nil {
+                CommandPaletteView(isPresented: $state.commandPalettePresented)
+                    .environmentObject(state)
+            }
+        }
         // Saved credentials are checked once per launch; Sign Out turns this
         // off, so the form still appears when the user asks for it.
         .task { await state.restoreSessionIfPossible() }
