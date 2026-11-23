@@ -421,16 +421,73 @@ final class AppState: ObservableObject {
 
     // MARK: Saved sources
 
+    /// On-disk shape of a saved source. Deliberately leaves out `password`,
+    /// `m3uURL` and `m3uText`: those go to the Keychain keyed by source id, so
+    /// `sources.json` only ever holds non-secret metadata.
+    private struct StoredSource: Codable {
+        let id: String
+        var name: String
+        let kind: SourceKind
+        var server: String?
+        var username: String?
+        var host: String?
+        var expiry: String?
+        var remember: Bool
+
+        init(_ source: SavedSource) {
+            id = source.id
+            name = source.name
+            kind = source.kind
+            server = source.server
+            username = source.username
+            host = source.host
+            expiry = source.expiry
+            remember = source.remember
+        }
+    }
+
+    /// Decodes the source list, moving any secrets left in an older plaintext
+    /// `sources.json` into the Keychain. The file is rewritten without them
+    /// only once the Keychain copy is known to be in place.
     private static func loadSources(from url: URL) -> [SavedSource] {
         guard let data = try? Data(contentsOf: url),
-              let sources = try? JSONDecoder().decode([SavedSource].self, from: data) else { return [] }
+              let decoded = try? JSONDecoder().decode([SavedSource].self, from: data) else { return [] }
+
+        var needsScrub = false
+        let sources: [SavedSource] = decoded.map { source in
+            guard source.remember else { return source }
+            let hadPlaintext = source.password != nil || source.m3uURL != nil || source.m3uText != nil
+            // An empty Keychain item is not a valid replacement for plaintext
+            // still in the file — fall through and re-save from the file.
+            if let stored = KeychainStore.load(for: source.id), !stored.isEmpty || !hadPlaintext {
+                if hadPlaintext { needsScrub = true }
+                var resolved = source
+                resolved.password = stored.password
+                resolved.m3uURL = stored.m3uURL
+                resolved.m3uText = stored.m3uText
+                return resolved
+            }
+            if hadPlaintext {
+                let secrets = SourceSecrets(
+                    password: source.password, m3uURL: source.m3uURL, m3uText: source.m3uText
+                )
+                if KeychainStore.save(secrets, for: source.id) { needsScrub = true }
+            }
+            return source
+        }
+        if needsScrub {
+            let scrubbed = sources.map(StoredSource.init)
+            if let data = try? JSONEncoder().encode(scrubbed) {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
         return sources
     }
 
     private func persistSources() {
         // Sources added with "Remember" off live only in memory. Never write
         // their credentials to disk, even when other sources are remembered.
-        let persistent = savedSources.filter(\.remember)
+        let persistent = savedSources.filter(\.remember).map(StoredSource.init)
         guard !persistent.isEmpty else {
             try? FileManager.default.removeItem(at: sourcesFileURL)
             return
@@ -478,6 +535,19 @@ final class AppState: ObservableObject {
             )
         }
         guard let source else { return }
+        var keychainReady = true
+        if source.remember {
+            let secrets = SourceSecrets(
+                password: source.password, m3uURL: source.m3uURL, m3uText: source.m3uText
+            )
+            if !secrets.isEmpty { keychainReady = KeychainStore.save(secrets, for: source.id) }
+        }
+        // The old single-source credentials were plaintext in UserDefaults.
+        // Keep them as a fallback if the Keychain write failed.
+        if keychainReady {
+            defaults.removeObject(forKey: Key.password)
+            defaults.removeObject(forKey: Key.m3uURL)
+        }
         savedSources = [source]
         defaults.set(source.id, forKey: Key.activeSourceID)
         persistSources()
@@ -523,7 +593,22 @@ final class AppState: ObservableObject {
         }
         loadMovieGenres()
         savedSources = Self.loadSources(from: sourcesFileURL)
-        if savedSources.isEmpty { migrateLegacySource() }
+        if savedSources.isEmpty {
+            migrateLegacySource()
+        } else {
+            // Scrub the old plaintext keys only after every remembered source
+            // has a Keychain copy; otherwise leave them as a recovery path.
+            let allSecured = savedSources.filter(\.remember).allSatisfy { source in
+                let secrets = SourceSecrets(
+                    password: source.password, m3uURL: source.m3uURL, m3uText: source.m3uText
+                )
+                return secrets.isEmpty || KeychainStore.load(for: source.id) != nil
+            }
+            if allSecured {
+                defaults.removeObject(forKey: Key.password)
+                defaults.removeObject(forKey: Key.m3uURL)
+            }
+        }
 
         // Favorites and resume entries live in LibraryStore, but the sidebar,
         // folder grid and suggestions are driven by AppState — mirror changes.
@@ -585,11 +670,8 @@ final class AppState: ObservableObject {
             defaults.set(trimmedServer, forKey: Key.server)
             defaults.set(trimmedUser, forKey: Key.username)
             defaults.set(rememberPassword, forKey: Key.remember)
-            if rememberPassword {
-                defaults.set(password, forKey: Key.password)
-            } else {
-                defaults.removeObject(forKey: Key.password)
-            }
+            // saveSource puts the password in the Keychain; never a plist.
+            defaults.removeObject(forKey: Key.password)
             staySignedIn = rememberPassword
 
             let session = Session(
@@ -644,11 +726,8 @@ final class AppState: ObservableObject {
 
             defaults.set(SourceKind.m3u.rawValue, forKey: Key.sourceKind)
             defaults.set(rememberPassword, forKey: Key.remember)
-            if rememberPassword, !trimmedURL.isEmpty {
-                defaults.set(trimmedURL, forKey: Key.m3uURL)
-            } else {
-                defaults.removeObject(forKey: Key.m3uURL)
-            }
+            // The playlist URL is a credential too; saveSource puts it in the Keychain.
+            defaults.removeObject(forKey: Key.m3uURL)
             if rememberPassword {
                 await persistM3UPlaylist(playlist)
             } else {
@@ -751,8 +830,12 @@ final class AppState: ObservableObject {
         savedSources.removeAll { $0.id == source.id }
         savedSources.append(source)
         if remember {
+            let secrets = SourceSecrets(password: password, m3uURL: m3uURL, m3uText: m3uText)
+            if !secrets.isEmpty { KeychainStore.save(secrets, for: source.id) }
             transientSources.removeValue(forKey: source.id)
         } else {
+            // Re-adding with "Remember" off must discard any older Keychain item.
+            KeychainStore.delete(for: source.id)
             // Keep switching possible for this launch, but never on disk.
             transientSources[source.id] = TransientSourceData(
                 password: password,
@@ -849,6 +932,7 @@ final class AppState: ObservableObject {
         let wasActive = session?.sourceID == source.id
         savedSources.removeAll { $0.id == source.id }
         transientSources.removeValue(forKey: source.id)
+        KeychainStore.delete(for: source.id)
         try? FileManager.default.removeItem(at: m3uFileURL(for: source.id))
         persistSources()
 
@@ -956,6 +1040,7 @@ final class AppState: ObservableObject {
         try? FileManager.default.removeItem(at: m3uFileURL)
 
         if clearSources {
+            KeychainStore.deleteAll()
             for source in savedSources where source.kind == .m3u {
                 try? FileManager.default.removeItem(at: m3uFileURL(for: source.id))
             }

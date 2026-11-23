@@ -404,15 +404,27 @@ The cache also stores the `library.json` favorites and resume progress.
 
 ## Credentials
 
-Stored in this app's `UserDefaults` (`~/Library/Preferences/com.tariq.XtreamPlayer.plist`)
-and in `~/Library/Application Support/XtreamPlayer/sources.json` as plain text,
-only for sources added with "Remember credentials" checked. For a local tool
-that's usually acceptable; a Keychain-backed store is the obvious improvement
-before sharing the app. **Sign Out** removes all saved sources, their passwords
-and their playlist files, and turns off automatic sign-in; the last server and
-username stay so the form is prefilled.
+For sources added with "Remember credentials" checked, the password, M3U URL
+and pasted playlist text live in the macOS Keychain — one generic-password item
+per source under the service `com.tariq.XtreamPlayer.credentials`, keyed by the
+source id. `~/Library/Application Support/XtreamPlayer/sources.json` holds only
+non-secret metadata (name, server, username, host, expiry). Sources added with
+"Remember" off never reach either store; their credentials stay in memory until
+Sign Out.
 
-Clearing them:
+Plaintext credentials left by older builds in `UserDefaults` and `sources.json`
+are moved into the Keychain on first launch, and the plaintext copies are
+removed only once the Keychain copy is confirmed. **Sign Out** deletes every
+Keychain item, all saved sources and their playlist files, and turns off
+automatic sign-in; the last server and username stay so the form is prefilled.
+Removing one source deletes just its own Keychain item.
+
+Because local builds are ad-hoc signed, the Keychain store uses the legacy
+`SecKeychain` calls: the newer `SecItem` delete/update APIs reject a re-signed
+binary as a different item owner. macOS may ask once to allow access after a
+rebuild; choose **Always Allow**.
+
+Clearing the remaining preferences:
 
 ```bash
 defaults delete com.tariq.XtreamPlayer
