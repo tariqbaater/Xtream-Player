@@ -76,6 +76,7 @@ struct CategorySettingsView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .focusEffectDisabled(true)
             .help("Close")
             .accessibilityLabel("Close")
         }

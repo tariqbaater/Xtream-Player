@@ -93,6 +93,7 @@ struct SourcesView: View {
                     .foregroundStyle(Theme.textTertiary)
             }
             .buttonStyle(.plain)
+            .focusEffectDisabled(true)
             .help("Close")
             .accessibilityLabel("Close sources")
         }

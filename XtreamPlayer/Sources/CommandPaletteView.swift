@@ -179,6 +179,9 @@ struct CommandPaletteView: View {
             .accessibilityLabel("Commands")
             .focusable()
             .focused($panelFocused)
+            // The panel must hold focus for key handling, but the system's
+            // blue focus ring around the whole dialog is not part of the design.
+            .focusEffectDisabled(true)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {

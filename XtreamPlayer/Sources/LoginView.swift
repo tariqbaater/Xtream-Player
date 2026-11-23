@@ -160,6 +160,7 @@ struct LoginView: View {
             if let onCancel {
                 Button("Cancel", action: onCancel)
                     .buttonStyle(.plain)
+                    .focusEffectDisabled(true)
                     .font(.system(size: Theme.TextSize.row))
                     .foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity)
