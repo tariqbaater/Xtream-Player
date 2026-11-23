@@ -472,22 +472,48 @@ struct PlayerView: View {
     private var transportBar: some View {
         VStack(spacing: Theme.Space.sm) {
             if model.duration > 1, !isLiveItem {
-                Slider(
-                    value: Binding(
-                        get: { scrubbing ? scrubPosition : model.position },
-                        set: { scrubPosition = $0 }
-                    ),
-                    in: 0...max(model.duration, 1),
-                    onEditingChanged: { editing in
-                        scrubbing = editing
-                        if !editing {
-                            model.seek(to: scrubPosition)
+                GeometryReader { geo in
+                    Slider(
+                        value: Binding(
+                            get: { scrubbing ? scrubPosition : model.position },
+                            set: { scrubPosition = $0 }
+                        ),
+                        in: 0...max(model.duration, 1),
+                        onEditingChanged: { editing in
+                            if editing { scrubPosition = model.position }
+                            scrubbing = editing
+                            if !editing {
+                                model.seek(to: scrubPosition)
+                            }
+                        }
+                    )
+                    .tint(Theme.accent)
+                    .accessibilityLabel("Playback position")
+                    .accessibilityValue(timeLabel(scrubPosition))
+                    // Follow the thumb with a live mm:ss readout. The slider
+                    // itself doesn't expose its knob frame, so match AppKit's
+                    // ~8px inset and clamp the bubble inside the track.
+                    .overlay(alignment: .top) {
+                        if scrubbing {
+                            let progress = min(max(scrubPosition / max(model.duration, 1), 0), 1)
+                            let thumbX = 8 + (geo.size.width - 16) * progress
+                            let centerX = min(max(thumbX, 32), max(geo.size.width - 32, 32))
+                            Text(timeLabel(scrubPosition))
+                                .font(.system(size: Theme.TextSize.captionPlus,
+                                              weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, Theme.Space.sm)
+                                .padding(.vertical, Theme.Space.tiny)
+                                .background(.black.opacity(0.88), in: Capsule())
+                                .overlay(Capsule().stroke(Theme.overlayStrong))
+                                .fixedSize()
+                                .offset(x: centerX - geo.size.width / 2, y: -20)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
                         }
                     }
-                )
-                .tint(Theme.accent)
-                .accessibilityLabel("Playback position")
-                .accessibilityValue(timeLabel(scrubPosition))
+                }
+                .frame(height: 20)
             }
 
             HStack(spacing: Theme.Space.sm) {
@@ -584,6 +610,12 @@ struct PlayerView: View {
                     Text(timeLabel(model.duration))
                         .font(.system(size: Theme.TextSize.metaPlus, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.55))
+                    if let end = endTimeLabel {
+                        Text("Ends \(end)")
+                            .font(.system(size: Theme.TextSize.captionPlus))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .padding(.leading, Theme.Space.sm)
+                    }
                 } else {
                     HStack(spacing: Theme.Space.xs) {
                         Circle().fill(Theme.accent).frame(width: 5, height: 5)
@@ -1090,6 +1122,23 @@ struct PlayerView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, Theme.Space.sm)
+    }
+
+    /// Cached once: the transport bar re-renders at the engine's tick rate.
+    private static let clockFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    /// Local wall-clock time at which the remaining stream should finish.
+    /// Follows the drag target while scrubbing so the estimate tracks the bubble.
+    private var endTimeLabel: String? {
+        guard !isLiveItem, model.duration > 1 else { return nil }
+        let position = scrubbing ? scrubPosition : model.position
+        let remaining = max(model.duration - position, 0)
+        return Self.clockFormatter.string(from: Date().addingTimeInterval(remaining))
     }
 
     private func timeLabel(_ seconds: Double) -> String {
