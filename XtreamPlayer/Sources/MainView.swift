@@ -80,14 +80,14 @@ private struct SidebarView: View {
             sectionList
             categoriesHeader
             ScrollView {
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: Theme.Space.hairline) {
                     if categoriesExpanded {
                         libraryRows
 
                         Divider()
                             .overlay(Theme.stroke)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 7)
+                            .padding(.horizontal, Theme.Space.sm)
+                            .padding(.vertical, Theme.Space.smPlus)
 
                         selectionRow(
                             title: "All \(state.section.shortTitle.lowercased())",
@@ -113,10 +113,10 @@ private struct SidebarView: View {
                     if !state.genres(for: state.section).isEmpty {
                         Divider()
                             .overlay(Theme.stroke)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 7)
+                            .padding(.horizontal, Theme.Space.sm)
+                            .padding(.vertical, Theme.Space.smPlus)
 
-                        HStack(spacing: 4) {
+                        HStack(spacing: Theme.Space.xs) {
                             SidebarIconButton(
                                 systemName: genresExpanded ? "chevron.down" : "chevron.right",
                                 pointSize: 8.5,
@@ -132,8 +132,8 @@ private struct SidebarView: View {
                                 .foregroundStyle(Theme.textTertiary)
                             Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 4)
+                        .padding(.horizontal, Theme.Space.lg)
+                        .padding(.bottom, Theme.Space.xs)
 
                         if genresExpanded {
                             ForEach(state.genres(for: state.section)) { genre in
@@ -149,8 +149,8 @@ private struct SidebarView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 12)
+                .padding(.horizontal, Theme.Space.md)
+                .padding(.bottom, Theme.Space.xl)
             }
             Divider().overlay(Theme.stroke)
             footer
@@ -160,7 +160,7 @@ private struct SidebarView: View {
     }
 
     private var brand: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Theme.Space.lg) {
             ZStack {
                 RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                     .fill(Theme.accentGradient)
@@ -174,9 +174,9 @@ private struct SidebarView: View {
                 .foregroundStyle(Theme.textPrimary)
             Spacer()
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 18)
-        .padding(.bottom, 14)
+        .padding(.horizontal, Theme.Space.xxlPlus)
+        .padding(.top, Theme.Space.xxxl)
+        .padding(.bottom, Theme.Space.xxl)
     }
 
     /// Clicking the active source name opens the other saved sources for an
@@ -209,14 +209,14 @@ private struct SidebarView: View {
             }
             .frame(width: 260, alignment: .leading)
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 16)
+        .padding(.horizontal, Theme.Space.xl)
+        .padding(.bottom, Theme.Space.xxlPlus)
         .help("Switch source")
     }
 
     private func accountCardLabel(hovering: Bool, open: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Theme.Space.xsPlus) {
+            HStack(spacing: Theme.Space.sm) {
                 Circle()
                     .fill(Theme.success)
                     .frame(width: 6, height: 6)
@@ -238,7 +238,7 @@ private struct SidebarView: View {
                 .foregroundStyle(Theme.textTertiary)
                 .lineLimit(1)
         }
-        .padding(10)
+        .padding(Theme.Space.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
@@ -252,12 +252,12 @@ private struct SidebarView: View {
     }
 
     private var sectionList: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: Theme.Space.tiny) {
             ForEach(AppState.Section.allCases.filter { state.supports($0) }) { section in
                 sectionRow(section)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Theme.Space.md)
     }
 
     private func sectionRow(_ section: AppState.Section) -> some View {
@@ -265,7 +265,7 @@ private struct SidebarView: View {
     }
 
     private var categoriesHeader: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Theme.Space.tiny) {
             SidebarIconButton(
                 systemName: categoriesExpanded ? "chevron.down" : "chevron.right",
                 pointSize: 8.5,
@@ -292,13 +292,13 @@ private struct SidebarView: View {
                 state.categorySettingsSection = state.section
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 16)
-        .padding(.bottom, 7)
+        .padding(.horizontal, Theme.Space.xxl)
+        .padding(.top, Theme.Space.xxlPlus)
+        .padding(.bottom, Theme.Space.smPlus)
     }
 
     private var libraryRows: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: Theme.Space.hairline) {
             selectionRow(
                 title: "Favorites",
                 icon: "star.fill",
@@ -353,11 +353,11 @@ private struct SidebarView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Theme.Space.lg) {
             Button {
                 showingSignOutConfirmation = true
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: Theme.Space.xsPlus) {
                     Image(systemName: "rectangle.portrait.and.arrow.right")
                         .font(.system(size: Theme.TextSize.meta, weight: .semibold))
                     Text("Sign out")
@@ -366,8 +366,8 @@ private struct SidebarView: View {
                 .foregroundStyle(signOutHovering
                     ? Theme.accentPressed
                     : Theme.accent)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
+                .padding(.horizontal, Theme.Space.md)
+                .padding(.vertical, Theme.Space.xsPlus)
                 .background(
                     RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                         .fill(signOutHovering ? Theme.fillHoverQuiet : .clear)
@@ -396,8 +396,8 @@ private struct SidebarView: View {
                 .font(.system(size: Theme.TextSize.captionPlus, design: .monospaced))
                 .foregroundStyle(Theme.textTertiary)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.horizontal, Theme.Space.xxl)
+        .padding(.vertical, Theme.Space.mdPlus)
     }
 }
 
@@ -415,7 +415,7 @@ private struct SidebarSectionRow: View {
         Button {
             state.select(section)
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: Theme.Space.lg) {
                 Image(systemName: section.icon)
                     .font(.system(size: Theme.TextSize.control, weight: .semibold))
                     .frame(width: 18)
@@ -431,8 +431,8 @@ private struct SidebarSectionRow: View {
                 }
             }
             .foregroundStyle(selected ? Theme.textPrimary : (hovering ? Theme.textHover : Theme.textSecondary))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, Theme.Space.lg)
+            .padding(.vertical, Theme.Space.smPlus)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
                     .fill(selected ? Theme.fillSelected
@@ -443,7 +443,7 @@ private struct SidebarSectionRow: View {
                     .fill(Theme.accentGradient)
                     .frame(width: 2.5, height: 14)
                     .opacity(selected ? 1 : 0)
-                    .padding(.leading, 2)
+                    .padding(.leading, Theme.Space.tiny)
             }
             .contentShape(Rectangle())
         }
@@ -467,7 +467,7 @@ private struct SidebarSelectionRow: View {
     var body: some View {
         let selected = state.selection(for: state.section) == selection
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: Theme.Space.md) {
                 if let icon {
                     Image(systemName: icon)
                         .font(.system(size: Theme.TextSize.caption))
@@ -485,8 +485,8 @@ private struct SidebarSelectionRow: View {
                 }
             }
             .foregroundStyle(selected || hovering ? Theme.textPrimary : Theme.textSecondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
+            .padding(.horizontal, Theme.Space.mdPlus)
+            .padding(.vertical, Theme.Space.xsPlus)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                     .fill(selected ? Theme.fillHover
@@ -538,7 +538,7 @@ private struct TopBarView: View {
     @AppStorage("livePreviewAutoplay") private var livePreviewAutoplay = true
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Theme.Space.xl) {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { sidebarCollapsed.toggle() }
             } label: {
@@ -569,7 +569,7 @@ private struct TopBarView: View {
                 .accessibilityLabel("Back to categories")
             }
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: Theme.Space.tinyPlus) {
                 Text(state.browsingTitle(for: state.section) ?? state.section.title)
                     .font(.system(size: Theme.TextSize.display, weight: .bold))
                     .foregroundStyle(Theme.textPrimary)
@@ -582,7 +582,7 @@ private struct TopBarView: View {
             Spacer()
 
             if let lookup = state.metadataLookup {
-                HStack(spacing: 6) {
+                HStack(spacing: Theme.Space.sm) {
                     ProgressView()
                         .controlSize(.mini)
                     Text("Genres \(lookup.done)/\(lookup.total)")
@@ -622,8 +622,8 @@ private struct TopBarView: View {
 
             accountMenu
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 13)
+        .padding(.horizontal, Theme.Space.xxxlPlus)
+        .padding(.vertical, Theme.Space.xlPlus)
         .background(Theme.background)
         .background {
             // ⌘F focuses the search field (invisible, keyboard-only).
@@ -642,7 +642,7 @@ private struct TopBarView: View {
     private var sortMenu: some View {
         let current = state.sortOrder(for: state.section)
         return DropdownMenu { hovering, open in
-            HStack(spacing: 5) {
+            HStack(spacing: Theme.Space.xsPlus) {
                 Image(systemName: "arrow.up.arrow.down")
                     .font(.system(size: Theme.TextSize.meta, weight: .semibold))
                 Text(current.chipTitle)
@@ -657,7 +657,7 @@ private struct TopBarView: View {
                     ? (hovering || open ? Theme.textPrimary : Theme.textSecondary)
                     : Theme.accentSoft
             )
-            .padding(.horizontal, 9)
+            .padding(.horizontal, Theme.Space.mdPlus)
             .frame(height: 26)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
@@ -741,7 +741,7 @@ private struct TopBarView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: Theme.Space.smPlus) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: Theme.TextSize.body, weight: .semibold))
                 .foregroundStyle(Theme.textTertiary)
@@ -764,8 +764,8 @@ private struct TopBarView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
+        .padding(.horizontal, Theme.Space.mdPlus)
+        .padding(.vertical, Theme.Space.smPlus)
         .frame(width: 230)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
@@ -862,9 +862,9 @@ private struct CatalogContentView: View {
 
     private var columns: [GridItem] {
         if state.section == .live {
-            return [GridItem(.adaptive(minimum: 200, maximum: 340), spacing: 16)]
+            return [GridItem(.adaptive(minimum: 200, maximum: 340), spacing: Theme.Space.xxlPlus)]
         }
-        return [GridItem(.adaptive(minimum: 148, maximum: 220), spacing: 16)]
+        return [GridItem(.adaptive(minimum: 148, maximum: 220), spacing: Theme.Space.xxlPlus)]
     }
 
     /// Sections open on a recommendation feed, until a folder is entered.
@@ -991,7 +991,7 @@ private struct CatalogContentView: View {
             }
         } else {
             ScrollView {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: Theme.Space.xxlPlus) {
                     ForEach(items) { item in
                         let canRemove = state.selection(for: state.section) == .continueWatching
                         if state.section == .live {
@@ -1022,7 +1022,7 @@ private struct CatalogContentView: View {
                         }
                     }
                 }
-                .padding(20)
+                .padding(Theme.Space.xxxlPlus)
             }
         }
     }
@@ -1051,9 +1051,9 @@ private struct RecommendationFeed: View {
                 ) {
                     state.categorySettingsSection = state.section
                 }
-                .padding(.top, 40)
+                .padding(.top, Theme.Space.huge)
             } else {
-                LazyVStack(alignment: .leading, spacing: 26) {
+                LazyVStack(alignment: .leading, spacing: Theme.Space.jumboPlus) {
                     if !resumeItems.isEmpty {
                         RecommendationRow(
                             title: "Continue Watching",
@@ -1088,7 +1088,7 @@ private struct RecommendationFeed: View {
                         GenreRecommendationRow(category: category)
                     }
                 }
-                .padding(.vertical, 20)
+                .padding(.vertical, Theme.Space.xxxlPlus)
             }
         }
     }
@@ -1131,8 +1131,8 @@ private struct RecommendationRow: View {
 
     var body: some View {
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: Theme.Space.lg) {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.md) {
                     Text(title)
                         .font(.system(size: Theme.TextSize.titleSmall, weight: .bold))
                         .foregroundStyle(Theme.textPrimary)
@@ -1149,25 +1149,25 @@ private struct RecommendationRow: View {
 
                     if let onSeeAll {
                         Button(action: onSeeAll) {
-                            HStack(spacing: 3) {
+                            HStack(spacing: Theme.Space.tinyPlus) {
                                 Text("See All")
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: Theme.TextSize.micro, weight: .bold))
                             }
                             .font(.system(size: Theme.TextSize.metaPlus, weight: .medium))
                             .foregroundStyle(Theme.accentSoft)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, Theme.Space.md)
+                            .padding(.vertical, Theme.Space.xs)
                             .background(Theme.fillCapsule, in: Capsule())
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, Theme.Space.xxxlPlus)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 14) {
+                    LazyHStack(alignment: .top, spacing: Theme.Space.xxl) {
                         ForEach(items) { item in
                             PosterCard(
                                 item: item,
@@ -1177,7 +1177,7 @@ private struct RecommendationRow: View {
                             .frame(width: 148)
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, Theme.Space.xxxlPlus)
                 }
             }
         }
@@ -1199,11 +1199,11 @@ private struct PosterCard: View {
     @State private var hover = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: Theme.Space.smPlus) {
             ZStack(alignment: .topTrailing) {
                 poster
                 controls
-                    .padding(6)
+                    .padding(Theme.Space.sm)
             }
 
             Text(item.title)
@@ -1234,10 +1234,10 @@ private struct PosterCard: View {
                         Text(subtitle)
                             .font(.system(size: Theme.TextSize.caption, weight: .bold))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, Theme.Space.xsPlus)
+                            .padding(.vertical, Theme.Space.tiny)
                             .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: Theme.Radius.xs))
-                            .padding(6)
+                            .padding(Theme.Space.sm)
                     }
                 }
                 .overlay(alignment: .bottom) {
@@ -1247,7 +1247,7 @@ private struct PosterCard: View {
                     Image(systemName: "play.fill")
                         .font(.system(size: Theme.TextSize.displayCompact, weight: .bold))
                         .foregroundStyle(.white)
-                        .padding(12)
+                        .padding(Theme.Space.xl)
                         .background(.black.opacity(0.45), in: Circle())
                         .opacity(hover ? 1 : 0)
                         .scaleEffect(hover ? 1 : 0.8)
@@ -1264,7 +1264,7 @@ private struct PosterCard: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: Theme.Space.xsPlus) {
             if let onRemoveFromResume, hover {
                 Button(action: onRemoveFromResume) {
                     Image(systemName: "xmark")
@@ -1302,17 +1302,17 @@ private struct LiveCard: View {
     @State private var hover = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: Theme.Space.smPlus) {
             RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                 .fill(Theme.surfaceRaised)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .overlay {
                     RemoteImage(url: item.image, contentMode: .fit)
-                        .padding(18)
+                        .padding(Theme.Space.xxxl)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .overlay(alignment: .topLeading) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Theme.Space.xs) {
                         Circle()
                             .fill(Theme.accent)
                             .frame(width: 5, height: 5)
@@ -1321,20 +1321,20 @@ private struct LiveCard: View {
                             .tracking(0.6)
                             .foregroundStyle(.white)
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, Theme.Space.sm)
+                    .padding(.vertical, Theme.Space.tinyPlus)
                     .background(.black.opacity(0.6), in: Capsule())
-                    .padding(7)
+                    .padding(Theme.Space.smPlus)
                 }
                 .overlay(alignment: .topTrailing) {
                     FavoriteButton(item: item, revealed: hover || library.isFavorite(item))
-                        .padding(7)
+                        .padding(Theme.Space.smPlus)
                 }
                 .overlay(alignment: .center) {
                     Image(systemName: "play.fill")
                         .font(.system(size: Theme.TextSize.titleLarge, weight: .bold))
                         .foregroundStyle(.white)
-                        .padding(11)
+                        .padding(Theme.Space.lgPlus)
                         .background(.black.opacity(0.45), in: Circle())
                         .opacity(hover ? 1 : 0)
                         .scaleEffect(hover ? 1 : 0.8)
@@ -1403,8 +1403,8 @@ private struct ProgressBar: View {
                 }
             }
             .frame(height: 3)
-            .padding(.horizontal, 8)
-            .padding(.bottom, 8)
+            .padding(.horizontal, Theme.Space.md)
+            .padding(.bottom, Theme.Space.md)
             .accessibilityLabel("Playback progress")
             .accessibilityValue("\(Int(min(progress, 1) * 100)) percent")
         }

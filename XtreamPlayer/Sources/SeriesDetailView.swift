@@ -41,7 +41,7 @@ struct SeriesDetailView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 18) {
+        HStack(alignment: .top, spacing: Theme.Space.xxxl) {
             RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                 .fill(Theme.surfaceRaised)
                 .frame(width: 116, height: 174)
@@ -54,13 +54,13 @@ struct SeriesDetailView: View {
                         .stroke(Theme.stroke)
                 )
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Theme.Space.md) {
                 Text(title)
                     .font(.system(size: Theme.TextSize.displayLarge, weight: .bold))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(2)
 
-                HStack(spacing: 6) {
+                HStack(spacing: Theme.Space.sm) {
                     if let rating = detail?.info?.rating ?? item.subtitle, !rating.isEmpty {
                         chip("star.fill", rating)
                     }
@@ -115,7 +115,7 @@ struct SeriesDetailView: View {
             .buttonStyle(.plain)
             .help("Close")
         }
-        .padding(20)
+        .padding(Theme.Space.xxxlPlus)
     }
 
     private var plotText: String {
@@ -124,7 +124,7 @@ struct SeriesDetailView: View {
     }
 
     private func chip(_ icon: String?, _ text: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Theme.Space.xs) {
             if let icon {
                 Image(systemName: icon)
                     .font(.system(size: Theme.TextSize.micro, weight: .bold))
@@ -135,8 +135,8 @@ struct SeriesDetailView: View {
                 .lineLimit(1)
         }
         .foregroundStyle(Theme.textSecondary)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
+        .padding(.horizontal, Theme.Space.smPlus)
+        .padding(.vertical, Theme.Space.tinyPlus)
         .background(Theme.fillCapsule, in: Capsule())
     }
 
@@ -177,7 +177,7 @@ struct SeriesDetailView: View {
 
     private func seasonPicker(_ detail: SeriesDetail) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 7) {
+            HStack(spacing: Theme.Space.smPlus) {
                 ForEach(detail.sortedSeasons, id: \.self) { value in
                     let selected = currentSeason == value
                     Button {
@@ -186,8 +186,8 @@ struct SeriesDetailView: View {
                         Text("Season \(value)")
                             .font(.system(size: Theme.TextSize.row, weight: selected ? .semibold : .regular))
                             .foregroundStyle(selected ? .white : Theme.textSecondary)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
+                            .padding(.horizontal, Theme.Space.lgPlus)
+                            .padding(.vertical, Theme.Space.xsPlus)
                             .background(
                                 Capsule()
                                     .fill(selected ? AnyShapeStyle(Theme.accentGradient)
@@ -198,20 +198,20 @@ struct SeriesDetailView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.horizontal, Theme.Space.xxxlPlus)
+            .padding(.vertical, Theme.Space.xl)
         }
     }
 
     private var episodeList: some View {
         ScrollView {
-            LazyVStack(spacing: 4) {
+            LazyVStack(spacing: Theme.Space.xs) {
                 ForEach(episodes) { episode in
                     episodeRow(episode)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, Theme.Space.xxlPlus)
+            .padding(.vertical, Theme.Space.xl)
         }
     }
 
@@ -220,13 +220,13 @@ struct SeriesDetailView: View {
             state.playEpisode(episode, seriesTitle: title, seriesID: item.id, artwork: item.image)
             dismiss()
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: Theme.Space.xl) {
                 Text(String(format: "%02d", episode.episodeNum))
                     .font(.system(size: Theme.TextSize.body, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Theme.textTertiary)
                     .frame(width: 24, alignment: .trailing)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
                     Text(episode.title)
                         .font(.system(size: Theme.TextSize.control, weight: .medium))
                         .foregroundStyle(Theme.textPrimary)
@@ -258,8 +258,8 @@ struct SeriesDetailView: View {
                     .font(.system(size: Theme.TextSize.title))
                     .foregroundStyle(Theme.accent)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, Theme.Space.lg)
+            .padding(.vertical, Theme.Space.smPlus)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
                     .fill(Theme.fillSubtle)

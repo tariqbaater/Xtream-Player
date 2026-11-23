@@ -17,7 +17,7 @@ struct SourcesView: View {
             Divider().overlay(Theme.stroke)
 
             ScrollView {
-                VStack(spacing: 8) {
+                VStack(spacing: Theme.Space.md) {
                     if state.savedSources.isEmpty {
                         StateView(
                             icon: "server.rack",
@@ -30,7 +30,7 @@ struct SourcesView: View {
                         }
                     }
                 }
-                .padding(14)
+                .padding(Theme.Space.xxl)
             }
 
             Divider().overlay(Theme.stroke)
@@ -76,7 +76,7 @@ struct SourcesView: View {
 
     private var header: some View {
         HStack {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: Theme.Space.tinyPlus) {
                 Text("Sources")
                     .font(.system(size: Theme.TextSize.title, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
@@ -96,8 +96,8 @@ struct SourcesView: View {
             .help("Close")
             .accessibilityLabel("Close sources")
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
+        .padding(.horizontal, Theme.Space.xxxl)
+        .padding(.vertical, Theme.Space.xxl)
     }
 
     private var footer: some View {
@@ -111,15 +111,15 @@ struct SourcesView: View {
                 state.sourceName = ""
                 showingAddSheet = true
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: Theme.Space.xsPlus) {
                     Image(systemName: "plus")
                         .font(.system(size: Theme.TextSize.meta, weight: .bold))
                     Text("Add Source")
                         .font(.system(size: Theme.TextSize.row, weight: .semibold))
                 }
                 .foregroundStyle(.white)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
+                .padding(.horizontal, Theme.Space.lgPlus)
+                .padding(.vertical, Theme.Space.sm)
                 .background(
                     RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
                         .fill(Theme.accentGradient)
@@ -129,20 +129,20 @@ struct SourcesView: View {
             .buttonStyle(.plain)
             .help("Add another Xtream server or M3U playlist")
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.horizontal, Theme.Space.xxxl)
+        .padding(.vertical, Theme.Space.xl)
     }
 
     private func sourceRow(_ source: SavedSource) -> some View {
         let active = source.id == state.session?.sourceID
-        return HStack(spacing: 10) {
+        return HStack(spacing: Theme.Space.lg) {
             Image(systemName: source.icon)
                 .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                 .foregroundStyle(active ? Theme.accentSoft : Theme.textSecondary)
                 .frame(width: 20)
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                HStack(spacing: Theme.Space.xsPlus) {
                     Text(source.name)
                         .font(.system(size: Theme.TextSize.control, weight: active ? .semibold : .medium))
                         .foregroundStyle(Theme.textPrimary)
@@ -197,8 +197,8 @@ struct SourcesView: View {
             .help("Remove \(source.name)")
             .accessibilityLabel("Remove \(source.name)")
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
+        .padding(.horizontal, Theme.Space.lgPlus)
+        .padding(.vertical, Theme.Space.mdPlus)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
                 .fill(active ? Theme.fillHoverQuiet : Theme.surface)

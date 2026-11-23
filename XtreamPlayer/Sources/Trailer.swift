@@ -162,8 +162,8 @@ struct TrailerSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: Theme.Space.lg) {
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
                     Text("Trailer")
                         .font(.system(size: Theme.TextSize.body, weight: .semibold))
                         .tracking(0.4)
@@ -178,15 +178,15 @@ struct TrailerSheet: View {
 
                 if let watch = Trailer.watchURL(videoID) {
                     Link(destination: watch) {
-                        HStack(spacing: 5) {
+                        HStack(spacing: Theme.Space.xsPlus) {
                             Image(systemName: "arrow.up.forward.app")
                                 .font(.system(size: Theme.TextSize.caption, weight: .semibold))
                             Text("Open in YouTube")
                                 .font(.system(size: Theme.TextSize.body, weight: .medium))
                         }
                         .foregroundStyle(Theme.textSecondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, Theme.Space.lg)
+                        .padding(.vertical, Theme.Space.xsPlus)
                         .background(Theme.surfaceRaised, in: Capsule())
                         .contentShape(Capsule())
                     }
@@ -205,8 +205,8 @@ struct TrailerSheet: View {
                 .keyboardShortcut(.cancelAction)
                 .help("Close trailer")
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 11)
+            .padding(.horizontal, Theme.Space.xxlPlus)
+            .padding(.vertical, Theme.Space.lgPlus)
 
             Divider().overlay(Theme.stroke)
 

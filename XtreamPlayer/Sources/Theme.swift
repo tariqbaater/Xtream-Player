@@ -83,6 +83,35 @@ enum Theme {
         static let xxxl: CGFloat = 16
     }
 
+    /// Exact spacing steps already in use. These are intentionally not
+    /// normalised yet — collapsing near-duplicates (6/7/8/9, 12/14/16) changes
+    /// real layouts and needs side-by-side visual QA. Keeping the scale here
+    /// makes the duplication visible and gives views one place to tune it.
+    enum Space {
+        static let hairline: CGFloat = 1
+        static let tiny: CGFloat = 2
+        static let tinyPlus: CGFloat = 3
+        static let xs: CGFloat = 4
+        static let xsPlus: CGFloat = 5
+        static let sm: CGFloat = 6
+        static let smPlus: CGFloat = 7
+        static let md: CGFloat = 8
+        static let mdPlus: CGFloat = 9
+        static let lg: CGFloat = 10
+        static let lgPlus: CGFloat = 11
+        static let xl: CGFloat = 12
+        static let xlPlus: CGFloat = 13
+        static let xxl: CGFloat = 14
+        static let xxlPlus: CGFloat = 16
+        static let xxxl: CGFloat = 18
+        static let xxxlPlus: CGFloat = 20
+        static let jumbo: CGFloat = 22
+        static let jumboPlus: CGFloat = 26
+        static let huge: CGFloat = 40
+        static let hugePlus: CGFloat = 60
+        static let massive: CGFloat = 96
+    }
+
     /// Exact sizes already in use. A later pass can reduce the number of steps
     /// once there is time for side-by-side visual QA.
     enum TextSize {
@@ -189,7 +218,7 @@ struct StateView: View {
                 ProgressView()
                     .controlSize(.large)
                     .tint(Theme.textSecondary)
-                    .padding(.bottom, 2)
+                    .padding(.bottom, Theme.Space.tiny)
             } else if let icon {
                 Image(systemName: icon)
                     .font(.system(size: Theme.TextSize.emptyStateIcon, weight: .light))
@@ -211,13 +240,13 @@ struct StateView: View {
                     .buttonStyle(.plain)
                     .font(.system(size: Theme.TextSize.control, weight: .semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 7)
+                    .padding(.horizontal, Theme.Space.xxlPlus)
+                    .padding(.vertical, Theme.Space.smPlus)
                     .background(Theme.accentGradient, in: Capsule())
-                    .padding(.top, 4)
+                    .padding(.top, Theme.Space.xs)
             }
         }
-        .padding(40)
+        .padding(Theme.Space.huge)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

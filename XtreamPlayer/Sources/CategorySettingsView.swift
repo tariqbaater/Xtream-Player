@@ -54,8 +54,8 @@ struct CategorySettingsView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(alignment: .top, spacing: Theme.Space.xxl) {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 Text("Categories")
                     .font(.system(size: Theme.TextSize.displayLarge, weight: .bold))
                     .foregroundStyle(Theme.textPrimary)
@@ -79,7 +79,7 @@ struct CategorySettingsView: View {
             .help("Close")
             .accessibilityLabel("Close")
         }
-        .padding(20)
+        .padding(Theme.Space.xxxlPlus)
     }
 
     private var sectionPicker: some View {
@@ -89,13 +89,13 @@ struct CategorySettingsView: View {
             }
         }
         .pickerStyle(.segmented)
-        .padding(.horizontal, 20)
-        .padding(.top, 14)
+        .padding(.horizontal, Theme.Space.xxxlPlus)
+        .padding(.top, Theme.Space.xxl)
     }
 
     private var filterRow: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 7) {
+        VStack(spacing: Theme.Space.lg) {
+            HStack(spacing: Theme.Space.smPlus) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: Theme.TextSize.body, weight: .semibold))
                     .foregroundStyle(Theme.textTertiary)
@@ -118,8 +118,8 @@ struct CategorySettingsView: View {
                     .accessibilityLabel("Clear filter")
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .padding(.horizontal, Theme.Space.mdPlus)
+            .padding(.vertical, Theme.Space.smPlus)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                     .fill(Theme.surfaceRaised)
@@ -129,7 +129,7 @@ struct CategorySettingsView: View {
                     .stroke(Theme.stroke)
             )
 
-            HStack(spacing: 8) {
+            HStack(spacing: Theme.Space.md) {
                 Text("\(visibleCount) of \(allCategories.count) shown")
                     .font(.system(size: Theme.TextSize.metaPlus, design: .monospaced))
                     .foregroundStyle(Theme.textTertiary)
@@ -157,14 +157,14 @@ struct CategorySettingsView: View {
                 .disabled(visibleCount == 0)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.horizontal, Theme.Space.xxxlPlus)
+        .padding(.vertical, Theme.Space.xl)
     }
 
     @ViewBuilder
     private var categoryList: some View {
         if allCategories.isEmpty {
-            VStack(spacing: 10) {
+            VStack(spacing: Theme.Space.lg) {
                 if state.isLoading(section) {
                     ProgressView()
                         .controlSize(.small)
@@ -189,13 +189,13 @@ struct CategorySettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                LazyVStack(spacing: 2) {
+                LazyVStack(spacing: Theme.Space.tiny) {
                     ForEach(filteredCategories) { category in
                         categoryRow(category)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .padding(.horizontal, Theme.Space.xxlPlus)
+                .padding(.vertical, Theme.Space.md)
             }
         }
     }
@@ -203,13 +203,13 @@ struct CategorySettingsView: View {
     private func categoryRow(_ category: Category) -> some View {
         let visible = state.isCategoryVisible(category.id, in: section)
         let count = state.categoryCount(for: category.id, in: section)
-        return HStack(spacing: 12) {
+        return HStack(spacing: Theme.Space.xl) {
             Image(systemName: section == .live ? "dot.radiowaves.left.and.right" : "folder.fill")
                 .font(.system(size: Theme.TextSize.body, weight: .semibold))
                 .foregroundStyle(visible ? Theme.accentSoft : Theme.textTertiary)
                 .frame(width: 20)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Theme.Space.tiny) {
                 Text(category.name)
                     .font(.system(size: Theme.TextSize.controlPlus, weight: visible ? .medium : .regular))
                     .foregroundStyle(visible ? Theme.textPrimary : Theme.textTertiary)
@@ -230,8 +230,8 @@ struct CategorySettingsView: View {
             .toggleStyle(.switch)
             .controlSize(.small)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, Theme.Space.lg)
+        .padding(.vertical, Theme.Space.smPlus)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
                 .fill(visible ? Theme.surfaceRaised.opacity(0.55) : .clear)
@@ -240,7 +240,7 @@ struct CategorySettingsView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Theme.Space.lg) {
             Text("Hidden folders stay hidden after a reload.")
                 .font(.system(size: Theme.TextSize.meta))
                 .foregroundStyle(Theme.textTertiary)
@@ -250,7 +250,7 @@ struct CategorySettingsView: View {
             }
             .keyboardShortcut(.defaultAction)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
+        .padding(.horizontal, Theme.Space.xxxlPlus)
+        .padding(.vertical, Theme.Space.xxl)
     }
 }

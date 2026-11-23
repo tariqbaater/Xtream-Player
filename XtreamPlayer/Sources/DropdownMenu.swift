@@ -86,7 +86,7 @@ struct DropdownMenu<Label: View, Content: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     content { close() }
                 }
-                .padding(5)
+                .padding(Theme.Space.xsPlus)
                 .background(
                     RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                         .fill(Theme.surfaceRaised)
@@ -150,7 +150,7 @@ struct DropdownRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: Theme.Space.md) {
                 if let icon {
                     Image(systemName: icon)
                         .font(.system(size: Theme.TextSize.meta, weight: .semibold))
@@ -166,8 +166,8 @@ struct DropdownRow: View {
                 }
             }
             .foregroundStyle(foreground)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .padding(.horizontal, Theme.Space.mdPlus)
+            .padding(.vertical, Theme.Space.smPlus)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                     .fill(background)
@@ -229,7 +229,7 @@ struct DropdownToggleRow: View {
         Button {
             isOn.toggle()
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: Theme.Space.md) {
                 Text(title)
                     .font(.system(size: Theme.TextSize.row))
                     .lineLimit(1)
@@ -239,8 +239,8 @@ struct DropdownToggleRow: View {
                     .foregroundStyle(isOn ? Theme.accentSoft : Theme.textTertiary)
             }
             .foregroundStyle(hovering || focused ? Theme.textPrimary : Theme.textSecondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .padding(.horizontal, Theme.Space.mdPlus)
+            .padding(.vertical, Theme.Space.smPlus)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                     .fill(hovering || focused ? Theme.fillHover : .clear)
@@ -260,7 +260,7 @@ struct DropdownSeparator: View {
     var body: some View {
         Divider()
             .overlay(Theme.stroke)
-            .padding(.vertical, 4)
+            .padding(.vertical, Theme.Space.xs)
     }
 }
 
@@ -269,7 +269,7 @@ struct DropdownHeader: View {
     let detail: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Theme.Space.tinyPlus) {
             Text(title)
                 .font(.system(size: Theme.TextSize.body, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
@@ -280,7 +280,7 @@ struct DropdownHeader: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
+        .padding(.horizontal, Theme.Space.mdPlus)
+        .padding(.vertical, Theme.Space.sm)
     }
 }

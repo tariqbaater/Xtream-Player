@@ -71,11 +71,11 @@ struct MediaInfoCard: View {
     @State private var trailerOpen = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
+        VStack(alignment: .leading, spacing: Theme.Space.xxl) {
+            HStack(alignment: .top, spacing: Theme.Space.xxl) {
                 poster
 
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
                     Text(title)
                         .font(.system(size: Theme.TextSize.titleSmall, weight: .semibold))
                         .foregroundStyle(.white)
@@ -88,10 +88,10 @@ struct MediaInfoCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: Theme.Space.md) {
                         if let year = info?.year { chip(year) }
                         if let rating = info?.rating, let value = Double(rating) {
-                            HStack(spacing: 3) {
+                            HStack(spacing: Theme.Space.tinyPlus) {
                                 Image(systemName: "star.fill")
                                     .font(.system(size: Theme.TextSize.micro))
                                     .foregroundStyle(Theme.favorite)
@@ -99,8 +99,8 @@ struct MediaInfoCard: View {
                                     .font(.system(size: Theme.TextSize.meta, weight: .semibold))
                                     .foregroundStyle(Theme.textHover)
                             }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
+                            .padding(.horizontal, Theme.Space.smPlus)
+                            .padding(.vertical, Theme.Space.tinyPlus)
                             .background(.white.opacity(0.1), in: Capsule())
                         }
                         if let duration = info?.duration?.nonEmpty ?? durationFallback {
@@ -118,7 +118,7 @@ struct MediaInfoCard: View {
 
                     if let trailerID = info?.trailerID {
                         trailerButton(id: trailerID)
-                            .padding(.top, 2)
+                            .padding(.top, Theme.Space.tiny)
                     }
                 }
 
@@ -126,7 +126,7 @@ struct MediaInfoCard: View {
             }
 
             if isLoading && info == nil {
-                HStack(spacing: 8) {
+                HStack(spacing: Theme.Space.md) {
                     ProgressView().controlSize(.small).tint(.white)
                     Text("Loading details…")
                         .font(.system(size: Theme.TextSize.body))
@@ -164,15 +164,15 @@ struct MediaInfoCard: View {
             onTrailerVisibilityChange?(true)
             trailerOpen = true
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: Theme.Space.xsPlus) {
                 Image(systemName: "play.rectangle.fill")
                     .font(.system(size: Theme.TextSize.caption, weight: .semibold))
                 Text("Trailer")
                     .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
             }
             .foregroundStyle(.white.opacity(0.9))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .padding(.horizontal, Theme.Space.mdPlus)
+            .padding(.vertical, Theme.Space.xs)
             .background(Theme.overlayStrong, in: Capsule())
             .overlay(Capsule().stroke(Theme.overlayStronger))
             .contentShape(Capsule())
@@ -217,13 +217,13 @@ struct MediaInfoCard: View {
         Text(text)
             .font(.system(size: Theme.TextSize.meta, weight: .medium))
             .foregroundStyle(.white.opacity(0.8))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
+            .padding(.horizontal, Theme.Space.smPlus)
+            .padding(.vertical, Theme.Space.tinyPlus)
             .background(.white.opacity(0.1), in: Capsule())
     }
 
     private func detailRow(_ label: String, _ value: String, monospaced: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Theme.Space.tinyPlus) {
             Text(label.uppercased())
                 .font(.system(size: Theme.TextSize.caption, weight: .semibold))
                 .tracking(0.6)
@@ -253,8 +253,8 @@ struct MediaInfoSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: Theme.Space.lg) {
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
                     Text("Details")
                         .font(.system(size: Theme.TextSize.body, weight: .semibold))
                         .tracking(0.4)
@@ -269,17 +269,17 @@ struct MediaInfoSheet: View {
                     .buttonStyle(.plain)
                     .font(.system(size: Theme.TextSize.body, weight: .medium))
                     .foregroundStyle(Theme.textSecondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, Theme.Space.lg)
+                    .padding(.vertical, Theme.Space.xsPlus)
                     .background(Theme.surfaceRaised, in: Capsule())
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, Theme.Space.xxlPlus)
+            .padding(.vertical, Theme.Space.xl)
 
             Divider().overlay(Theme.stroke)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Theme.Space.xl) {
                     MediaInfoCard(
                         title: target.title,
                         subtitle: target.subtitle,
@@ -294,12 +294,12 @@ struct MediaInfoSheet: View {
                             .foregroundStyle(Theme.danger)
                     }
                 }
-                .padding(16)
+                .padding(Theme.Space.xxlPlus)
             }
 
             Divider().overlay(Theme.stroke)
 
-            HStack(spacing: 10) {
+            HStack(spacing: Theme.Space.lg) {
                 Text(target.kind == .series ? "Opens the season list" : "Starts the stream")
                     .font(.system(size: Theme.TextSize.metaPlus))
                     .foregroundStyle(Theme.textTertiary)
@@ -317,22 +317,22 @@ struct MediaInfoSheet: View {
                     state.infoTarget = nil
                     state.activate(item)
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Theme.Space.sm) {
                         Image(systemName: "play.fill")
                             .font(.system(size: Theme.TextSize.caption, weight: .bold))
                         Text(target.kind == .series ? "Choose Episode" : "Play")
                             .font(.system(size: Theme.TextSize.row, weight: .semibold))
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
+                    .padding(.horizontal, Theme.Space.xxl)
+                    .padding(.vertical, Theme.Space.smPlus)
                     .background(Theme.accentGradient, in: Capsule())
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 11)
+            .padding(.horizontal, Theme.Space.xxlPlus)
+            .padding(.vertical, Theme.Space.lgPlus)
         }
         .frame(width: 620, height: 580)
         .background(Theme.background)

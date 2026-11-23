@@ -341,7 +341,7 @@ struct PlayerView: View {
     }
 
     private var volumeHUD: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Theme.Space.lg) {
             Image(systemName: volumeSymbol)
                 .font(.system(size: Theme.TextSize.headline, weight: .semibold))
                 .foregroundStyle(.white)
@@ -361,8 +361,8 @@ struct PlayerView: View {
                 .foregroundStyle(Theme.textHover)
                 .frame(width: 44, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, Theme.Space.xxlPlus)
+        .padding(.vertical, Theme.Space.lg)
         .background(.black.opacity(0.78), in: Capsule())
         .overlay(Capsule().stroke(Theme.overlayStrong))
         .themeShadow(.card)
@@ -371,7 +371,7 @@ struct PlayerView: View {
     // MARK: Top bar
 
     private var topBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Theme.Space.lg) {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: Theme.TextSize.body, weight: .bold))
@@ -385,7 +385,7 @@ struct PlayerView: View {
             .accessibilityLabel("Close player")
             .accessibilityHint("Press Escape to close the player")
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: Theme.Space.hairline) {
                 Text(item.title)
                     .font(.system(size: Theme.TextSize.controlPlus, weight: .semibold))
                     .foregroundStyle(.white)
@@ -475,9 +475,9 @@ struct PlayerView: View {
             .help("Details")
             .accessibilityLabel(showInfo ? "Hide details" : "Show details")
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 26)
+        .padding(.horizontal, Theme.Space.xxl)
+        .padding(.top, Theme.Space.xl)
+        .padding(.bottom, Theme.Space.jumboPlus)
         .background(
             LinearGradient(
                 colors: [.black.opacity(0.8), .black.opacity(0.0)],
@@ -499,7 +499,7 @@ struct PlayerView: View {
     /// Skip, episode stepping and full screen are here because VLC provides no
     /// native equivalents when it draws into a plain NSView.
     private var transportBar: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: Theme.Space.sm) {
             if model.duration > 1, !isLiveItem {
                 Slider(
                     value: Binding(
@@ -519,7 +519,7 @@ struct PlayerView: View {
                 .accessibilityValue(timeLabel(scrubPosition))
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: Theme.Space.sm) {
                 if isLiveItem {
                     transportButton("backward.end.fill", help: "Previous channel",
                                     enabled: state.canStepLive(by: -1)) {
@@ -578,7 +578,7 @@ struct PlayerView: View {
                     Text(timeLabel(scrubbing ? scrubPosition : model.position))
                         .font(.system(size: Theme.TextSize.metaPlus, design: .monospaced))
                         .foregroundStyle(Theme.textHover)
-                        .padding(.leading, 6)
+                        .padding(.leading, Theme.Space.sm)
                     Text("/")
                         .font(.system(size: Theme.TextSize.metaPlus))
                         .foregroundStyle(.white.opacity(0.35))
@@ -586,20 +586,20 @@ struct PlayerView: View {
                         .font(.system(size: Theme.TextSize.metaPlus, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.55))
                 } else {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Theme.Space.xs) {
                         Circle().fill(Theme.accent).frame(width: 5, height: 5)
                         Text("LIVE")
                             .font(.system(size: Theme.TextSize.captionPlus, weight: .heavy))
                             .tracking(0.6)
                             .foregroundStyle(Theme.textHover)
                     }
-                    .padding(.leading, 8)
+                    .padding(.leading, Theme.Space.md)
 
                     if let position = state.livePosition(), position.count > 1 {
                         Text("\(position.index) / \(position.count)")
                             .font(.system(size: Theme.TextSize.captionPlus, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.45))
-                            .padding(.leading, 2)
+                            .padding(.leading, Theme.Space.tiny)
                     }
                 }
 
@@ -627,12 +627,12 @@ struct PlayerView: View {
                     .font(.system(size: Theme.TextSize.microPlus, weight: .bold))
                     .tracking(0.5)
                     .foregroundStyle(.white.opacity(0.35))
-                    .padding(.leading, 2)
+                    .padding(.leading, Theme.Space.tiny)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 18)
-        .padding(.bottom, 14)
+        .padding(.horizontal, Theme.Space.xxxl)
+        .padding(.top, Theme.Space.xxxl)
+        .padding(.bottom, Theme.Space.xxl)
         .background(
             LinearGradient(
                 colors: [.black.opacity(0.0), .black.opacity(0.85)],
@@ -669,8 +669,8 @@ struct PlayerView: View {
     private var liveChannelPanel: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: Theme.Space.lg) {
+                    VStack(alignment: .leading, spacing: Theme.Space.tiny) {
                         Text(state.liveQueueTitle)
                             .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                             .foregroundStyle(.white)
@@ -692,13 +692,13 @@ struct PlayerView: View {
                     .help("Hide channels")
                     .accessibilityLabel("Hide channels")
                 }
-                .padding(14)
+                .padding(Theme.Space.xxl)
 
                 Divider().overlay(.white.opacity(0.1))
 
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 2) {
+                        LazyVStack(spacing: Theme.Space.tiny) {
                             ForEach(state.liveQueue) { channel in
                                 LiveChannelRow(
                                     channel: channel,
@@ -710,7 +710,7 @@ struct PlayerView: View {
                                 .id(channel.id)
                             }
                         }
-                        .padding(8)
+                        .padding(Theme.Space.md)
                     }
                     .task {
                         // One tick for the lazy stack to exist before scrolling.
@@ -797,14 +797,14 @@ struct PlayerView: View {
             }
         }
         .padding(.leading, 22 + sidePanelWidth)
-        .padding(.trailing, 22)
-        .padding(.bottom, 96)
+        .padding(.trailing, Theme.Space.jumbo)
+        .padding(.bottom, Theme.Space.massive)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     private func upNextCard(_ episode: Episode) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Theme.Space.mdPlus) {
+            HStack(spacing: Theme.Space.sm) {
                 Image(systemName: "forward.end.fill")
                     .font(.system(size: Theme.TextSize.microPlus, weight: .bold))
                     .foregroundStyle(Theme.accentSoft)
@@ -818,7 +818,7 @@ struct PlayerView: View {
                     .foregroundStyle(.white.opacity(0.5))
             }
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Theme.Space.tiny) {
                 Text(episode.title)
                     .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                     .foregroundStyle(.white)
@@ -828,15 +828,15 @@ struct PlayerView: View {
                     .foregroundStyle(.white.opacity(0.5))
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: Theme.Space.md) {
                 Button {
                     playNext(episode)
                 } label: {
                     Text("Play Now")
                         .font(.system(size: Theme.TextSize.body, weight: .semibold))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, Theme.Space.xxl)
+                        .padding(.vertical, Theme.Space.sm)
                         .background(Theme.accentGradient, in: Capsule())
                         .contentShape(Capsule())
                 }
@@ -849,8 +849,8 @@ struct PlayerView: View {
                     Text("Cancel")
                         .font(.system(size: Theme.TextSize.body, weight: .medium))
                         .foregroundStyle(.white.opacity(0.7))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, Theme.Space.xl)
+                        .padding(.vertical, Theme.Space.sm)
                         .background(Theme.overlayStrong, in: Capsule())
                         .contentShape(Capsule())
                 }
@@ -858,7 +858,7 @@ struct PlayerView: View {
                 .help("Stay on this episode")
             }
         }
-        .padding(14)
+        .padding(Theme.Space.xxl)
         .frame(width: 300, alignment: .leading)
         .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
         .overlay(
@@ -878,7 +878,7 @@ struct PlayerView: View {
                 .onTapGesture { showInfo = false }
 
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
+                HStack(spacing: Theme.Space.lg) {
                     Text("Details")
                         .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                         .foregroundStyle(.white)
@@ -893,8 +893,8 @@ struct PlayerView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(.horizontal, Theme.Space.xxlPlus)
+                .padding(.vertical, Theme.Space.xl)
 
                 Divider().overlay(.white.opacity(0.1))
 
@@ -913,7 +913,7 @@ struct PlayerView: View {
                             if visible, model.isPlaying { model.togglePlayPause() }
                         }
                     )
-                    .padding(16)
+                    .padding(Theme.Space.xxlPlus)
                 }
             }
             .frame(width: 600, height: 520)
@@ -933,7 +933,7 @@ struct PlayerView: View {
     private var episodePanel: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
                     Text(item.seriesTitle ?? "Episodes")
                         .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                         .foregroundStyle(.white)
@@ -955,7 +955,7 @@ struct PlayerView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(14)
+            .padding(Theme.Space.xxl)
 
             Divider().overlay(.white.opacity(0.1))
 
@@ -979,12 +979,12 @@ struct PlayerView: View {
                 seasonBar(series)
                 Divider().overlay(.white.opacity(0.1))
                 ScrollView {
-                    LazyVStack(spacing: 2) {
+                    LazyVStack(spacing: Theme.Space.tiny) {
                         ForEach(series.episodes(in: currentSeason(series))) { episode in
                             episodeRow(episode)
                         }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, Theme.Space.sm)
                 }
             } else {
                 StateView(
@@ -1005,22 +1005,22 @@ struct PlayerView: View {
 
     private func seasonBar(_ series: SeriesDetail) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 7) {
+            HStack(spacing: Theme.Space.smPlus) {
                 ForEach(series.sortedSeasons, id: \.self) { value in
                     let active = currentSeason(series) == value
                     Button { season = value } label: {
                         Text("S\(value)")
                             .font(.system(size: Theme.TextSize.body, weight: active ? .semibold : .regular))
                             .foregroundStyle(active ? .black : .white.opacity(0.75))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, Theme.Space.lg)
+                            .padding(.vertical, Theme.Space.xs)
                             .background(active ? Color.white : Theme.fillSelected, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, Theme.Space.xxl)
+            .padding(.vertical, Theme.Space.lg)
         }
     }
 
@@ -1036,18 +1036,18 @@ struct PlayerView: View {
             )
             showEpisodes = false
         } label: {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: Theme.Space.lg) {
                 Text(String(format: "%02d", episode.episodeNum))
                     .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold, design: .monospaced))
                     .foregroundStyle(active ? Theme.accentSoft : .white.opacity(0.4))
                     .frame(width: 22, alignment: .trailing)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
                     Text(episode.title)
                         .font(.system(size: Theme.TextSize.row, weight: active ? .semibold : .medium))
                         .foregroundStyle(active ? .white : Theme.textHover)
                         .lineLimit(1)
-                    HStack(spacing: 5) {
+                    HStack(spacing: Theme.Space.xsPlus) {
                         if active {
                             Text("Playing").foregroundStyle(Theme.accentSoft)
                         } else if let resume, !resume.isFinished {
@@ -1065,11 +1065,11 @@ struct PlayerView: View {
                     Image(systemName: "play.fill")
                         .font(.system(size: Theme.TextSize.micro))
                         .foregroundStyle(Theme.accentSoft)
-                        .padding(.top, 3)
+                        .padding(.top, Theme.Space.tinyPlus)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .padding(.horizontal, Theme.Space.xxl)
+            .padding(.vertical, Theme.Space.smPlus)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
                     .fill(active ? Theme.fillHover : .clear)
@@ -1077,7 +1077,7 @@ struct PlayerView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, Theme.Space.sm)
     }
 
     private func timeLabel(_ seconds: Double) -> String {
@@ -1137,7 +1137,7 @@ struct PlayerView: View {
     }
 
     private func errorCard(_ message: String) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Theme.Space.md) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: Theme.TextSize.displayLarge))
                 .foregroundStyle(Theme.accentSoft)
@@ -1155,7 +1155,7 @@ struct PlayerView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
         }
-        .padding(22)
+        .padding(Theme.Space.jumbo)
         .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)

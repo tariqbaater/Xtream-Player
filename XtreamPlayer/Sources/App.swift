@@ -74,7 +74,7 @@ private struct RestoringView: View {
     @EnvironmentObject private var state: AppState
 
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: Theme.Space.xxxl) {
             ZStack {
                 RoundedRectangle(cornerRadius: Theme.Radius.xxxl, style: .continuous)
                     .fill(Theme.accentGradient)
@@ -85,7 +85,7 @@ private struct RestoringView: View {
                     .foregroundStyle(.white)
             }
 
-            VStack(spacing: 6) {
+            VStack(spacing: Theme.Space.sm) {
                 Text("Xtream Player")
                     .font(.system(size: Theme.TextSize.display, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)

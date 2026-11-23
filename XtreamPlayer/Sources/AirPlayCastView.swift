@@ -23,9 +23,9 @@ struct AirPlayCastView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Theme.Space.xl) {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
                     Text("AirPlay")
                         .font(.system(size: Theme.TextSize.headline, weight: .semibold))
                     Text(title)
@@ -43,11 +43,11 @@ struct AirPlayCastView: View {
                 .background(Color.black)
                 .cornerRadius(Theme.Radius.md)
 
-            HStack(spacing: 10) {
+            HStack(spacing: Theme.Space.lg) {
                 AirPlayRoutePicker(player: session.player)
                     .frame(width: 28, height: 28)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
                     Text(session.isAirPlayActive
                          ? "Playing on your AirPlay device"
                          : "Choose a TV or home box, then press play")
@@ -59,7 +59,7 @@ struct AirPlayCastView: View {
                 Spacer()
             }
         }
-        .padding(16)
+        .padding(Theme.Space.xxlPlus)
         .frame(minWidth: 680, minHeight: 460)
         .onAppear { session.start() }
         .onDisappear { session.stop() }

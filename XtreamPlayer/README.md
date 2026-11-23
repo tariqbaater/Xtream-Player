@@ -405,15 +405,19 @@ The cache also stores the `library.json` favorites and resume progress.
 ## Design system
 
 `Sources/Theme.swift` is the single source of truth for colour, elevation,
-dividers, semantic accents and type/radius scales. Views name roles
+dividers, semantic accents and type/radius/spacing scales. Views name roles
 (`Theme.fillHover`, `Theme.stroke`, `Theme.TextSize.meta`,
-`Theme.Radius.md`, `.themeShadow(.card)`) instead of repeating raw literals;
-`StateView` is the shared empty/error state. The AppKit AirPlay route picker
-uses `Theme.AppKitColors` for the same hover/success colours.
+`Theme.Radius.md`, `Theme.Space.sm`, `.themeShadow(.card)`) instead of
+repeating raw literals; `StateView` is the shared empty/error state. The
+AppKit AirPlay route picker uses `Theme.AppKitColors` for the same
+hover/success colours.
 
 New styling belongs in `Theme.swift` first. Tokens intentionally preserve the
 existing pixel values, so this pass is structural — a visual change should be
-a deliberate edit to a token, not a new inline literal.
+a deliberate edit to a token, not a new inline literal. The spacing scale
+still contains near-duplicates (6/7/8/9, 12/14/16); collapsing them needs
+side-by-side visual QA. `spacing: 0` and fixed `frame(width:)` dimensions stay
+as literals because they are layout facts, not spacing decisions.
 
 ## Credentials
 

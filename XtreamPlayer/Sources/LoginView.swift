@@ -14,13 +14,13 @@ struct LoginView: View {
             background
 
             ScrollView {
-                VStack(spacing: 26) {
+                VStack(spacing: Theme.Space.jumboPlus) {
                     header
                     card
                     footnote
                 }
                 .frame(maxWidth: 440)
-                .padding(.vertical, 60)
+                .padding(.vertical, Theme.Space.hugePlus)
                 .frame(maxWidth: .infinity)
             }
         }
@@ -54,7 +54,7 @@ struct LoginView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Theme.Space.xl) {
             ZStack {
                 RoundedRectangle(cornerRadius: Theme.Radius.xxxl, style: .continuous)
                     .fill(Theme.accentGradient)
@@ -65,7 +65,7 @@ struct LoginView: View {
                     .foregroundStyle(.white)
             }
 
-            VStack(spacing: 4) {
+            VStack(spacing: Theme.Space.xs) {
                 Text("Xtream Player")
                     .font(.system(size: Theme.TextSize.displayWide, weight: .heavy, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
@@ -79,7 +79,7 @@ struct LoginView: View {
     }
 
     private var card: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Theme.Space.xxl) {
             Picker("Source", selection: $state.sourceKind) {
                 ForEach(SourceKind.allCases) { source in
                     Text(source.title).tag(source)
@@ -106,7 +106,7 @@ struct LoginView: View {
             }
 
             if let error = state.loginError {
-                HStack(alignment: .top, spacing: 7) {
+                HStack(alignment: .top, spacing: Theme.Space.smPlus) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: Theme.TextSize.body))
                         .foregroundStyle(Theme.accentSoft)
@@ -115,11 +115,11 @@ struct LoginView: View {
                         .foregroundStyle(Theme.accentSoft)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.top, 2)
+                .padding(.top, Theme.Space.tiny)
             }
 
             Button(action: submit) {
-                HStack(spacing: 8) {
+                HStack(spacing: Theme.Space.md) {
                     if state.isLoggingIn {
                         ProgressView()
                             .controlSize(.small)
@@ -134,7 +134,7 @@ struct LoginView: View {
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
+                .padding(.vertical, Theme.Space.lg)
                 .background(
                     RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
                         .fill(Theme.accentGradient)
@@ -144,7 +144,7 @@ struct LoginView: View {
             }
             .buttonStyle(.plain)
             .disabled(state.isLoggingIn)
-            .padding(.top, 4)
+            .padding(.top, Theme.Space.xs)
 
             Toggle(
                 state.sourceKind == .m3u
@@ -155,7 +155,7 @@ struct LoginView: View {
             .toggleStyle(.checkbox)
             .font(.system(size: Theme.TextSize.row))
             .foregroundStyle(Theme.textSecondary)
-            .padding(.top, 2)
+            .padding(.top, Theme.Space.tiny)
 
             if let onCancel {
                 Button("Cancel", action: onCancel)
@@ -163,10 +163,10 @@ struct LoginView: View {
                     .font(.system(size: Theme.TextSize.row))
                     .foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 2)
+                    .padding(.top, Theme.Space.tiny)
             }
         }
-        .padding(22)
+        .padding(Theme.Space.jumbo)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.xxxl, style: .continuous)
                 .fill(Theme.surface)
@@ -179,7 +179,7 @@ struct LoginView: View {
     }
 
     private var xtreamFields: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Theme.Space.xxl) {
             fieldLabel("Server")
             FieldShell(icon: "globe") {
                 TextField("http://example.com:8080", text: $state.server)
@@ -216,7 +216,7 @@ struct LoginView: View {
     }
 
     private var m3uFields: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Theme.Space.xl) {
             fieldLabel("Playlist URL")
             FieldShell(icon: "link") {
                 TextField("https://example.com/playlist.m3u8", text: $state.m3uURL)
@@ -228,14 +228,14 @@ struct LoginView: View {
                     .onSubmit { focus = .m3uText }
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: Theme.Space.lg) {
                 Rectangle().fill(Theme.stroke).frame(height: 1)
                 Text("OR PASTE")
                     .font(.system(size: Theme.TextSize.caption, weight: .semibold))
                     .foregroundStyle(Theme.textTertiary)
                 Rectangle().fill(Theme.stroke).frame(height: 1)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, Theme.Space.tiny)
 
             fieldLabel("M3U Content")
             TextEditor(text: $state.m3uText)
@@ -244,7 +244,7 @@ struct LoginView: View {
                 .focused($focus, equals: .m3uText)
                 .accessibilityLabel("M3U playlist content")
                 .frame(height: 118)
-                .padding(6)
+                .padding(Theme.Space.sm)
                 .background(
                     RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                         .fill(Theme.fillControl)
@@ -262,7 +262,7 @@ struct LoginView: View {
     }
 
     private var footnote: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: Theme.Space.xsPlus) {
             if state.sourceKind == .m3u {
                 Text("The playlist is read on this Mac. Channel URLs go straight to VLC — nothing is sent anywhere else.")
             } else {
@@ -280,7 +280,7 @@ struct LoginView: View {
             .font(.system(size: Theme.TextSize.captionPlus, weight: .semibold))
             .tracking(1.1)
             .foregroundStyle(Theme.textTertiary)
-            .padding(.horizontal, 1)
+            .padding(.horizontal, Theme.Space.hairline)
     }
 
     private func setInitialFocus() {
@@ -313,7 +313,7 @@ private struct FieldShell<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Theme.Space.lg) {
             Image(systemName: icon)
                 .font(.system(size: Theme.TextSize.control, weight: .semibold))
                 .foregroundStyle(Theme.textTertiary)
@@ -321,8 +321,8 @@ private struct FieldShell<Content: View>: View {
             content
                 .foregroundStyle(Theme.textPrimary)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, Theme.Space.xl)
+        .padding(.vertical, Theme.Space.mdPlus)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
                 .fill(Theme.fillControl)
