@@ -77,6 +77,19 @@ enum M3USource {
         return try parse(text, baseURL: url, name: label, host: label)
     }
 
+    /// Parsing a large pasted playlist (10k+ channels) is CPU-bound tokenizing
+    /// that would freeze the sign-in UI if run on the main actor.
+    static func parseAsync(
+        _ text: String,
+        baseURL: URL? = nil,
+        name: String? = nil,
+        host: String? = nil
+    ) async throws -> M3UPlaylist {
+        try await Task.detached(priority: .userInitiated) {
+            try parse(text, baseURL: baseURL, name: name, host: host)
+        }.value
+    }
+
     static func parse(
         _ text: String,
         baseURL: URL? = nil,

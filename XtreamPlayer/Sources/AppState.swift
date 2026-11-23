@@ -636,7 +636,7 @@ final class AppState: ObservableObject {
             if !trimmedURL.isEmpty {
                 playlist = try await M3USource.load(url: trimmedURL)
             } else {
-                playlist = try M3USource.parse(trimmedText, host: "Pasted playlist")
+                playlist = try await M3USource.parseAsync(trimmedText, host: "Pasted playlist")
             }
 
             let displayName = sourceName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -650,7 +650,7 @@ final class AppState: ObservableObject {
                 defaults.removeObject(forKey: Key.m3uURL)
             }
             if rememberPassword {
-                persistM3UPlaylist(playlist)
+                await persistM3UPlaylist(playlist)
             } else {
                 try? FileManager.default.removeItem(at: m3uFileURL(for: playlist.sourceID))
             }
@@ -697,13 +697,14 @@ final class AppState: ObservableObject {
             .appendingPathComponent(String(format: "m3u-playlist-%016llx.json", hash))
     }
 
-    private func persistM3UPlaylist(_ playlist: M3UPlaylist) {
-        persistM3UPlaylist(playlist, for: playlist.sourceID)
-    }
-
-    private func persistM3UPlaylist(_ playlist: M3UPlaylist, for account: String) {
-        guard let data = try? JSONEncoder().encode(playlist) else { return }
-        try? data.write(to: m3uFileURL(for: account), options: .atomic)
+    /// Encoding a large playlist is enough JSON work to stall the sign-in
+    /// spinner, so it runs on a detached task.
+    private func persistM3UPlaylist(_ playlist: M3UPlaylist) async {
+        let url = m3uFileURL(for: playlist.sourceID)
+        await Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(playlist) else { return }
+            try? data.write(to: url, options: .atomic)
+        }.value
     }
 
     private func loadSavedM3UPlaylist() -> M3UPlaylist? {
@@ -711,9 +712,14 @@ final class AppState: ObservableObject {
         return try? JSONDecoder().decode(M3UPlaylist.self, from: data)
     }
 
-    private func loadSavedM3UPlaylist(for account: String) -> M3UPlaylist? {
-        guard let data = try? Data(contentsOf: m3uFileURL(for: account)) else { return nil }
-        return try? JSONDecoder().decode(M3UPlaylist.self, from: data)
+    /// Switching back to a remembered M3U source decodes its saved channel
+    /// list; that's the same size of work as parsing pasted text, off main too.
+    private func loadSavedM3UPlaylistAsync(for account: String) async -> M3UPlaylist? {
+        let url = m3uFileURL(for: account)
+        return await Task.detached(priority: .utility) {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? JSONDecoder().decode(M3UPlaylist.self, from: data)
+        }.value
     }
 
     /// Add or update a saved connection and make it the active one.
@@ -771,6 +777,9 @@ final class AppState: ObservableObject {
         // login helpers set it from the "Remember" checkbox on their own.
         let previousStaySignedIn = staySignedIn
         let transient = transientSources[source.id]
+        // Playlist decoding is async now; don't install a session for a source
+        // the user has already navigated away from while it was in flight.
+        let generation = sessionGeneration
         sourceKind = source.kind
         sourceName = source.name
         rememberPassword = source.remember
@@ -796,7 +805,14 @@ final class AppState: ObservableObject {
             self.password = ""
             self.m3uURL = source.m3uURL ?? transient?.m3uURL ?? ""
             self.m3uText = source.m3uText ?? transient?.m3uText ?? ""
-            if let playlist = loadSavedM3UPlaylist(for: source.id) ?? transient?.playlist {
+            let playlist: M3UPlaylist?
+            if let inMemory = transient?.playlist {
+                playlist = inMemory
+            } else {
+                playlist = await loadSavedM3UPlaylistAsync(for: source.id)
+            }
+            if let playlist {
+                guard generation == sessionGeneration else { return }
                 isLoggingIn = true
                 defer { isLoggingIn = false }
                 install(makeM3USession(from: playlist, name: source.name))
