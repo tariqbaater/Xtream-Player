@@ -68,7 +68,7 @@ struct CommandPaletteView: View {
         if state.playerItem == nil {
             add("search", "Search", "Find in this section", "magnifyingglass",
                 "Navigate", "⌘F", "search find filter lookup catalog") {
-                state.focusSearchRequest += 1
+                state.focusCatalogSearch()
             }
         }
         if state.section != .live {
@@ -384,12 +384,11 @@ struct CommandPaletteView: View {
                 }
                 return .handled
             case "f":
-                // Same as the Search row: leave first, then hand focus to the
-                // catalog field once this overlay is out of the hierarchy.
-                if state.playerItem == nil {
-                    isPresented = false
-                    state.focusSearchRequest += 1
-                }
+                // Usually AppKit's menu key equivalent wins and runs
+                // `focusCatalogSearch()` itself. This path still matters when
+                // that menu item is disabled (e.g. during playback) — consume
+                // the key so a stray "f" is not appended to the palette query.
+                if state.playerItem == nil { state.focusCatalogSearch() }
                 return .handled
             case "a":
                 query = ""

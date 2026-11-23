@@ -252,6 +252,15 @@ final class AppState: ObservableObject {
     /// TopBarView observes this, so neither the palette nor the app menu needs
     /// to own the field's `FocusState`.
     @Published var focusSearchRequest = 0
+
+    /// Close the palette (if open) before asking the catalog field for focus.
+    /// ⌘F is a menu key equivalent, so AppKit can fire it before the palette's
+    /// own key handling; closing here keeps both paths consistent.
+    func focusCatalogSearch() {
+        commandPalettePresented = false
+        focusSearchRequest += 1
+    }
+
     /// Source selected when the picker opened, restored if the user cancels.
     var sourceKindBeforePicker: SourceKind?
 
