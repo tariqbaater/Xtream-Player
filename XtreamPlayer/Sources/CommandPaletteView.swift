@@ -358,7 +358,13 @@ struct CommandPaletteView: View {
             isPresented = false
             return .handled
         }
-        if press.key == .delete {
+        // SwiftUI's KeyEquivalent.delete is U+0008, but macOS backspace key
+        // events often arrive as U+007F. Handle both, otherwise the control
+        // character falls through to the typing branch and gets appended.
+        let isBackspace = press.key == .delete
+            || press.characters == "\u{7F}"
+            || press.characters == "\u{8}"
+        if isBackspace {
             if !query.isEmpty { query.removeLast() }
             return .handled
         }
@@ -377,7 +383,12 @@ struct CommandPaletteView: View {
             }
         }
         // Arrow presses have no characters; leave them for onMoveCommand.
-        guard !press.characters.isEmpty, press.modifiers.isEmpty else { return .ignored }
+        // Never append control characters — an unrecognised delete variant
+        // must not put invisible junk in the search text.
+        guard !press.characters.isEmpty,
+              press.modifiers.isEmpty,
+              press.characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+        else { return .ignored }
         query += press.characters
         return .handled
     }
