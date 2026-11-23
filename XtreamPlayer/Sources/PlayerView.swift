@@ -953,6 +953,7 @@ struct PlayerView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled(true)
             }
             .padding(Theme.Space.xxl)
 
