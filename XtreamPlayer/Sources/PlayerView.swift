@@ -93,17 +93,6 @@ struct PlayerView: View {
                 liveChannelPanel
             }
 
-            if showEpisodes {
-                HStack(spacing: 0) {
-                    episodePanel
-                        .frame(width: 340)
-                        .background(.black.opacity(0.92))
-                        .overlay(alignment: .trailing) { Divider().overlay(.white.opacity(0.1)) }
-                        .transition(.move(edge: .leading))
-                    Spacer()
-                }
-            }
-
             if shouldOfferUpNext, let next = nextEpisode {
                 upNextOverlay(next)
             }
@@ -163,14 +152,12 @@ struct PlayerView: View {
                     .trackingChromePointer($pointerInChrome, lastActivity: $lastActivity)
             }
         }
-        // Keep the bars clear of the side panel so its controls stay usable.
+        // Keep the bars clear of the live channel sidebar so its controls stay usable.
         .padding(.leading, sidePanelWidth)
     }
 
     private var sidePanelWidth: CGFloat {
-        if isLiveItem && showChannels { return 340 }
-        if showEpisodes { return 340 }
-        return 0
+        isLiveItem && showChannels ? 340 : 0
     }
 
     // MARK: Chrome auto-hide
@@ -429,22 +416,6 @@ struct PlayerView: View {
                 .accessibilityLabel(isFavorite ? "Remove \(item.title) from favorites" : "Add \(item.title) to favorites")
             }
 
-            if isSeriesEpisode {
-                Button {
-                    showEpisodes.toggle()
-                } label: {
-                    Image(systemName: "list.bullet")
-                        .font(.system(size: Theme.TextSize.control, weight: .semibold))
-                        .foregroundStyle(Theme.textHover)
-                        .frame(width: 26, height: 26)
-                        .background(.white.opacity(showEpisodes ? 0.28 : 0.14), in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help("Episodes")
-                .accessibilityLabel(showEpisodes ? "Hide episodes" : "Show episodes")
-            }
-
             if isLiveItem {
                 Button {
                     showChannels.toggle()
@@ -571,6 +542,34 @@ struct PlayerView: View {
                     transportButton("forward.end.fill", help: "Next episode",
                                     enabled: nextEpisode != nil) {
                         if let episode = nextEpisode { play(episode) }
+                    }
+
+                    // The picker belongs with the playback controls, not as a
+                    // full-height panel covering the video. Anchor it to its
+                    // button so it opens right where the viewer clicked.
+                    Button {
+                        showEpisodes.toggle()
+                    } label: {
+                        Image(systemName: "list.bullet")
+                            .font(.system(size: Theme.TextSize.control, weight: .semibold))
+                            .foregroundStyle(Theme.textHover)
+                            .frame(width: 26, height: 26)
+                            .background(.white.opacity(showEpisodes ? 0.28 : 0.14), in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Episodes")
+                    .accessibilityLabel(showEpisodes ? "Hide episodes" : "Show episodes")
+                    .popover(isPresented: $showEpisodes,
+                             attachmentAnchor: .point(.top),
+                             arrowEdge: .bottom) {
+                        episodePanel
+                            .frame(width: 380, height: 520)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)
+                                    .stroke(Theme.overlayStrong)
+                            )
                     }
                 }
 
@@ -1048,6 +1047,8 @@ struct PlayerView: View {
                         .foregroundStyle(active ? .white : Theme.textHover)
                         .lineLimit(1)
                     HStack(spacing: Theme.Space.xsPlus) {
+                        Text("S\(episode.season) · E\(episode.episodeNum)")
+                            .foregroundStyle(.white.opacity(0.5))
                         if active {
                             Text("Playing").foregroundStyle(Theme.accentSoft)
                         } else if let resume, !resume.isFinished {
@@ -1057,6 +1058,16 @@ struct PlayerView: View {
                         }
                     }
                     .font(.system(size: Theme.TextSize.captionPlus))
+
+                    if let plot = episode.info?.plot?.nonEmpty {
+                        Text(plot)
+                            .font(.system(size: Theme.TextSize.captionPlus))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, Theme.Space.tiny)
+                            .accessibilityLabel("Summary: \(plot)")
+                    }
                 }
 
                 Spacer(minLength: 0)
