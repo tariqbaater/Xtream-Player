@@ -107,7 +107,12 @@ final class LibraryStore: ObservableObject {
     static let shared = LibraryStore()
 
     @Published private(set) var favorites: [FavoriteItem] = []
-    @Published private(set) var resume: [ResumeEntry] = []
+    /// Not `@Published`: playback records progress every 10 seconds, and a
+    /// position-only refresh changes nothing the UI displays about the shelf.
+    /// Publishing it would also make `AppState` discard both catalog caches and
+    /// re-render the whole grid. Membership changes send `objectWillChange`
+    /// explicitly instead.
+    private(set) var resume: [ResumeEntry] = []
     @Published private(set) var completed: [WatchedItem] = []
 
     private struct Snapshot: Codable {
@@ -220,7 +225,10 @@ final class LibraryStore: ObservableObject {
         let key = Self.key(kind: kind, itemID: itemID)
 
         if duration > 1 && position / duration >= 0.98 {
-            resume.removeAll { $0.id == key }
+            if resume.contains(where: { $0.id == key }) {
+                objectWillChange.send()
+                resume.removeAll { $0.id == key }
+            }
             markCompleted(
                 kind: kind,
                 itemID: itemID,
@@ -251,13 +259,23 @@ final class LibraryStore: ObservableObject {
             duration: duration,
             updated: Date()
         )
-        resume.removeAll { $0.id == key }
-        resume.insert(entry, at: 0)
+        var updated = resume
+        if let index = updated.firstIndex(where: { $0.id == key }) {
+            // Position-only refresh: keep the latest value in memory and on
+            // disk, but don't publish it. The shelf isn't on screen during
+            // playback and re-reads this on return.
+            updated[index] = entry
+        } else {
+            updated.insert(entry, at: 0)
+        }
 
         // Keep the shelf short and tidy.
-        if resume.count > 40 { resume.removeLast(resume.count - 40) }
+        if updated.count > 40 { updated.removeLast(updated.count - 40) }
         let cutoff = Date().addingTimeInterval(-90 * 24 * 60 * 60)
-        resume.removeAll { $0.updated < cutoff }
+        updated.removeAll { $0.updated < cutoff }
+
+        if Set(updated.map(\.id)) != Set(resume.map(\.id)) { objectWillChange.send() }
+        resume = updated
         scheduleSave()
     }
 
@@ -299,11 +317,15 @@ final class LibraryStore: ObservableObject {
     }
 
     func removeResume(id: String) {
+        guard resume.contains(where: { $0.id == id }) else { return }
+        objectWillChange.send()
         resume.removeAll { $0.id == id }
         scheduleSave()
     }
 
     func clearAllResume() {
+        guard !resume.isEmpty else { return }
+        objectWillChange.send()
         resume.removeAll()
         scheduleSave()
     }
