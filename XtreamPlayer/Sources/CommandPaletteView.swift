@@ -63,6 +63,14 @@ struct CommandPaletteView: View {
         }
         add("favorites", "Favorites", "Saved items in this section", "star.fill",
             "Navigate", "⌘D", "favorites favourites saved liked") { state.showFavorites() }
+        // The browser's search field is gone while the full-screen player is
+        // up, so don't offer a command that can't do anything.
+        if state.playerItem == nil {
+            add("search", "Search", "Find in this section", "magnifyingglass",
+                "Navigate", "⌘F", "search find filter lookup catalog") {
+                state.focusSearchRequest += 1
+            }
+        }
         if state.section != .live {
             add("continue", "Continue Watching", "Resume unfinished items", "play.circle",
                 "Navigate", "⇧⌘L", "continue watching resume unfinished") {
@@ -373,6 +381,14 @@ struct CommandPaletteView: View {
             case "v":
                 if let pasted = NSPasteboard.general.string(forType: .string) {
                     query += pasted
+                }
+                return .handled
+            case "f":
+                // Same as the Search row: leave first, then hand focus to the
+                // catalog field once this overlay is out of the hierarchy.
+                if state.playerItem == nil {
+                    isPresented = false
+                    state.focusSearchRequest += 1
                 }
                 return .handled
             case "a":

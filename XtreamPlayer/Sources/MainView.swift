@@ -646,12 +646,11 @@ private struct TopBarView: View {
         .padding(.horizontal, Theme.Space.xxxlPlus)
         .padding(.vertical, Theme.Space.xlPlus)
         .background(Theme.background)
-        .background {
-            // ⌘F focuses the search field (invisible, keyboard-only).
-            Button("Find") { searchFocused = true }
-                .keyboardShortcut("f", modifiers: .command)
-                .opacity(0)
-                .accessibilityHidden(true)
+        // ⌘F is now registered in the Playback menu. Both it and the command
+        // palette request focus through `focusSearchRequest`. The async hop
+        // lets the palette leave the hierarchy before search claims focus.
+        .onChange(of: state.focusSearchRequest) { _ in
+            DispatchQueue.main.async { searchFocused = true }
         }
     }
 

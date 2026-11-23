@@ -406,10 +406,11 @@ The cache also stores the `library.json` favorites and resume progress.
 
 `⌘K` (also **Playback → Commands…**, or the `⌘` button in the top bar) opens a
 searchable command overlay. Type to filter, `↑`/`↓` to move, `Return` to run,
-`Esc` to close; rows are also plain buttons for mouse and VoiceOver. Offers are
-built from current state, so commands for unavailable sections or a closed
-player are omitted. The palette installs its arrow-key handling only while it
-is on screen and does not change the in-app dropdowns.
+`Esc` to close; rows are also plain buttons for mouse and VoiceOver. **Search**
+(or `⌘F`, also **Playback → Find…**) closes the palette and focuses the catalog
+search field. Offers are built from current state, so commands for unavailable
+sections or a closed player are omitted. The palette installs its arrow-key
+handling only while it is on screen and does not change the in-app dropdowns.
 
 ## Design system
 

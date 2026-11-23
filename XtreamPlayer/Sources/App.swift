@@ -19,6 +19,9 @@ struct XtreamPlayerApp: App {
             CommandMenu("Playback") {
                 Button("Commands…") { state.commandPalettePresented = true }
                     .keyboardShortcut("k", modifiers: .command)
+                Button("Find…") { state.focusSearchRequest += 1 }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .disabled(state.playerItem != nil || state.session == nil)
                 Divider()
                 Button("Live TV") { state.select(.live) }
                     .keyboardShortcut("1", modifiers: .command)
