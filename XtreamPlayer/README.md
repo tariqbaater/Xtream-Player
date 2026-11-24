@@ -365,34 +365,40 @@ restored on launch instead of being fetched again:
 ~/Library/Application Support/XtreamPlayer/catalog-series.json
 ```
 
-A section is refetched only when it is older than its lifetime, when you press
-Refresh (⌘R) or Reload Section, or when you sign in to a different account:
+A section is refetched only when it is older than its lifetime or when you press
+Refresh (⌘R) or Reload Section. Signing back in to the same source reuses the
+saved copy; a different source has its own files:
 
 | Section | Saved copy is reused for |
 |---|---|
-| Live TV | 6 hours (channels come and go with the schedule) |
-| Movies | 24 hours |
-| Series | 24 hours |
+| Live TV | 12 hours (channels come and go with the schedule) |
+| Movies | 7 days |
+| Series | 7 days |
 
 The age is shown in the account menu (`Lists: Live 2 h ago · Movies 1 d ago`).
 A failed refresh never wipes what is on screen: the saved rows stay usable, and
 the error only replaces the grid when there is no saved copy at all. The cache
-is keyed by server + username, so switching accounts can't show another
-provider's rows, and Sign Out deletes the files.
+is keyed by source, so switching accounts can't show another provider's rows.
+Sign Out keeps the files; deleting the saved source removes them.
 
 ## Artwork cache
 
-The app caches poster/artwork in an in-memory NSCache with a 512 MB on-disk
-URLCache. Images load over HTTPS (UA header); URLs quoted with `\/` or containing
-spaces/non-ASCII are percent‑encoded tolerant. The cache lives at:
+Artwork uses an app-owned, account-scoped disk cache plus a decoded-memory
+cache. Once an image has loaded it is reused on launch, sign-in, scrolling and
+offline browsing; provider cache headers are not trusted because many panels
+send none. An image is only fetched again when its URL changes or that saved
+source is deleted. Images load over HTTPS (UA header); URLs quoted with `\/` or
+containing spaces/non-ASCII are percent‑encoded tolerant. The caches live at:
 
 ```
 ~/Library/Application Support/XtreamPlayer/
+├── Artwork/                 # per-source image files (768 MB LRU)
+└── catalog-*.json           # per-source listings
 ```
 
 The same folder holds `library.json` (favorites, resume points), the
-`catalog-*.json` listings and `movie-years.json` (cached release years); sort
-choices live in `UserDefaults` under `sort.movies` / `sort.series`.
+`movie-years.json` / `movie-genres-*.json` metadata caches; sort choices live in
+`UserDefaults` under `sort.movies` / `sort.series`.
 
 To clear everything (e.g. to force a fresh download):
 

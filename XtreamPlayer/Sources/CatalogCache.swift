@@ -59,12 +59,20 @@ enum CatalogCache {
         }
     }
 
-    static func clear() {
+    /// Remove every snapshot, or only one account's, when that source is
+    /// explicitly deleted. Signing out keeps the account-scoped files so the
+    /// next sign-in restores the grid instead of pulling it again.
+    static func clear(account: String? = nil) {
         guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else {
             return
         }
         for file in files where file.lastPathComponent.hasPrefix("catalog-")
                 && file.pathExtension == "json" {
+            if let account {
+                guard let data = try? Data(contentsOf: file),
+                      let snapshot = try? JSONDecoder().decode(CatalogSnapshot.self, from: data),
+                      snapshot.account == account else { continue }
+            }
             try? FileManager.default.removeItem(at: file)
         }
     }

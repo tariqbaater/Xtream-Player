@@ -950,6 +950,8 @@ final class AppState: ObservableObject {
         transientSources.removeValue(forKey: source.id)
         KeychainStore.delete(for: source.id)
         try? FileManager.default.removeItem(at: m3uFileURL(for: source.id))
+        CatalogCache.clear(account: source.id)
+        Task { await ArtworkLoader.shared.clear(scope: M3USource.fingerprint(source.id)) }
         persistSources()
 
         if wasActive {
@@ -971,6 +973,7 @@ final class AppState: ObservableObject {
         liveCatalogRevision += 1
         liveChannelsCache = nil
         session = newSession
+        Task { await ArtworkLoader.shared.cancelPending() }
         // A playing stream or open detail sheet belongs to the previous source.
         playerItem = nil
         seriesTarget = nil
@@ -1064,8 +1067,9 @@ final class AppState: ObservableObject {
             try? FileManager.default.removeItem(at: sourcesFileURL)
         }
 
-        CatalogCache.clear()
-        Task { await ArtworkLoader.shared.clear() }
+        // Catalog and artwork files are account-scoped. Keep them for the next
+        // sign-in; only deleting the source itself clears them.
+        Task { await ArtworkLoader.shared.cancelPending() }
     }
 
     // MARK: Navigation
@@ -1578,6 +1582,13 @@ final class AppState: ObservableObject {
     }
 
     // MARK: Catalog cache
+
+    /// Filename-safe scope for cached artwork. Public images are shared per
+    /// source, never merged across providers, and signing out leaves them in
+    /// place so the next sign-in has artwork offline from the first frame.
+    var artworkCacheScope: String {
+        M3USource.fingerprint(catalogAccount)
+    }
 
     /// Identifies whose cached catalog and folder preferences these are. Kept
     /// identical to the old `server|username` value for Xtream so existing data

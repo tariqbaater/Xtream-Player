@@ -7,29 +7,46 @@ import UniformTypeIdentifiers
 ///
 /// Panels serve logos, posters and covers from cheap boxes and occasionally
 /// with broken URLs (https on a plain-HTTP port, spaces in filenames, duplicate
-/// requests for the same image). This loads each image at most once, keeps a
-/// memory cache for scrolling and a disk cache across launches, and retries an
-/// https URL over http when the host doesn't speak TLS.
+/// requests for the same image). This loads each image once per account, keeps
+/// a decoded-memory cache for scrolling and an app-owned disk cache for
+/// launches and offline browsing, and retries an https URL over http when the
+/// host doesn't speak TLS. Provider cache headers are not trusted: many panels
+/// send none, which made artwork disappear offline.
 actor ArtworkLoader {
     static let shared = ArtworkLoader()
 
     /// Failed URLs are remembered briefly so a grid of broken covers doesn't
     /// reissue a 20–40s request every time its cell scrolls back into view.
     private static let negativeCacheTTL: TimeInterval = 5 * 60
+    /// Original response bodies are stored on disk (already compressed by the
+    /// provider), so the cap is generous but bounded. Oldest files are trimmed.
+    private static let diskCapacity: Int64 = 768 << 20
+    /// Cards draw at 40–300 points; 1000 px covers even a 3x display without
+    /// keeping multi-megabyte bitmaps in memory.
+    private static let maxPixelSize = 1000
+
+    private static let diskFolder: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        let folder = base.appendingPathComponent("XtreamPlayer/Artwork", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }()
 
     private let session: URLSession
-    private let memory = NSCache<NSURL, NSImage>()
-    private var inFlight: [URL: Task<NSImage?, Never>] = [:]
-    private var failedAt: [URL: Date] = [:]
+    private let memory = NSCache<NSString, NSImage>()
+    private var memoryKeys: Set<String> = []
+    private var inFlight: [ArtworkKey: Task<Downloaded?, Never>] = [:]
+    private var failedAt: [ArtworkKey: Date] = [:]
+    private var writesSinceTrim = 0
 
     private init() {
         let config = URLSessionConfiguration.default
-        config.urlCache = URLCache(
-            memoryCapacity: 32 << 20,
-            diskCapacity: 512 << 20,
-            diskPath: "XtreamArtwork"
-        )
-        config.requestCachePolicy = .returnCacheDataElseLoad
+        // The app-owned disk cache is authoritative; a second URLCache stored
+        // the same bytes under provider-controlled headers and often refused to
+        // keep them at all.
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 40
         config.httpMaximumConnectionsPerHost = 6
@@ -39,56 +56,109 @@ actor ArtworkLoader {
         ]
         session = URLSession(configuration: config)
 
-        memory.countLimit = 1200
-        memory.totalCostLimit = 192 << 20
+        memory.countLimit = 2000
+        memory.totalCostLimit = 320 << 20
+        Task.detached(priority: .utility) { Self.trimDiskCache() }
     }
 
-    func cachedImage(for url: URL) -> NSImage? {
-        memory.object(forKey: url as NSURL)
+    private struct ArtworkKey: Hashable {
+        let scope: String
+        let url: URL
     }
 
-    func image(for url: URL) async -> NSImage? {
-        if let cached = memory.object(forKey: url as NSURL) { return cached }
+    private struct Downloaded {
+        let data: Data
+        let image: NSImage
+    }
 
-        if let failure = failedAt[url], Date().timeIntervalSince(failure) < Self.negativeCacheTTL {
+    /// Memory and disk lookup in one call, so a recycled cell can show the
+    /// cached image before deciding whether a network request is needed.
+    func cachedImage(for url: URL, scope: String) async -> NSImage? {
+        let key = ArtworkKey(scope: scope, url: url)
+        if let cached = memory.object(forKey: Self.memoryKey(key) as NSString) { return cached }
+        return await Task.detached(priority: .utility, operation: { Self.loadDiskImage(key) }).value
+    }
+
+    func image(for url: URL, scope: String) async -> NSImage? {
+        let key = ArtworkKey(scope: scope, url: url)
+        if let cached = memory.object(forKey: Self.memoryKey(key) as NSString) { return cached }
+
+        if let disk = await Task.detached(priority: .utility, operation: { Self.loadDiskImage(key) }).value {
+            remember(disk, for: key)
+            return disk
+        }
+
+        if let failure = failedAt[key], Date().timeIntervalSince(failure) < Self.negativeCacheTTL {
             return nil
         }
+        if let pending = inFlight[key] { return await pending.value?.image }
 
-        if let pending = inFlight[url] { return await pending.value }
-
-        let task = Task<NSImage?, Never> { [session] in
+        let task = Task<Downloaded?, Never> { [session] in
             await Self.fetch(url, session: session)
         }
-        inFlight[url] = task
+        inFlight[key] = task
 
-        let image = await task.value
-        inFlight[url] = nil
+        let downloaded = await task.value
+        inFlight[key] = nil
 
-        if let image {
-            memory.setObject(image, forKey: url as NSURL, cost: Self.cost(of: image))
-            failedAt[url] = nil
-        } else {
-            failedAt[url] = Date()
+        guard let downloaded else {
+            failedAt[key] = Date()
             // Bound the map across long sessions with several large catalogs.
             if failedAt.count > 4_000 {
                 let cutoff = Date().addingTimeInterval(-Self.negativeCacheTTL)
                 failedAt = failedAt.filter { $0.value > cutoff }
             }
+            return nil
         }
-        return image
+
+        remember(downloaded.image, for: key)
+        failedAt[key] = nil
+
+        writesSinceTrim += 1
+        let shouldTrim = writesSinceTrim >= 256
+        if shouldTrim { writesSinceTrim = 0 }
+        let data = downloaded.data
+        Task.detached(priority: .utility) {
+            Self.storeOnDisk(data, for: key)
+            if shouldTrim { Self.trimDiskCache() }
+        }
+        return downloaded.image
     }
 
-    /// Drop everything (used when the user signs out or switches provider).
-    func clear() {
+    /// Source switches must not let an old provider's downloads finish against
+    /// the new account, but the cached files themselves stay on disk.
+    func cancelPending() {
         for task in inFlight.values { task.cancel() }
         inFlight.removeAll()
         failedAt.removeAll()
-        memory.removeAllObjects()
-        session.configuration.urlCache?.removeAllCachedResponses()
     }
 
-    private static func fetch(_ url: URL, session: URLSession) async -> NSImage? {
-        if let image = await download(url, session: session) { return image }
+    /// Used only when a saved source is explicitly deleted. Signing out keeps
+    /// account-scoped artwork so signing back in is instant.
+    func clear(scope: String? = nil) {
+        cancelPending()
+        if let scope {
+            let prefix = Self.scopePrefix(scope)
+            for name in memoryKeys where name.hasPrefix(prefix) {
+                memory.removeObject(forKey: name as NSString)
+                memoryKeys.remove(name)
+            }
+            Task.detached(priority: .utility) { Self.removeDiskCache(scope: scope) }
+        } else {
+            memory.removeAllObjects()
+            memoryKeys.removeAll()
+            Task.detached(priority: .utility) { Self.removeDiskCache(scope: nil) }
+        }
+    }
+
+    private func remember(_ image: NSImage, for key: ArtworkKey) {
+        let name = Self.memoryKey(key)
+        memory.setObject(image, forKey: name as NSString, cost: Self.cost(of: image))
+        memoryKeys.insert(name)
+    }
+
+    private static func fetch(_ url: URL, session: URLSession) async -> Downloaded? {
+        if let downloaded = await download(url, session: session) { return downloaded }
 
         // Some panels hand out https URLs on a port that only serves plain
         // HTTP. Only downgrade in that specific case; a genuine https endpoint
@@ -96,14 +166,14 @@ actor ArtworkLoader {
         if url.scheme?.lowercased() == "https", let port = url.port, port != 443 {
             var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
             comps?.scheme = "http"
-            if let fallback = comps?.url, let image = await download(fallback, session: session) {
-                return image
+            if let fallback = comps?.url, let downloaded = await download(fallback, session: session) {
+                return downloaded
             }
         }
         return nil
     }
 
-    private static func download(_ url: URL, session: URLSession) async -> NSImage? {
+    private static func download(_ url: URL, session: URLSession) async -> Downloaded? {
         var request = URLRequest(url: url)
         request.setValue("image/*", forHTTPHeaderField: "Accept")
         do {
@@ -111,8 +181,8 @@ actor ArtworkLoader {
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 return nil
             }
-            guard data.count > 128 else { return nil }
-            return decode(data)
+            guard data.count > 128, let image = decode(data) else { return nil }
+            return Downloaded(data: data, image: image)
         } catch {
             return nil
         }
@@ -121,7 +191,7 @@ actor ArtworkLoader {
     /// Providers often serve multi-megabyte posters that are drawn at 40–300
     /// points. Draw a bounded CGImage once so a full grid doesn't keep dozens
     /// of full-size bitmaps alive or re-scale them on every scroll.
-    private static func decode(_ data: Data, maxPixelSize: Int = 1400) -> NSImage? {
+    private static func decode(_ data: Data) -> NSImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
             return NSImage(data: data)
         }
@@ -147,6 +217,78 @@ actor ArtworkLoader {
         let height = rep?.pixelsHigh ?? Int(image.size.height)
         return max(width * height * 4, 1)
     }
+
+    // MARK: Disk cache
+
+    private static func memoryKey(_ key: ArtworkKey) -> String {
+        fileID(key)
+    }
+
+    private static func scopePrefix(_ scope: String) -> String {
+        "\(M3USource.fingerprint(scope))|"
+    }
+
+    private static func fileID(_ key: ArtworkKey) -> String {
+        "\(scopePrefix(key.scope))\(M3USource.fingerprint(key.url.absoluteString))"
+    }
+
+    private static func diskURL(_ key: ArtworkKey) -> URL {
+        diskFolder.appendingPathComponent("\(fileID(key)).img")
+    }
+
+    private static func loadDiskImage(_ key: ArtworkKey) -> NSImage? {
+        let file = diskURL(key)
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        // Modification time is the LRU stamp; a disk hit during scrolling marks
+        // the image as freshly used without rewriting its bytes.
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+        return decode(data)
+    }
+
+    private static func storeOnDisk(_ data: Data, for key: ArtworkKey) {
+        let file = diskURL(key)
+        try? data.write(to: file, options: .atomic)
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+    }
+
+    private static func trimDiskCache() {
+        let files = FileManager.default
+        guard let urls = try? files.contentsOfDirectory(
+            at: diskFolder,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]
+        ) else { return }
+
+        var entries: [(url: URL, date: Date, size: Int64)] = []
+        var total: Int64 = 0
+        for url in urls where url.pathExtension == "img" {
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let size = Int64(values?.fileSize ?? 0)
+            guard size > 0 else { continue }
+            let date = values?.contentModificationDate ?? .distantPast
+            entries.append((url, date, size))
+            total += size
+        }
+        guard total > diskCapacity else { return }
+
+        let target = diskCapacity * 4 / 5
+        for entry in entries.sorted(by: { $0.date < $1.date }) where total > target {
+            guard files.fileExists(atPath: entry.url.path) else { continue }
+            try? files.removeItem(at: entry.url)
+            total -= entry.size
+        }
+    }
+
+    private static func removeDiskCache(scope: String?) {
+        let files = FileManager.default
+        guard let urls = try? files.contentsOfDirectory(at: diskFolder, includingPropertiesForKeys: nil) else {
+            return
+        }
+        let prefix = scope.map { scopePrefix($0) }
+        for url in urls where url.pathExtension == "img" {
+            if let prefix, !url.lastPathComponent.hasPrefix(prefix) { continue }
+            try? files.removeItem(at: url)
+        }
+    }
 }
 
 // MARK: - View
@@ -154,12 +296,17 @@ actor ArtworkLoader {
 /// Cached remote image with a calm placeholder. Unlike `AsyncImage` this keeps
 /// the decoded bitmap around, so scrolling a large catalog doesn't re-download.
 struct RemoteImage: View {
+    @EnvironmentObject private var state: AppState
+
     let url: URL?
     var contentMode: ContentMode = .fill
     var showsProgress = true
 
     @State private var image: NSImage?
     @State private var failed = false
+
+    private var cacheScope: String { state.artworkCacheScope }
+    private var taskID: String { "\(cacheScope)|\(url?.absoluteString ?? "")" }
 
     var body: some View {
         ZStack {
@@ -173,7 +320,7 @@ struct RemoteImage: View {
             }
         }
         .clipped()
-        .task(id: url) { await load() }
+        .task(id: taskID) { await load() }
         .animation(.easeOut(duration: 0.2), value: image != nil)
     }
 
@@ -203,16 +350,19 @@ struct RemoteImage: View {
             return
         }
 
-        if let cached = await ArtworkLoader.shared.cachedImage(for: url) {
+        // Check memory and the app-owned disk cache before clearing the cell.
+        // A recycled card then keeps showing its artwork instead of flashing a
+        // placeholder while an already-downloaded image is read back.
+        if let cached = await ArtworkLoader.shared.cachedImage(for: url, scope: cacheScope) {
             self.image = cached
             self.failed = false
             return
         }
 
-        self.image = nil
-        self.failed = false
+        image = nil
+        failed = false
 
-        let loaded = await ArtworkLoader.shared.image(for: url)
+        let loaded = await ArtworkLoader.shared.image(for: url, scope: cacheScope)
         guard !Task.isCancelled else { return }
         self.image = loaded
         self.failed = loaded == nil
