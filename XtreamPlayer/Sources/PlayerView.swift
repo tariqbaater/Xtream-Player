@@ -782,6 +782,27 @@ struct PlayerView: View {
         return orderedEpisodes[index + 1]
     }
 
+    /// A finished episode's slot is replaced by its successor, so Continue
+    /// Watching still points at the right place when the viewer comes back.
+    private var nextUpEntry: ResumeEntry? {
+        guard let next = nextEpisode else { return nil }
+        let series = item.seriesTitle ?? ""
+        let label = "S\(next.season) · E\(next.episodeNum)"
+        return ResumeEntry(
+            kind: .series,
+            itemID: next.id,
+            title: next.title,
+            subtitle: series.isEmpty ? "Up Next · \(label)" : "Up Next · \(series) — \(label)",
+            image: item.artwork?.absoluteString,
+            ext: next.containerExtension,
+            seriesID: item.seriesID,
+            season: next.season,
+            episodeNum: next.episodeNum,
+            position: 0,
+            duration: 1
+        )
+    }
+
     private var currentEpisode: Episode? {
         guard let index = currentEpisodeIndex else { return nil }
         return orderedEpisodes[index]
@@ -1094,7 +1115,7 @@ struct PlayerView: View {
                             .foregroundStyle(.white.opacity(0.5))
                         if active {
                             Text("Playing").foregroundStyle(Theme.accentSoft)
-                        } else if let resume, !resume.isFinished {
+                        } else if let resume, !resume.isFinished, resume.position > 0 {
                             Text("Resume \(timeLabel(resume.position))").foregroundStyle(.white.opacity(0.45))
                         } else if let duration = episode.info?.duration, !duration.isEmpty {
                             Text(duration).foregroundStyle(.white.opacity(0.4))
@@ -1203,7 +1224,8 @@ struct PlayerView: View {
             season: item.season,
             episodeNum: item.episodeNum,
             position: position,
-            duration: duration
+            duration: duration,
+            next: nextUpEntry
         )
     }
 

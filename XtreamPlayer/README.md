@@ -215,10 +215,13 @@ python3 -m http.server 8100 --directory mock
   Favorites appear as a sidebar row, and are persisted in `library.json`.
 - **Continue Watching**: sidebar row; poster shows a progress
   bar; resume seek on playback restart; direct episode replay from the shelf.
-  Hovering a card reveals a ✕ to remove the entry (also on the right-click menu).
+  A finished series episode is replaced on the shelf by an **Up Next** card for
+  its successor, so the place isn't lost when the old row passes 95%. Hovering a
+  card reveals a ✕ to remove the entry (also on the right-click menu).
 - **Finished titles**: playback progress past 98% moves a title into a local
   history (series episodes are recorded as the series). It never clutters
-  Continue Watching, but it teaches "For You" what the user actually finishes.
+  Continue Watching with the old episode, but it teaches "For You" what the
+  user actually finishes.
 - **For You**: sidebar row, builds a genre profile from favorites (weighted 2×)
   and finished titles, then randomly samples matching titles from the whole
   visible library (cap 60). Favorites and finished titles are excluded, hidden

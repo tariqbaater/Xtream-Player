@@ -55,6 +55,47 @@ struct ResumeEntry: Codable, Identifiable, Hashable {
         duration > 1 && position / duration >= 0.95
     }
 
+    /// The shelf badge is "Up Next · ...", but the player should show the
+    /// ordinary series label once that successor is actually playing.
+    var playerSubtitle: String? {
+        guard kind == .series, let subtitle else { return nil }
+        let prefix = "Up Next · "
+        return subtitle.hasPrefix(prefix) ? String(subtitle.dropFirst(prefix.count)) : subtitle
+    }
+
+    static func key(kind: CatalogItem.Kind, itemID: String) -> String {
+        "\(kind.rawValue):\(itemID)"
+    }
+
+    init(
+        kind: CatalogItem.Kind,
+        itemID: String,
+        title: String,
+        subtitle: String?,
+        image: String?,
+        ext: String,
+        seriesID: String?,
+        season: Int?,
+        episodeNum: Int?,
+        position: Double,
+        duration: Double,
+        updated: Date = Date()
+    ) {
+        self.id = Self.key(kind: kind, itemID: itemID)
+        self.kind = kind
+        self.itemID = itemID
+        self.title = title
+        self.subtitle = subtitle
+        self.image = image
+        self.ext = ext
+        self.seriesID = seriesID
+        self.season = season
+        self.episodeNum = episodeNum
+        self.position = position
+        self.duration = duration
+        self.updated = updated
+    }
+
     var catalogItem: CatalogItem {
         CatalogItem(
             id: itemID,
@@ -219,16 +260,17 @@ final class LibraryStore: ObservableObject {
         season: Int?,
         episodeNum: Int?,
         position: Double,
-        duration: Double
+        duration: Double,
+        /// When an episode finishes, its resume slot is replaced by this entry
+        /// so the shelf still knows which episode comes next.
+        next: ResumeEntry? = nil
     ) {
         guard position.isFinite, position >= 0 else { return }
-        let key = Self.key(kind: kind, itemID: itemID)
+        let key = ResumeEntry.key(kind: kind, itemID: itemID)
 
         if duration > 1 && position / duration >= 0.98 {
-            if resume.contains(where: { $0.id == key }) {
-                objectWillChange.send()
-                resume.removeAll { $0.id == key }
-            }
+            let before = Set(resume.map(\.id))
+            resume.removeAll { $0.id == key }
             markCompleted(
                 kind: kind,
                 itemID: itemID,
@@ -238,6 +280,29 @@ final class LibraryStore: ObservableObject {
                 image: image,
                 ext: ext
             )
+            if let next {
+                // Keep any partial progress the viewer already has in the
+                // successor; only the "Up Next" label and recency change.
+                let successor = resume.first { $0.id == next.id }.map { existing in
+                    ResumeEntry(
+                        kind: existing.kind,
+                        itemID: existing.itemID,
+                        title: existing.title,
+                        subtitle: next.subtitle,
+                        image: existing.image,
+                        ext: existing.ext,
+                        seriesID: existing.seriesID,
+                        season: existing.season,
+                        episodeNum: existing.episodeNum,
+                        position: existing.position,
+                        duration: existing.duration
+                    )
+                } ?? next
+                resume.removeAll { $0.id == next.id }
+                resume.insert(successor, at: 0)
+            }
+            trimResume()
+            if Set(resume.map(\.id)) != before { objectWillChange.send() }
             scheduleSave()
             return
         }
@@ -245,7 +310,6 @@ final class LibraryStore: ObservableObject {
         guard position > 20 else { return }
 
         let entry = ResumeEntry(
-            id: key,
             kind: kind,
             itemID: itemID,
             title: title,
@@ -256,8 +320,7 @@ final class LibraryStore: ObservableObject {
             season: season,
             episodeNum: episodeNum,
             position: position,
-            duration: duration,
-            updated: Date()
+            duration: duration
         )
         var updated = resume
         if let index = updated.firstIndex(where: { $0.id == key }) {
@@ -270,9 +333,7 @@ final class LibraryStore: ObservableObject {
         }
 
         // Keep the shelf short and tidy.
-        if updated.count > 40 { updated.removeLast(updated.count - 40) }
-        let cutoff = Date().addingTimeInterval(-90 * 24 * 60 * 60)
-        updated.removeAll { $0.updated < cutoff }
+        Self.trim(&updated)
 
         if Set(updated.map(\.id)) != Set(resume.map(\.id)) { objectWillChange.send() }
         resume = updated
@@ -290,7 +351,7 @@ final class LibraryStore: ObservableObject {
         ext: String
     ) {
         let canonicalID = Self.tasteID(kind: kind, itemID: itemID, seriesID: seriesID)
-        let key = Self.key(kind: kind, itemID: canonicalID)
+        let key = ResumeEntry.key(kind: kind, itemID: canonicalID)
         completed.removeAll { $0.id == key }
         completed.insert(
             WatchedItem(
@@ -333,7 +394,17 @@ final class LibraryStore: ObservableObject {
     // MARK: Persistence
 
     private static func key(kind: CatalogItem.Kind, itemID: String) -> String {
-        "\(kind.rawValue):\(itemID)"
+        ResumeEntry.key(kind: kind, itemID: itemID)
+    }
+
+    private func trimResume() {
+        Self.trim(&resume)
+    }
+
+    private static func trim(_ entries: inout [ResumeEntry]) {
+        if entries.count > 40 { entries.removeLast(entries.count - 40) }
+        let cutoff = Date().addingTimeInterval(-90 * 24 * 60 * 60)
+        entries.removeAll { $0.updated < cutoff }
     }
 
     /// Episodes are keyed by their series so a watched episode teaches us

@@ -242,7 +242,7 @@ struct SeriesDetailView: View {
                 Spacer(minLength: 8)
 
                 if let resume = library.resumeEntry(kind: .series, itemID: episode.id),
-                   !resume.isFinished {
+                   !resume.isFinished, resume.position > 0 {
                     Text("\(Int(resume.progress * 100))%")
                         .font(.system(size: Theme.TextSize.captionPlus, weight: .semibold, design: .monospaced))
                         .foregroundStyle(Theme.accentSoft)

@@ -2258,7 +2258,7 @@ final class AppState: ObservableObject {
             artwork: entry.image.flatMap(URL.init(string:)),
             ext: entry.ext,
             seriesID: entry.seriesID,
-            seriesTitle: entry.kind == .series ? entry.subtitle : nil,
+            seriesTitle: entry.playerSubtitle,
             season: entry.season,
             episodeNum: entry.episodeNum,
             startAt: entry.position
