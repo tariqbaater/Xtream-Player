@@ -348,7 +348,6 @@ final class AppState: ObservableObject {
             epgLoading = false
         }
     }
-    @Published var epgSourcePresented = false
     private var epgLoadToken: String?
 
     /// Reads the cached guide when it is still fresh, otherwise fetches the
@@ -357,7 +356,7 @@ final class AppState: ObservableObject {
     func loadEPGIfNeeded() async {
         let source = epgSourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !source.isEmpty else {
-            epgError = "Add an XMLTV source URL in the live pane menu."
+            epgError = "Add an XMLTV source URL in Sources → EPG."
             return
         }
         if let guide = EPGCache.load(source: source) {

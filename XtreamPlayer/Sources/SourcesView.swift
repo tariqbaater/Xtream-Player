@@ -6,6 +6,14 @@ struct SourcesView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
 
+    private enum Tab: String, CaseIterable, Identifiable {
+        case sources = "Sources"
+        case epg = "EPG"
+
+        var id: String { rawValue }
+    }
+
+    @State private var tab: Tab = .sources
     @State private var showingAddSheet = false
     @State private var renameTarget: SavedSource?
     @State private var renameText = ""
@@ -14,29 +22,19 @@ struct SourcesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            tabPicker
             Divider().overlay(Theme.stroke)
 
-            ScrollView {
-                VStack(spacing: Theme.Space.md) {
-                    if state.savedSources.isEmpty {
-                        StateView(
-                            icon: "server.rack",
-                            title: "No saved sources",
-                            message: "Add an Xtream server or an M3U playlist to switch between them here."
-                        )
-                    } else {
-                        ForEach(state.savedSources) { source in
-                            sourceRow(source)
-                        }
-                    }
-                }
-                .padding(Theme.Space.xxl)
+            switch tab {
+            case .sources:
+                sourcesContent
+                Divider().overlay(Theme.stroke)
+                footer
+            case .epg:
+                epgContent
             }
-
-            Divider().overlay(Theme.stroke)
-            footer
         }
-        .frame(width: 430, height: 470)
+        .frame(width: 480, height: 540)
         .background(Theme.background)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showingAddSheet) {
@@ -74,13 +72,53 @@ struct SourcesView: View {
         }
     }
 
+    private var tabPicker: some View {
+        Picker("Manage", selection: $tab) {
+            ForEach(Tab.allCases) { tab in
+                Text(tab.rawValue).tag(tab)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .padding(.horizontal, Theme.Space.xxxl)
+        .padding(.bottom, Theme.Space.xxl)
+    }
+
+    private var sourcesContent: some View {
+        ScrollView {
+            VStack(spacing: Theme.Space.md) {
+                if state.savedSources.isEmpty {
+                    StateView(
+                        icon: "server.rack",
+                        title: "No saved sources",
+                        message: "Add an Xtream server or an M3U playlist to switch between them here."
+                    )
+                } else {
+                    ForEach(state.savedSources) { source in
+                        sourceRow(source)
+                    }
+                }
+            }
+            .padding(Theme.Space.xxl)
+        }
+    }
+
+    private var epgContent: some View {
+        ScrollView {
+            EPGSourceView()
+                .padding(Theme.Space.xxl)
+        }
+    }
+
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: Theme.Space.tinyPlus) {
                 Text("Sources")
                     .font(.system(size: Theme.TextSize.title, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
-                Text("Click a name to switch without signing out")
+                Text(tab == .sources
+                     ? "Click a name to switch without signing out"
+                     : "Configure the XMLTV guide feed")
                     .font(.system(size: Theme.TextSize.metaPlus))
                     .foregroundStyle(Theme.textTertiary)
             }
@@ -98,7 +136,8 @@ struct SourcesView: View {
             .accessibilityLabel("Close sources")
         }
         .padding(.horizontal, Theme.Space.xxxl)
-        .padding(.vertical, Theme.Space.xxl)
+        .padding(.top, Theme.Space.xxl)
+        .padding(.bottom, Theme.Space.md)
     }
 
     private var footer: some View {

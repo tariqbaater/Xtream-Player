@@ -408,9 +408,6 @@ struct LiveBrowserView: View {
                 guideToolButton("arrow.clockwise", help: "Refresh the guide") {
                     Task { await state.reloadEPG() }
                 }
-                guideToolButton("gearshape", help: "Change EPG source") {
-                    state.epgSourcePresented = true
-                }
             }
             .padding(.horizontal, Theme.Space.lg)
             .frame(width: GuideMetrics.channelWidth, height: GuideMetrics.headerHeight,
