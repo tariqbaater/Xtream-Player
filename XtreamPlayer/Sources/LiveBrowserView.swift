@@ -307,75 +307,13 @@ struct LiveBrowserView: View {
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-            Spacer(minLength: Theme.Space.xs)
-
-            HStack(spacing: Theme.Space.md) {
-                watchButton
-                previewControls
-                Spacer(minLength: 4)
-                Button {
-                    Task { await state.reloadEPG() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 26, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Refresh the guide")
-                .accessibilityLabel("Refresh the guide")
-                .focusEffectDisabled(true)
-            }
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var watchButton: some View {
-        Button {
-            watch()
-        } label: {
-            HStack(spacing: Theme.Space.sm) {
-                Image(systemName: "play.fill")
-                    .font(.system(size: Theme.TextSize.caption, weight: .bold))
-                Text("Watch")
-                    .font(.system(size: Theme.TextSize.row, weight: .semibold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, Theme.Space.xlPlus)
-            .padding(.vertical, Theme.Space.smPlus)
-            .background(Theme.accentGradient, in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .help("Open this channel in the player")
-        .accessibilityLabel("Watch \(preview?.title ?? "channel")")
     }
 
     private var previewCaption: String {
         guard let preview else { return "No channel selected" }
         return preview.title
-    }
-
-    private var previewControls: some View {
-        HStack(spacing: Theme.Space.xs) {
-            previewToolButton("backward.end.fill", help: "Previous channel") {
-                state.stepLivePreview(by: -1)
-            }
-            previewToolButton("playpause.fill", help: isStreaming ? "Watch this channel" : "Start the preview") {
-                if isStreaming {
-                    watch()
-                } else {
-                    manualPreview = true
-                }
-            }
-            previewToolButton("forward.end.fill", help: "Next channel") {
-                state.stepLivePreview(by: 1)
-            }
-        }
-        .padding(Theme.Space.tinyPlus)
-        .background(Theme.surfaceRaised, in: Capsule())
     }
 
     private func previewToolButton(_ symbol: String, help: String,
@@ -468,6 +406,9 @@ struct LiveBrowserView: View {
 
                 Spacer(minLength: 2)
 
+                guideToolButton("arrow.clockwise", help: "Refresh the guide") {
+                    Task { await state.reloadEPG() }
+                }
                 guideToolButton("gearshape", help: "Change EPG source") {
                     state.epgSourcePresented = true
                 }
