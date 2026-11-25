@@ -34,6 +34,9 @@ struct PlayerView: View {
     /// Channels stay browsable during playback, so the panel outlives channel
     /// switches (which rebuild this view) in AppStorage.
     @AppStorage("playerChannelsOpen") private var showChannels = false
+    /// The panel's own query, separate from the browser's `state.searchText` so
+    /// searching while playing does not filter the preview behind the player.
+    @AppStorage("playerChannelSearch") private var channelSearch = ""
     /// Volume survives closing the player and relaunching the app.
     @AppStorage("playerVolume") private var savedVolume = 1.0
     /// Top bar and transport hide themselves while a stream plays untouched.
@@ -123,6 +126,9 @@ struct PlayerView: View {
         .onChange(of: model.didFinish) { _, finished in
             guard finished, !upNextDismissed, let next = nextEpisode else { return }
             playNext(next)
+        }
+        .onChange(of: showChannels) { _, open in
+            if !open { channelSearch = "" }
         }
         .onExitCommand(perform: onClose)
         .sheet(isPresented: $showAirPlay, onDismiss: {
@@ -236,8 +242,16 @@ struct PlayerView: View {
         return key.sheetParent == nil && key.attachedSheet == nil
     }
 
+    /// SwiftUI's TextField is an NSTextField on macOS. While one is editing,
+    /// every plain key — including Space, arrows, M and F — belongs to the text
+    /// field, not to the player's global shortcuts.
+    private var textInputHasFocus: Bool {
+        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        return responder is NSTextField || responder is NSTextView || responder is NSSearchField
+    }
+
     private func handleKey(_ event: NSEvent) -> Bool {
-        guard playerHasKeyboardFocus else { return false }
+        guard playerHasKeyboardFocus, !textInputHasFocus else { return false }
         // Leave menu shortcuts and other modifier chords alone.
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
             return false
@@ -710,19 +724,23 @@ struct PlayerView: View {
     private var liveChannelPanel: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: Theme.Space.lg) {
+                HStack(spacing: Theme.Space.mdPlus) {
                     VStack(alignment: .leading, spacing: Theme.Space.tiny) {
                         Text(state.liveQueueTitle)
                             .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                        Text("\(state.liveQueue.count) channel\(state.liveQueue.count == 1 ? "" : "s")")
+                        Text(channelCountLabel)
                             .font(.system(size: Theme.TextSize.meta))
                             .foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(1)
                     }
-                    Spacer(minLength: 6)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+                    channelSearchField
+
                     Button { showChannels = false } label: {
-                        Image(systemName: "chevron.right")
+                        Image(systemName: "chevron.left")
                             .font(.system(size: Theme.TextSize.meta, weight: .bold))
                             .foregroundStyle(.white.opacity(0.8))
                             .frame(width: 22, height: 22)
@@ -739,19 +757,23 @@ struct PlayerView: View {
 
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: Theme.Space.tiny) {
-                            ForEach(state.liveQueue) { channel in
-                                LiveChannelRow(
-                                    channel: channel,
-                                    selected: channel.id == item.itemID,
-                                    selectedLabel: "Playing",
-                                    onSelect: { state.playLive(channel) },
-                                    onPlay: { state.playLive(channel) }
-                                )
-                                .id(channel.id)
+                        if filteredChannels.isEmpty && !channelSearch.isEmpty {
+                            emptyChannelSearch
+                        } else {
+                            LazyVStack(spacing: Theme.Space.tiny) {
+                                ForEach(filteredChannels) { channel in
+                                    LiveChannelRow(
+                                        channel: channel,
+                                        selected: channel.id == item.itemID,
+                                        selectedLabel: "Playing",
+                                        onSelect: { state.playLive(channel) },
+                                        onPlay: { state.playLive(channel) }
+                                    )
+                                    .id(channel.id)
+                                }
                             }
+                            .padding(Theme.Space.md)
                         }
-                        .padding(Theme.Space.md)
                     }
                     .task {
                         // One tick for the lazy stack to exist before scrolling.
@@ -766,6 +788,72 @@ struct PlayerView: View {
             .transition(.move(edge: .leading))
             Spacer()
         }
+    }
+
+    private var filteredChannels: [CatalogItem] {
+        let query = channelSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return state.liveQueue }
+        return state.liveQueue.filter { $0.title.lowercased().contains(query) }
+    }
+
+    private var channelCountLabel: String {
+        let total = state.liveQueue.count
+        guard !channelSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return "\(total) channel\(total == 1 ? "" : "s")"
+        }
+        return "\(filteredChannels.count) of \(total) channels"
+    }
+
+    private var channelSearchField: some View {
+        HStack(spacing: Theme.Space.xsPlus) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.5))
+
+            TextField("Search", text: $channelSearch)
+                .textFieldStyle(.plain)
+                .font(.system(size: Theme.TextSize.meta))
+                .foregroundStyle(.white)
+                .accessibilityLabel("Search channels")
+
+            if !channelSearch.isEmpty {
+                Button { channelSearch = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: Theme.TextSize.caption))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+                .buttonStyle(.plain)
+                .help("Clear search")
+                .accessibilityLabel("Clear channel search")
+            }
+        }
+        .padding(.horizontal, Theme.Space.smPlus)
+        .padding(.vertical, Theme.Space.xsPlus)
+        .frame(width: 150)
+        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                .stroke(Theme.stroke)
+        )
+    }
+
+    private var emptyChannelSearch: some View {
+        VStack(spacing: Theme.Space.smPlus) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: Theme.TextSize.title, weight: .light))
+                .foregroundStyle(.white.opacity(0.45))
+            Text("No channel matches “\(channelSearch)”")
+                .font(.system(size: Theme.TextSize.metaPlus))
+                .foregroundStyle(.white.opacity(0.6))
+                .multilineTextAlignment(.center)
+            Button("Clear Search") { channelSearch = "" }
+                .buttonStyle(.plain)
+                .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
+                .foregroundStyle(Theme.accentSoft)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, Theme.Space.huge)
+        .padding(.horizontal, Theme.Space.xl)
     }
 
     // MARK: Episode stepping
