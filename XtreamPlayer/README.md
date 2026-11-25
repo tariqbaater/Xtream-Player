@@ -100,9 +100,9 @@ Every connection you add stays in the source list under the name you gave it.
 Click the source name in the sidebar (the card with the green dot) to see all
 saved sources and switch with one click — no sign-out, no credential prompt.
 **Account → Switch Sources…** in the top bar opens the same list with rename and
-remove controls, plus an **EPG** tab for the XMLTV guide feed. Each source keeps
-its own catalog cache, hidden folders and genre preferences, so switching back
-is instant and never mixes listings.
+remove controls, plus an **EPG** tab where several XMLTV feeds can be added and
+merged. Each source keeps its own catalog cache, hidden folders and genre
+preferences, so switching back is instant and never mixes listings.
 
 Only sources added with "Remember … on this Mac" enabled survive a relaunch;
 the rest stay available until **Sign Out**. The active source is restored on
@@ -181,10 +181,12 @@ python3 -m http.server 8100 --directory mock
   so the panel's single connection belongs to the player.
 - **EPG guide**: XMLTV feeds are matched to channels by the provider's
   `epg_channel_id` first and then by channel name, with punctuation, region and
-  quality markers ignored. The default feed is epgshare01's beIN guide; change
-  it with the **EPG** tab under **Account → Switch Sources…**, which also offers
-  Open-EPG presets and accepts any plain or gzip XMLTV URL. The parsed guide is
-  cached for six hours and is reused offline.
+  quality markers ignored. The default feed is epgshare01's beIN guide; add more
+  feeds in the **EPG** tab under **Account → Switch Sources…** to cover channels
+  another site carries. Feeds are checked in the order shown and the first one
+  with a matching channel supplies its schedule. The tab also offers Open-EPG
+  presets and accepts any plain or gzip XMLTV URL. Each parsed feed is cached
+  for six hours and reused offline.
 - **Channel stepping**: previous/next move through the folder the channel was
   opened from, with a `12 / 81` position readout.
 - **Search** across the current section, plus a category filter in the sidebar.
@@ -263,7 +265,7 @@ XtreamPlayer/
 │   ├── EPGModels.swift      XMLTV guide, channel matching and programme indexes
 │   ├── EPGService.swift     XMLTV fetch, gzip decode and parser
 │   ├── EPGCache.swift       six-hour parsed-guide cache
-│   ├── EPGSourceView.swift  EPG feed editor embedded in the sources sheet
+│   ├── EPGSourceView.swift  multi-feed EPG editor embedded in the sources sheet
 │   ├── MediaInfoView.swift  normalised metadata, details card and sheet
 │   ├── MainView.swift       sidebar, top bar, adaptive grid, cards
 │   ├── DropdownMenu.swift   themed in-app dropdowns and hover states

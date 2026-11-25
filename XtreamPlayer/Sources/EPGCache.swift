@@ -13,15 +13,16 @@ enum EPGCache {
         folder.appendingPathComponent("epg-\(M3USource.fingerprint(source)).json")
     }
 
-    static func load(source: String, now: Date = Date()) -> EPGGuide? {
+    static func load(source: String, maxAge: TimeInterval = EPGCache.maxAge,
+                     now: Date = Date()) -> EPGFeed? {
         guard let data = try? Data(contentsOf: url(for: source)),
-              let guide = try? JSONDecoder().decode(EPGGuide.self, from: data),
+              let guide = try? JSONDecoder().decode(EPGFeed.self, from: data),
               guide.sourceURL == source,
               now.timeIntervalSince(guide.fetchedAt) < maxAge else { return nil }
         return guide
     }
 
-    static func save(_ guide: EPGGuide) {
+    static func save(_ guide: EPGFeed) {
         Task.detached(priority: .utility) {
             guard let data = try? JSONEncoder().encode(guide) else { return }
             try? data.write(to: url(for: guide.sourceURL), options: .atomic)

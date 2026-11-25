@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The saved-source list. Selecting a name reconnects instantly; adding,
-/// renaming and removing are all available here without signing out.
+/// The saved-source list and EPG feed editor. Selecting a name reconnects
+/// instantly; adding, renaming and removing are all available here without
+/// signing out, and the EPG tab merges one or more XMLTV feeds.
 struct SourcesView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
@@ -118,7 +119,7 @@ struct SourcesView: View {
                     .foregroundStyle(Theme.textPrimary)
                 Text(tab == .sources
                      ? "Click a name to switch without signing out"
-                     : "Configure the XMLTV guide feed")
+                     : "Configure XMLTV guide feeds")
                     .font(.system(size: Theme.TextSize.metaPlus))
                     .foregroundStyle(Theme.textTertiary)
             }

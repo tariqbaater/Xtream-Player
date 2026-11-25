@@ -30,7 +30,7 @@ struct EPGProgram: Codable, Hashable, Identifiable {
 
 /// A parsed XMLTV guide plus the indexes needed to map an IPTV channel onto
 /// one of the guide's channels. Cached as JSON between launches.
-struct EPGGuide: Codable {
+struct EPGFeed: Codable {
     let sourceURL: String
     let fetchedAt: Date
     let channels: [EPGChannel]
@@ -246,5 +246,64 @@ struct EPGGuide: Codable {
     private static func fold(_ value: String) -> String {
         value.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
             .lowercased()
+    }
+}
+
+/// A guide assembled from one or more XMLTV feeds. Feeds are consulted in the
+/// order they were added, so the first feed that defines a channel owns its
+/// schedule; later feeds fill in channels the earlier ones do not carry.
+struct EPGGuide {
+    let sourceURLs: [String]
+    let fetchedAt: Date
+    let channels: [EPGChannel]
+    let programs: [EPGProgram]
+    private let feed: EPGFeed
+
+    init(feeds: [EPGFeed]) {
+        sourceURLs = feeds.map(\.sourceURL)
+        fetchedAt = feeds.map(\.fetchedAt).min() ?? Date()
+        if feeds.count == 1, let only = feeds.first {
+            channels = only.channels
+            programs = only.programs
+            feed = only
+            return
+        }
+
+        var mergedChannels: [EPGChannel] = []
+        var ownerByChannelID: [String: Int] = [:]
+        for (index, source) in feeds.enumerated() {
+            for channel in source.channels where ownerByChannelID[channel.id] == nil {
+                ownerByChannelID[channel.id] = index
+                mergedChannels.append(channel)
+            }
+        }
+
+        var mergedPrograms: [EPGProgram] = []
+        for (index, source) in feeds.enumerated() {
+            mergedPrograms.append(contentsOf: source.programs.filter {
+                ownerByChannelID[$0.channelID] == index
+            })
+        }
+
+        channels = mergedChannels
+        programs = mergedPrograms
+        feed = EPGFeed(sourceURL: sourceURLs.joined(separator: "\n"),
+                       fetchedAt: fetchedAt,
+                       channels: mergedChannels,
+                       programs: mergedPrograms)
+    }
+
+    var feedCount: Int { sourceURLs.count }
+
+    func channel(epgID: String?, title: String?) -> EPGChannel? {
+        feed.channel(epgID: epgID, title: title)
+    }
+
+    func programs(epgID: String?, title: String?, now: Date = Date()) -> [EPGProgram] {
+        feed.programs(epgID: epgID, title: title, now: now)
+    }
+
+    func programs(channelID: String, from start: Date, to end: Date) -> [EPGProgram] {
+        feed.programs(channelID: channelID, from: start, to: end)
     }
 }

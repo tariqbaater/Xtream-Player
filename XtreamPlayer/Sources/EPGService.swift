@@ -21,7 +21,7 @@ enum EPGError: LocalizedError {
 /// are accepted; gzip is detected from the magic bytes, not the extension, so
 /// a URL that redirects to either form behaves the same.
 enum EPGService {
-    static func load(from url: URL) async throws -> EPGGuide {
+    static func load(from url: URL) async throws -> EPGFeed {
         var request = URLRequest(url: url)
         request.timeoutInterval = 60
         request.setValue("application/xml, text/xml, application/gzip", forHTTPHeaderField: "Accept")
@@ -139,15 +139,15 @@ private final class XMLTVParser: NSObject, XMLParserDelegate {
         super.init()
     }
 
-    static func parse(_ data: Data, sourceURL: String) throws -> EPGGuide {
+    static func parse(_ data: Data, sourceURL: String) throws -> EPGFeed {
         let delegate = XMLTVParser(sourceURL: sourceURL)
         let parser = XMLParser(data: data)
         parser.delegate = delegate
         guard parser.parse(), delegate.error == nil else {
             throw delegate.error ?? EPGError.parse("XMLParser stopped without a reason.")
         }
-        return EPGGuide(sourceURL: sourceURL, fetchedAt: Date(),
-                        channels: delegate.channels, programs: delegate.programs)
+        return EPGFeed(sourceURL: sourceURL, fetchedAt: Date(),
+                       channels: delegate.channels, programs: delegate.programs)
     }
 
     func parser(_ parser: XMLParser,

@@ -71,7 +71,7 @@ struct LiveBrowserView: View {
             }
         }
         .background(Theme.background)
-        .task(id: state.epgSourceURL) { await state.loadEPGIfNeeded() }
+        .task(id: state.epgSourceURLs) { await state.loadEPGIfNeeded() }
         .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { epgNow = $0 }
         // A muted preview nobody can see is still a full stream on the wire.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didHideNotification)) { _ in
@@ -461,6 +461,7 @@ struct LiveBrowserView: View {
             return state.epgGuide == nil ? "Loading guide…" : "Refreshing…"
         }
         if let error = state.epgError { return error }
+        if let warning = state.epgWarning { return warning }
         guard state.epgGuide != nil else { return "No guide loaded" }
         let updated = "Updated \(guideAge)"
         guard let preview,
@@ -475,7 +476,7 @@ struct LiveBrowserView: View {
         if state.epgLoading && state.epgGuide == nil { return "Loading the guide…" }
         if let error = state.epgError { return error }
         guard let guide = state.epgGuide else {
-            return "No guide loaded. Choose an EPG source from the menu."
+            return "No guide loaded. Add an XMLTV feed in Sources → EPG."
         }
         guard let preview else { return nil }
         if guide.channel(epgID: preview.epgChannelID, title: preview.title) == nil {

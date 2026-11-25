@@ -332,72 +332,150 @@ final class AppState: ObservableObject {
     @Published private(set) var liveQueueTitle = "All live"
 
     // EPG
-    /// Parsed XMLTV guide, cached per source URL. The Live pane reads this
-    /// directly so switching preview channels never refetches the feed.
+    /// Parsed XMLTV guide merged from every configured feed. The Live pane
+    /// reads this directly so switching preview channels never refetches.
     @Published private(set) var epgGuide: EPGGuide?
     @Published private(set) var epgLoading = false
     @Published private(set) var epgError: String?
-    /// Feed URL, persisted so the next launch keeps the same guide. The live
-    /// pane's menu opens a small sheet to change it.
-    @Published var epgSourceURL: String {
+    /// Set when at least one feed failed but the remaining feeds still built a
+    /// guide, so the UI can warn without hiding the schedule.
+    @Published private(set) var epgWarning: String?
+    /// Feed URLs in priority order, persisted so the next launch keeps the same
+    /// guide. Feeds are merged; the first one that matches a channel wins.
+    @Published var epgSourceURLs: [String] {
         didSet {
-            defaults.set(epgSourceURL, forKey: Key.epgSourceURL)
+            defaults.set(epgSourceURLs, forKey: Key.epgSourceURLs)
             epgLoadToken = nil
             epgGuide = nil
             epgError = nil
+            epgWarning = nil
             epgLoading = false
         }
     }
     private var epgLoadToken: String?
 
-    /// Reads the cached guide when it is still fresh, otherwise fetches the
-    /// configured XMLTV source. Called when the Live pane appears and when the
-    /// source URL changes.
-    func loadEPGIfNeeded() async {
-        let source = epgSourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !source.isEmpty else {
-            epgError = "Add an XMLTV source URL in Sources → EPG."
-            return
+    /// Trimmed, de-duplicated feeds in the order the user added them.
+    private var normalizedEPGSourceURLs: [String] {
+        var seen = Set<String>()
+        return epgSourceURLs.compactMap { raw in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { return nil }
+            return trimmed
         }
-        if let guide = EPGCache.load(source: source) {
-            if epgGuide?.sourceURL != source || epgGuide?.fetchedAt != guide.fetchedAt {
-                epgGuide = guide
-            }
-            epgError = nil
-            return
-        }
-        await reloadEPG()
     }
 
-    /// Manual refresh: bypasses the disk cache. The token prevents a slow
-    /// response for an old URL from overwriting a newer source's state.
-    func reloadEPG() async {
-        let source = epgSourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: source),
+    static func epgURL(from value: String) -> URL? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              url.host != nil else {
-            epgError = "Enter a valid http(s) XMLTV URL."
+              url.host != nil else { return nil }
+        return url
+    }
+
+    func addEPGSource(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.epgURL(from: trimmed) != nil,
+              !epgSourceURLs.contains(trimmed) else { return }
+        epgSourceURLs.append(trimmed)
+    }
+
+    func removeEPGSource(_ value: String) {
+        epgSourceURLs.removeAll { $0 == value }
+    }
+
+    /// Reads cached feeds when every one is still fresh, otherwise fetches the
+    /// configured XMLTV sources. Called when the Live pane appears and when the
+    /// feed list changes.
+    func loadEPGIfNeeded() async {
+        let sources = normalizedEPGSourceURLs
+        guard !sources.isEmpty else {
+            epgGuide = nil
+            epgWarning = nil
+            epgError = "Add an XMLTV feed URL in Sources → EPG."
+            return
+        }
+        let cached = sources.compactMap { EPGCache.load(source: $0) }
+        guard cached.count == sources.count else {
+            await reloadEPG()
+            return
+        }
+        let guide = EPGGuide(feeds: cached)
+        if epgGuide?.sourceURLs != guide.sourceURLs || epgGuide?.fetchedAt != guide.fetchedAt {
+            epgGuide = guide
+        }
+        epgError = nil
+        epgWarning = nil
+    }
+
+    /// Manual refresh: bypasses the disk cache. Feeds download concurrently;
+    /// a failed feed falls back to its cached guide when one exists. The token
+    /// prevents a slow response for an old feed list from overwriting newer
+    /// state.
+    func reloadEPG() async {
+        let sources = normalizedEPGSourceURLs
+        guard !sources.isEmpty else {
+            epgGuide = nil
+            epgWarning = nil
+            epgError = "Add an XMLTV feed URL in Sources → EPG."
             return
         }
         guard !epgLoading else { return }
 
-        epgLoadToken = source
+        let token = sources.joined(separator: "\n")
+        epgLoadToken = token
         epgLoading = true
         epgError = nil
+        epgWarning = nil
         defer {
-            if epgLoadToken == source { epgLoading = false }
+            if epgLoadToken == token { epgLoading = false }
         }
 
-        do {
-            let guide = try await EPGService.load(from: url)
-            guard epgLoadToken == source else { return }
-            epgGuide = guide
-            epgError = nil
-            EPGCache.save(guide)
-        } catch {
-            guard epgLoadToken == source else { return }
-            epgError = error.localizedDescription
+        let results = await withTaskGroup(of: (Int, Result<EPGFeed, Error>).self) { group in
+            for (index, source) in sources.enumerated() {
+                guard let url = Self.epgURL(from: source) else { continue }
+                group.addTask {
+                    do {
+                        return (index, .success(try await EPGService.load(from: url)))
+                    } catch {
+                        return (index, .failure(error))
+                    }
+                }
+            }
+            var collected: [Int: Result<EPGFeed, Error>] = [:]
+            for await (index, result) in group { collected[index] = result }
+            return collected
         }
+
+        guard epgLoadToken == token else { return }
+
+        var feeds: [EPGFeed] = []
+        var failures: [String] = []
+        for (index, source) in sources.enumerated() {
+            let host = URL(string: source)?.host ?? source
+            guard let result = results[index] else {
+                failures.append("\(host): not a valid http(s) URL")
+                continue
+            }
+            switch result {
+            case .success(let feed):
+                feeds.append(feed)
+                EPGCache.save(feed)
+            case .failure(let error):
+                if let cached = EPGCache.load(source: source, maxAge: .infinity) {
+                    feeds.append(cached)
+                    failures.append("\(host): \(error.localizedDescription) — using the cached guide")
+                } else {
+                    failures.append("\(host): \(error.localizedDescription)")
+                }
+            }
+        }
+
+        guard !feeds.isEmpty else {
+            epgError = failures.joined(separator: "\n")
+            return
+        }
+        epgGuide = EPGGuide(feeds: feeds)
+        epgWarning = failures.isEmpty ? nil : failures.joined(separator: "\n")
     }
 
     // Session restore
@@ -447,14 +525,16 @@ final class AppState: ObservableObject {
 
     /// epgshare01's beIN feed is a compact gzip download that covers the beIN
     /// channels in this provider, including the 8/9 and English/French
-    /// variants. The Open-EPG feeds stay as presets for comparison and for
-    /// channels this one doesn't carry (e.g. MBC).
+    /// variants. It is only the initial feed: add more URLs in Sources → EPG
+    /// to cover channels another site carries (e.g. MBC).
     static let defaultEPGSourceURL = "https://epgshare01.online/epgshare01/epg_ripper_BEIN1.xml.gz"
     static let openEPGSourceURL = "https://www.open-epg.com/generate/SafJsQYYtU.xml.gz"
     static let openEPGPlainSourceURL = "https://www.open-epg.com/generate/SafJsQYYtU.xml"
 
     private enum Key {
+        /// Legacy single-feed URL, migrated into `epgSourceURLs` on launch.
         static let epgSourceURL = "epgSourceURL"
+        static let epgSourceURLs = "epgSourceURLs"
         static let sourceKind = "sourceKind"
         static let server = "server"
         static let username = "username"
@@ -659,7 +739,14 @@ final class AppState: ObservableObject {
         m3uURL = defaults.string(forKey: Key.m3uURL) ?? ""
         rememberPassword = defaults.object(forKey: Key.remember) as? Bool ?? true
         staySignedIn = defaults.object(forKey: Key.staySignedIn) as? Bool ?? true
-        epgSourceURL = defaults.string(forKey: Key.epgSourceURL) ?? Self.defaultEPGSourceURL
+        if let stored = defaults.stringArray(forKey: Key.epgSourceURLs) {
+            epgSourceURLs = stored
+        } else if let legacy = defaults.string(forKey: Key.epgSourceURL),
+                  !legacy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            epgSourceURLs = [legacy]
+        } else {
+            epgSourceURLs = [Self.defaultEPGSourceURL]
+        }
 
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
