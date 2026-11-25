@@ -246,12 +246,50 @@ struct MediaInfoCard: View {
 struct MediaInfoSheet: View {
     let target: InfoTarget
 
+    private enum Page {
+        case details
+        case episodes
+    }
+
     @EnvironmentObject private var state: AppState
     @State private var info: MediaInfo?
     @State private var isLoading = true
     @State private var error: String?
+    @State private var page: Page = .details
+
+    private var catalogItem: CatalogItem {
+        CatalogItem(
+            id: target.itemID,
+            kind: target.kind,
+            title: target.title,
+            subtitle: target.subtitle,
+            image: target.artwork,
+            categoryID: nil,
+            ext: target.ext
+        )
+    }
 
     var body: some View {
+        Group {
+            if page == .episodes {
+                SeriesDetailView(
+                    item: catalogItem,
+                    embedded: true,
+                    onBack: {
+                        withAnimation(.easeInOut(duration: 0.18)) { page = .details }
+                    }
+                )
+            } else {
+                details
+            }
+        }
+        .frame(width: Theme.Dialog.width, height: Theme.Dialog.height)
+        .background(Theme.background)
+        .preferredColorScheme(.dark)
+        .task { await load() }
+    }
+
+    private var details: some View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.Space.lg) {
                 VStack(alignment: .leading, spacing: Theme.Space.tiny) {
@@ -305,17 +343,17 @@ struct MediaInfoSheet: View {
                     .foregroundStyle(Theme.textTertiary)
                 Spacer()
                 Button {
-                    let item = CatalogItem(
-                        id: target.itemID,
-                        kind: target.kind,
-                        title: target.title,
-                        subtitle: target.subtitle,
-                        image: target.artwork,
-                        categoryID: nil,
-                        ext: target.ext
-                    )
-                    state.infoTarget = nil
-                    state.activate(item)
+                    switch target.kind {
+                    case .series:
+                        // Keep the details sheet alive and swap its content, so
+                        // the episode chooser has somewhere to go back to.
+                        withAnimation(.easeInOut(duration: 0.18)) { page = .episodes }
+                    case .movie:
+                        state.infoTarget = nil
+                        state.activate(catalogItem)
+                    case .live:
+                        break
+                    }
                 } label: {
                     HStack(spacing: Theme.Space.sm) {
                         Image(systemName: "play.fill")
@@ -334,10 +372,6 @@ struct MediaInfoSheet: View {
             .padding(.horizontal, Theme.Space.xxlPlus)
             .padding(.vertical, Theme.Space.lgPlus)
         }
-        .frame(width: 620, height: 580)
-        .background(Theme.background)
-        .preferredColorScheme(.dark)
-        .task { await load() }
     }
 
     private func load() async {

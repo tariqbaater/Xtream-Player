@@ -142,6 +142,13 @@ enum Theme {
         static let emptyStateIcon: CGFloat = 34
     }
 
+    /// Shared frame for the info, episode and trailer pop-ups. Keeping one size
+    /// means moving between them never resizes the dialog under the pointer.
+    enum Dialog {
+        static let width: CGFloat = 760
+        static let height: CGFloat = 600
+    }
+
     /// AppKit counterparts for controls that are not SwiftUI views.
     enum AppKitColors {
         static let textHover = NSColor.white.withAlphaComponent(0.85)

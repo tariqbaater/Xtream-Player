@@ -147,8 +147,8 @@ final class TrailerServer {
         <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
         <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
         iframe{display:block;border:0;width:100%;height:100%}</style></head>
-        <body><iframe src="\(source)" allow="autoplay; encrypted-media; picture-in-picture"
-        allowfullscreen></iframe></body></html>
+        <body><iframe src="\(source)" allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+        allowfullscreen webkitallowfullscreen mozallowfullscreen></iframe></body></html>
         """
     }
 }
@@ -212,7 +212,7 @@ struct TrailerSheet: View {
 
             TrailerWebView(videoID: videoID)
         }
-        .frame(width: 760, height: 500)
+        .frame(width: Theme.Dialog.width, height: Theme.Dialog.height)
         .background(Theme.background)
         .preferredColorScheme(.dark)
     }
@@ -226,6 +226,11 @@ private struct TrailerWebView: NSViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.allowsAirPlayForMediaPlayback = true
+        // Without this WebKit rejects the YouTube player's fullscreen request,
+        // leaving the control greyed out in an embedded WKWebView.
+        if #available(macOS 12.3, *) {
+            configuration.preferences.isElementFullscreenEnabled = true
+        }
 
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.underPageBackgroundColor = .black

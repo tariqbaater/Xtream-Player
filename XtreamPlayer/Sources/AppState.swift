@@ -2447,6 +2447,7 @@ final class AppState: ObservableObject {
         guard let api = session?.api,
               let url = api.streamURL(.series, id: episode.id, ext: episode.containerExtension) else { return }
         seriesTarget = nil
+        infoTarget = nil
         let resume = LibraryStore.shared.resumeEntry(kind: .series, itemID: episode.id)
         let label = "S\(episode.season) · E\(episode.episodeNum)"
         playerItem = PlayerItem(

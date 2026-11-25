@@ -2,6 +2,10 @@ import SwiftUI
 
 struct SeriesDetailView: View {
     let item: CatalogItem
+    /// Embedded inside the info dialog, the header offers a way back to the
+    /// details instead of only closing the sheet.
+    var embedded = false
+    var onBack: (() -> Void)?
 
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var library: LibraryStore
@@ -32,7 +36,8 @@ struct SeriesDetailView: View {
             Divider().overlay(Theme.stroke)
             content
         }
-        .frame(width: 880, height: 640)
+        .frame(width: embedded ? nil : Theme.Dialog.width,
+               height: embedded ? nil : Theme.Dialog.height)
         .background(Theme.background)
         .preferredColorScheme(.dark)
         .task { await load() }
@@ -102,18 +107,36 @@ struct SeriesDetailView: View {
             .buttonStyle(.plain)
             .help(library.isFavorite(item) ? "Remove from favorites" : "Add to favorites")
 
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: Theme.TextSize.body, weight: .bold))
+            if let onBack {
+                Button(action: onBack) {
+                    HStack(spacing: Theme.Space.xsPlus) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: Theme.TextSize.caption, weight: .bold))
+                        Text("Details")
+                            .font(.system(size: Theme.TextSize.body, weight: .medium))
+                    }
                     .foregroundStyle(Theme.textSecondary)
-                    .frame(width: 26, height: 26)
-                    .background(Theme.surfaceRaised, in: Circle())
-                    .contentShape(Circle())
+                    .padding(.horizontal, Theme.Space.mdPlus)
+                    .padding(.vertical, Theme.Space.xsPlus)
+                    .background(Theme.surfaceRaised, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Back to details")
+            } else {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: Theme.TextSize.body, weight: .bold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 26, height: 26)
+                        .background(Theme.surfaceRaised, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Close")
             }
-            .buttonStyle(.plain)
-            .help("Close")
         }
         .padding(Theme.Space.xxxlPlus)
     }
