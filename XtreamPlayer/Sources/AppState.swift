@@ -383,6 +383,14 @@ final class AppState: ObservableObject {
         epgSourceURLs.removeAll { $0 == value }
     }
 
+    /// Moves a feed to the front so its channels win when another feed carries
+    /// the same channel id or name.
+    func makeEPGSourcePrimary(_ value: String) {
+        guard let index = epgSourceURLs.firstIndex(of: value), index > 0 else { return }
+        let url = epgSourceURLs.remove(at: index)
+        epgSourceURLs.insert(url, at: 0)
+    }
+
     /// Reads cached feeds when every one is still fresh, otherwise fetches the
     /// configured XMLTV sources. Called when the Live pane appears and when the
     /// feed list changes.

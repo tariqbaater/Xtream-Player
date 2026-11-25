@@ -265,7 +265,7 @@ XtreamPlayer/
 │   ├── EPGModels.swift      XMLTV guide, channel matching and programme indexes
 │   ├── EPGService.swift     XMLTV fetch, gzip decode and parser
 │   ├── EPGCache.swift       six-hour parsed-guide cache
-│   ├── EPGSourceView.swift  multi-feed EPG editor embedded in the sources sheet
+│   ├── EPGSourceView.swift  EPG feed picker sheet used by the EPG tab
 │   ├── MediaInfoView.swift  normalised metadata, details card and sheet
 │   ├── MainView.swift       sidebar, top bar, adaptive grid, cards
 │   ├── DropdownMenu.swift   themed in-app dropdowns and hover states

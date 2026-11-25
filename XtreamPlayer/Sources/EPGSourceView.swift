@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// XMLTV feed list. Lives as the EPG tab of the manage-sources sheet so the
-/// guide can combine feeds from more than one provider site.
+/// Sheet for adding one XMLTV feed to the EPG tab. Multiple feeds from
+/// different sites are merged in the order they were added.
 struct EPGSourceView: View {
     @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
 
     @State private var urlText = ""
     @State private var addMessage: String?
@@ -20,189 +21,77 @@ struct EPGSourceView: View {
         !trimmedURL.isEmpty && state.epgSourceURLs.contains(trimmedURL)
     }
 
-    private var canSubmit: Bool {
-        !trimmedURL.isEmpty && !isDuplicate
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xxl) {
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Text("XMLTV Guides")
-                    .font(.system(size: Theme.TextSize.titleSmall, weight: .semibold))
+            VStack(alignment: .leading, spacing: Theme.Space.tinyPlus) {
+                Text("Add EPG Feed")
+                    .font(.system(size: Theme.TextSize.title, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.textPrimary)
-                Text("Add feeds from one or more sites. Feeds are checked top to bottom; the first one that has a channel supplies its schedule.")
-                    .font(.system(size: Theme.TextSize.meta))
-                    .foregroundStyle(Theme.textSecondary)
+                Text("Paste an XMLTV feed URL or pick a preset. Feeds are merged in the order they are added; the first one with a channel supplies its schedule.")
+                    .font(.system(size: Theme.TextSize.metaPlus))
+                    .foregroundStyle(Theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            feedList
-            addRow
-            presets
-            status
-
-            HStack(spacing: Theme.Space.md) {
-                Button {
-                    Task { await state.reloadEPG() }
-                } label: {
-                    HStack(spacing: Theme.Space.xsPlus) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: Theme.TextSize.meta, weight: .bold))
-                        Text("Refresh All")
-                            .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
-                    }
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.horizontal, Theme.Space.lg)
-                    .padding(.vertical, Theme.Space.sm)
-                    .background(Theme.surfaceRaised, in: Capsule())
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(state.epgLoading || state.epgSourceURLs.isEmpty)
-                .opacity(state.epgLoading || state.epgSourceURLs.isEmpty ? 0.5 : 1)
-                .focusEffectDisabled(true)
-
-                Spacer(minLength: 4)
-            }
-        }
-        .onChange(of: urlText) { _, _ in addMessage = nil }
-    }
-
-    private var feedList: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.sm) {
-            HStack {
-                Text("Feeds")
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                Text("URL")
                     .font(.system(size: Theme.TextSize.caption, weight: .semibold))
                     .foregroundStyle(Theme.textTertiary)
-                Spacer()
-                Text("\(state.epgSourceURLs.count)")
-                    .font(.system(size: Theme.TextSize.caption, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Theme.textTertiary)
-            }
-
-            if state.epgSourceURLs.isEmpty {
-                Text("No feeds yet. Add a URL below or pick a preset.")
-                    .font(.system(size: Theme.TextSize.meta))
-                    .foregroundStyle(Theme.textTertiary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Theme.Space.mdPlus)
-                    .padding(.vertical, Theme.Space.md)
-                    .background(
-                        RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
-                            .fill(Theme.surface)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
-                            .stroke(Theme.stroke)
-                    )
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(state.epgSourceURLs.enumerated()), id: \.element) { entry in
-                        feedRow(index: entry.offset, source: entry.element)
-                        if entry.offset < state.epgSourceURLs.count - 1 {
-                            Divider().overlay(Theme.stroke)
-                        }
-                    }
-                }
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
-                        .fill(Theme.surface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
-                        .stroke(Theme.stroke)
-                )
-            }
-        }
-    }
-
-    private func feedRow(index: Int, source: String) -> some View {
-        HStack(spacing: Theme.Space.md) {
-            Text("\(index + 1)")
-                .font(.system(size: Theme.TextSize.caption, weight: .bold, design: .monospaced))
-                .foregroundStyle(Theme.textTertiary)
-                .frame(width: 16, alignment: .trailing)
-
-            VStack(alignment: .leading, spacing: Theme.Space.tiny) {
-                Text(URL(string: source)?.host ?? source)
-                    .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                Text(source)
-                    .font(.system(size: Theme.TextSize.meta, design: .monospaced))
-                    .foregroundStyle(Theme.textTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer(minLength: 4)
-
-            Button {
-                state.removeEPGSource(source)
-                Task { await state.reloadEPG() }
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: Theme.TextSize.metaPlus))
-                    .foregroundStyle(Theme.accent.opacity(0.85))
-            }
-            .buttonStyle(.plain)
-            .help("Remove this feed")
-            .accessibilityLabel("Remove \(URL(string: source)?.host ?? source)")
-        }
-        .padding(.horizontal, Theme.Space.mdPlus)
-        .padding(.vertical, Theme.Space.md)
-    }
-
-    private var addRow: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.sm) {
-            Text("Add a feed")
-                .font(.system(size: Theme.TextSize.caption, weight: .semibold))
-                .foregroundStyle(Theme.textTertiary)
-
-            HStack(spacing: Theme.Space.sm) {
                 TextField("https://example.com/guide.xml.gz", text: $urlText)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: Theme.TextSize.control, design: .monospaced))
                     .disableAutocorrection(true)
-                    .accessibilityLabel("XMLTV feed URL")
+                    .accessibilityLabel("XMLTV source URL")
                     .onSubmit(addFeed)
+            }
 
-                Button("Add") { addFeed() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, Theme.Space.lgPlus)
-                    .padding(.vertical, Theme.Space.sm)
-                    .background(Theme.accentGradient, in: Capsule())
-                    .contentShape(Capsule())
-                    .disabled(!canSubmit)
-                    .opacity(canSubmit ? 1 : 0.45)
-                    .focusEffectDisabled(true)
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                Text("Presets")
+                    .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
+                HStack(spacing: Theme.Space.sm) {
+                    presetButton("epgshare beIN", url: AppState.defaultEPGSourceURL)
+                    presetButton("Open-EPG (gzip)", url: AppState.openEPGSourceURL)
+                    presetButton("Open-EPG (XML)", url: AppState.openEPGPlainSourceURL)
+                }
             }
 
             if let addMessage {
                 Text(addMessage)
                     .font(.system(size: Theme.TextSize.meta))
-                    .foregroundStyle(Theme.accentSoft)
+                    .foregroundStyle(Theme.danger)
             } else if isDuplicate {
                 Text("That feed is already in the list.")
                     .font(.system(size: Theme.TextSize.meta))
-                    .foregroundStyle(Theme.textTertiary)
+                    .foregroundStyle(Theme.accentSoft)
             }
-        }
-    }
 
-    private var presets: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.sm) {
-            Text("Presets")
-                .font(.system(size: Theme.TextSize.caption, weight: .semibold))
-                .foregroundStyle(Theme.textTertiary)
-            HStack(spacing: Theme.Space.sm) {
-                presetButton("epgshare beIN", url: AppState.defaultEPGSourceURL)
-                presetButton("Open-EPG (gzip)", url: AppState.openEPGSourceURL)
-                presetButton("Open-EPG (XML)", url: AppState.openEPGPlainSourceURL)
+            status
+
+            HStack(spacing: Theme.Space.md) {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .focusEffectDisabled(true)
+                Button("Add Feed") { addFeed() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: Theme.TextSize.row, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, Theme.Space.xlPlus)
+                    .padding(.vertical, Theme.Space.sm)
+                    .background(Theme.accentGradient, in: Capsule())
+                    .contentShape(Capsule())
+                    .disabled(validURL == nil || isDuplicate)
+                    .opacity(validURL == nil || isDuplicate ? 0.45 : 1)
+                    .keyboardShortcut(.defaultAction)
+                    .focusEffectDisabled(true)
             }
         }
+        .padding(Theme.Space.xxxlPlus)
+        .frame(width: 520, alignment: .leading)
+        .background(Theme.background)
+        .preferredColorScheme(.dark)
+        .onChange(of: urlText) { _, _ in addMessage = nil }
     }
 
     @ViewBuilder
@@ -215,43 +104,27 @@ struct EPGSourceView: View {
                     .font(.system(size: Theme.TextSize.meta))
                     .foregroundStyle(Theme.textSecondary)
             }
-        }
-
-        if let error = state.epgError {
-            HStack(alignment: .top, spacing: Theme.Space.sm) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: Theme.TextSize.meta))
-                Text(error)
-                    .font(.system(size: Theme.TextSize.meta))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .foregroundStyle(Theme.danger)
+        } else if let error = state.epgError {
+            statusLine(error, icon: "exclamationmark.triangle", color: Theme.danger)
         } else if let warning = state.epgWarning {
-            HStack(alignment: .top, spacing: Theme.Space.sm) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: Theme.TextSize.meta))
-                Text(warning)
-                    .font(.system(size: Theme.TextSize.meta))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .foregroundStyle(Theme.accentSoft)
+            statusLine(warning, icon: "exclamationmark.triangle", color: Theme.accentSoft)
+        } else if let guide = state.epgGuide {
+            statusLine("\(guide.feedCount) \(guide.feedCount == 1 ? "feed" : "feeds") · \(guide.channels.count) channels · \(guide.programs.count) programmes · \(ageText(guide.fetchedAt))",
+                       icon: "checkmark.circle.fill", color: Theme.success)
+        } else {
+            statusLine("No guide loaded yet.", icon: "calendar.badge.clock", color: Theme.textTertiary)
         }
+    }
 
-        if let guide = state.epgGuide {
-            HStack(spacing: Theme.Space.sm) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: Theme.TextSize.meta))
-                    .foregroundStyle(Theme.success)
-                Text("\(guide.feedCount) \(guide.feedCount == 1 ? "feed" : "feeds") · \(guide.channels.count) channels · \(guide.programs.count) programmes · \(ageText(guide.fetchedAt))")
-                    .font(.system(size: Theme.TextSize.meta))
-                    .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(2)
-            }
-        } else if !state.epgLoading && state.epgError == nil {
-            Text("No guide loaded yet. Add a feed to fetch one.")
+    private func statusLine(_ text: String, icon: String, color: Color) -> some View {
+        HStack(alignment: .top, spacing: Theme.Space.sm) {
+            Image(systemName: icon)
                 .font(.system(size: Theme.TextSize.meta))
-                .foregroundStyle(Theme.textTertiary)
+            Text(text)
+                .font(.system(size: Theme.TextSize.meta))
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .foregroundStyle(color)
     }
 
     private func presetButton(_ title: String, url: String) -> some View {
@@ -259,8 +132,7 @@ struct EPGSourceView: View {
         return Button {
             guard !added else { return }
             addMessage = nil
-            state.addEPGSource(url)
-            Task { await state.reloadEPG() }
+            urlText = url
         } label: {
             HStack(spacing: Theme.Space.xs) {
                 if added {
@@ -279,7 +151,7 @@ struct EPGSourceView: View {
         .buttonStyle(.plain)
         .disabled(added)
         .opacity(added ? 0.55 : 1)
-        .help(added ? "Already added" : "Add \(title)")
+        .help(added ? "Already added" : "Use \(title)")
         .focusEffectDisabled(true)
     }
 
@@ -293,8 +165,7 @@ struct EPGSourceView: View {
             return
         }
         state.addEPGSource(trimmedURL)
-        urlText = ""
-        addMessage = nil
+        dismiss()
         Task { await state.reloadEPG() }
     }
 

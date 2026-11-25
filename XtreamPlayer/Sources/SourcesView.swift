@@ -16,6 +16,7 @@ struct SourcesView: View {
 
     @State private var tab: Tab = .sources
     @State private var showingAddSheet = false
+    @State private var showingAddFeedSheet = false
     @State private var renameTarget: SavedSource?
     @State private var renameText = ""
     @State private var removeTarget: SavedSource?
@@ -33,6 +34,8 @@ struct SourcesView: View {
                 footer
             case .epg:
                 epgContent
+                Divider().overlay(Theme.stroke)
+                epgFooter
             }
         }
         .frame(width: 480, height: 540)
@@ -45,6 +48,10 @@ struct SourcesView: View {
             }
             .environmentObject(state)
             .frame(minWidth: 500, minHeight: 640)
+        }
+        .sheet(isPresented: $showingAddFeedSheet) {
+            EPGSourceView()
+                .environmentObject(state)
         }
         .alert("Rename Source", isPresented: Binding(
             get: { renameTarget != nil },
@@ -106,9 +113,158 @@ struct SourcesView: View {
 
     private var epgContent: some View {
         ScrollView {
-            EPGSourceView()
-                .padding(Theme.Space.xxl)
+            VStack(spacing: Theme.Space.md) {
+                if state.epgSourceURLs.isEmpty {
+                    StateView(
+                        icon: "calendar.badge.clock",
+                        title: "No EPG feeds",
+                        message: "Add an XMLTV feed URL or pick a preset to fill the live guide."
+                    )
+                } else {
+                    ForEach(Array(state.epgSourceURLs.enumerated()), id: \.element) { entry in
+                        epgFeedRow(index: entry.offset, url: entry.element)
+                    }
+                }
+            }
+            .padding(Theme.Space.xxl)
         }
+    }
+
+    private var epgFooter: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                Text("\(state.epgSourceURLs.count) EPG \(state.epgSourceURLs.count == 1 ? "feed" : "feeds")")
+                    .font(.system(size: Theme.TextSize.metaPlus))
+                    .foregroundStyle(Theme.textTertiary)
+                Text(epgStatusText)
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(epgStatusColor)
+                    .lineLimit(2)
+            }
+            Spacer()
+            Button {
+                showingAddFeedSheet = true
+            } label: {
+                HStack(spacing: Theme.Space.xsPlus) {
+                    Image(systemName: "plus")
+                        .font(.system(size: Theme.TextSize.meta, weight: .bold))
+                    Text("Add Feed")
+                        .font(.system(size: Theme.TextSize.row, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, Theme.Space.lgPlus)
+                .padding(.vertical, Theme.Space.sm)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                        .fill(Theme.accentGradient)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Add another XMLTV feed")
+        }
+        .padding(.horizontal, Theme.Space.xxxl)
+        .padding(.vertical, Theme.Space.xl)
+    }
+
+    private func epgFeedRow(index: Int, url: String) -> some View {
+        let primary = index == 0
+        let host = URL(string: url)?.host ?? url
+        return HStack(spacing: Theme.Space.lg) {
+            Image(systemName: "calendar.badge.clock")
+                .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
+                .foregroundStyle(primary ? Theme.accentSoft : Theme.textSecondary)
+                .frame(width: 20)
+
+            VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                HStack(spacing: Theme.Space.xsPlus) {
+                    Text(host)
+                        .font(.system(size: Theme.TextSize.control, weight: primary ? .semibold : .medium))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    if primary {
+                        Text("PRIMARY")
+                            .font(.system(size: Theme.TextSize.micro, weight: .bold))
+                            .foregroundStyle(Theme.accentSoft)
+                    }
+                }
+                Text(url)
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 4)
+
+            if !primary {
+                Button {
+                    state.makeEPGSourcePrimary(url)
+                    Task { await state.loadEPGIfNeeded() }
+                } label: {
+                    Text("Primary")
+                        .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
+                        .foregroundStyle(Theme.textSecondary)
+                }
+                .buttonStyle(.plain)
+                .help("Check this feed first")
+            }
+
+            Button {
+                Task { await state.reloadEPG() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: Theme.TextSize.metaPlus))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .buttonStyle(.plain)
+            .help("Refresh \(host)")
+            .accessibilityLabel("Refresh \(host)")
+
+            Button {
+                state.removeEPGSource(url)
+                Task { await state.reloadEPG() }
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: Theme.TextSize.metaPlus))
+                    .foregroundStyle(Theme.accent.opacity(0.85))
+            }
+            .buttonStyle(.plain)
+            .help("Remove \(host)")
+            .accessibilityLabel("Remove \(host)")
+        }
+        .padding(.horizontal, Theme.Space.lgPlus)
+        .padding(.vertical, Theme.Space.mdPlus)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
+                .fill(primary ? Theme.fillHoverQuiet : Theme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
+                .stroke(primary ? Theme.accent.opacity(0.45) : Theme.stroke)
+        )
+        .contentShape(Rectangle())
+    }
+
+    private var epgStatusText: String {
+        if state.epgLoading { return "Loading guide…" }
+        if let error = state.epgError { return error }
+        if let warning = state.epgWarning { return warning }
+        guard let guide = state.epgGuide else { return "No guide loaded" }
+        return "\(guide.channels.count) channels · \(guide.programs.count) programmes · \(epgAgeText(guide.fetchedAt))"
+    }
+
+    private var epgStatusColor: Color {
+        if state.epgError != nil { return Theme.danger }
+        if state.epgWarning != nil { return Theme.accentSoft }
+        return Theme.textTertiary
+    }
+
+    private func epgAgeText(_ fetched: Date) -> String {
+        let minutes = max(0, Int(Date().timeIntervalSince(fetched) / 60))
+        if minutes < 1 { return "just now" }
+        if minutes < 60 { return "\(minutes) min ago" }
+        return "\(minutes / 60) h ago"
     }
 
     private var header: some View {
