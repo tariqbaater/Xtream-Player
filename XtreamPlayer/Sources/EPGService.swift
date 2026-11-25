@@ -31,73 +31,110 @@ enum EPGService {
             throw EPGError.http(http.statusCode)
         }
 
-        let xml = try decompressIfNeeded(data)
+        let payload = try decompressIfNeeded(data)
+        // The expanded XML can be hundreds of MB. Remove the scratch file after
+        // parsing, including when the parse fails or the task is cancelled.
+        defer {
+            if case .file(let fileURL) = payload {
+                try? FileManager.default.removeItem(at: fileURL)
+            }
+        }
+
         let sourceURL = url.absoluteString
         // 14k programmes is enough work that the Live pane should stay live
         // while it is indexed.
         return try await Task.detached(priority: .utility) {
-            try XMLTVParser.parse(xml, sourceURL: sourceURL)
+            switch payload {
+            case .data(let xml):
+                return try XMLTVParser.parse(xml, sourceURL: sourceURL)
+            case .file(let fileURL):
+                return try XMLTVParser.parse(contentsOf: fileURL, sourceURL: sourceURL)
+            }
         }.value
     }
 
     // MARK: Gzip
 
-    private static let gzipMagic: [UInt8] = [0x1f, 0x8b]
-    private static let maxDecompressedBytes = 32 * 1024 * 1024
+    private enum EPGPayload {
+        case data(Data)
+        case file(URL)
+    }
 
-    private static func decompressIfNeeded(_ data: Data) throws -> Data {
+    private static let gzipMagic: [UInt8] = [0x1f, 0x8b]
+    /// Guard against a broken or malicious stream, not against real feeds:
+    /// some providers expand to several hundred MB.
+    private static let maxDecompressedBytes = 2 * 1024 * 1024 * 1024
+
+    private static func decompressIfNeeded(_ data: Data) throws -> EPGPayload {
         guard data.count >= gzipMagic.count,
-              Array(data.prefix(gzipMagic.count)) == gzipMagic else { return data }
+              Array(data.prefix(gzipMagic.count)) == gzipMagic else { return .data(data) }
         guard data.count <= Int(UInt32.max) else {
             throw EPGError.compression("The feed is too large.")
         }
 
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xtream-epg-\(UUID().uuidString).xml")
         let chunk = 64 * 1024
         let buffer = UnsafeMutablePointer<Bytef>.allocate(capacity: chunk)
         defer { buffer.deallocate() }
 
-        return try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Data in
-            guard let base = raw.baseAddress else {
-                throw EPGError.compression("The feed was empty.")
-            }
+        do {
+            try Data().write(to: fileURL)
+            let handle = try FileHandle(forWritingTo: fileURL)
+            defer { try? handle.close() }
 
-            var stream = z_stream()
-            stream.zalloc = nil
-            stream.zfree = nil
-            stream.opaque = nil
-            stream.next_in = UnsafeMutablePointer(mutating: base.assumingMemoryBound(to: Bytef.self))
-            stream.avail_in = uInt(data.count)
+            try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                guard let base = raw.baseAddress else {
+                    throw EPGError.compression("The feed was empty.")
+                }
 
-            let initStatus = inflateInit2_(
-                &stream,
-                MAX_WBITS + 16, // gzip wrapper, not zlib's
-                ZLIB_VERSION,
-                Int32(MemoryLayout<z_stream>.size)
-            )
-            guard initStatus == Z_OK else {
-                throw EPGError.compression("zlib rejected the stream (\(initStatus)).")
-            }
-            defer { inflateEnd(&stream) }
+                var stream = z_stream()
+                stream.zalloc = nil
+                stream.zfree = nil
+                stream.opaque = nil
+                stream.next_in = UnsafeMutablePointer(mutating: base.assumingMemoryBound(to: Bytef.self))
+                stream.avail_in = uInt(data.count)
 
-            var output = Data()
-            while true {
-                stream.next_out = buffer
-                stream.avail_out = uInt(chunk)
-                let status = inflate(&stream, Z_NO_FLUSH)
-                let produced = chunk - Int(stream.avail_out)
-                if produced > 0 { output.append(buffer, count: produced) }
-                if output.count > maxDecompressedBytes {
-                    throw EPGError.compression("The feed expanded past 32 MB.")
+                let initStatus = inflateInit2_(
+                    &stream,
+                    MAX_WBITS + 16, // gzip wrapper, not zlib's
+                    ZLIB_VERSION,
+                    Int32(MemoryLayout<z_stream>.size)
+                )
+                guard initStatus == Z_OK else {
+                    throw EPGError.compression("zlib rejected the stream (\(initStatus)).")
                 }
-                if status == Z_STREAM_END { return output }
-                if status != Z_OK {
-                    let message = stream.msg.map { String(cString: $0) } ?? "unknown error"
-                    throw EPGError.compression(message)
-                }
-                if stream.avail_in == 0 && produced == 0 {
-                    throw EPGError.compression("The stream ended early.")
+                defer { inflateEnd(&stream) }
+
+                var written = 0
+                while true {
+                    stream.next_out = buffer
+                    stream.avail_out = uInt(chunk)
+                    let status = inflate(&stream, Z_NO_FLUSH)
+                    let produced = chunk - Int(stream.avail_out)
+                    if produced > 0 {
+                        try handle.write(contentsOf: Data(bytes: buffer, count: produced))
+                        written += produced
+                    }
+                    if written > maxDecompressedBytes {
+                        throw EPGError.compression(
+                            "The feed expanded past \(maxDecompressedBytes / 1024 / 1024) MB."
+                        )
+                    }
+                    if status == Z_STREAM_END { return }
+                    if status != Z_OK {
+                        let message = stream.msg.map { String(cString: $0) } ?? "unknown error"
+                        throw EPGError.compression(message)
+                    }
+                    if stream.avail_in == 0 && produced == 0 {
+                        throw EPGError.compression("The stream ended early.")
+                    }
                 }
             }
+            return .file(fileURL)
+        } catch {
+            try? FileManager.default.removeItem(at: fileURL)
+            throw error
         }
     }
 }
@@ -140,8 +177,20 @@ private final class XMLTVParser: NSObject, XMLParserDelegate {
     }
 
     static func parse(_ data: Data, sourceURL: String) throws -> EPGFeed {
+        try parse(XMLParser(data: data), sourceURL: sourceURL)
+    }
+
+    /// Parses an expanded feed from disk so a multi-hundred-MB guide never has
+    /// to be held in memory as one Data value.
+    static func parse(contentsOf url: URL, sourceURL: String) throws -> EPGFeed {
+        guard let parser = XMLParser(contentsOf: url) else {
+            throw EPGError.parse("Couldn't open the EPG file.")
+        }
+        return try parse(parser, sourceURL: sourceURL)
+    }
+
+    private static func parse(_ parser: XMLParser, sourceURL: String) throws -> EPGFeed {
         let delegate = XMLTVParser(sourceURL: sourceURL)
-        let parser = XMLParser(data: data)
         parser.delegate = delegate
         guard parser.parse(), delegate.error == nil else {
             throw delegate.error ?? EPGError.parse("XMLParser stopped without a reason.")
