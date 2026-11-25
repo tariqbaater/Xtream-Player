@@ -1216,8 +1216,8 @@ private struct PosterCard: View {
     var onRemoveFromResume: (() -> Void)? = nil
     /// Opens the details sheet so the metadata can be read before playing.
     var onShowInfo: (() -> Void)? = nil
-    /// Plays the title. The poster is the tap target; the hover controls are
-    /// siblings above it, so pressing ⓘ or ★ never also starts playback.
+    /// Plays the title. Only the centred play control uses this; the rest of
+    /// the card opens details so a stray click never starts a stream.
     var onOpen: (() -> Void)? = nil
     @EnvironmentObject private var library: LibraryStore
     @State private var hover = false
@@ -1237,7 +1237,7 @@ private struct PosterCard: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .onTapGesture { onOpen?() }
+                .onTapGesture { onShowInfo?() }
         }
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.15)) { hover = hovering }
@@ -1268,13 +1268,21 @@ private struct PosterCard: View {
                     ProgressBar(progress: item.progress)
                 }
                 .overlay(alignment: .center) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: Theme.TextSize.displayCompact, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(Theme.Space.xl)
-                        .background(.black.opacity(0.45), in: Circle())
-                        .opacity(hover ? 1 : 0)
-                        .scaleEffect(hover ? 1 : 0.8)
+                    Button { onOpen?() } label: {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: Theme.TextSize.displayCompact, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(Theme.Space.xl)
+                            .background(.black.opacity(0.45), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(hover ? 1 : 0)
+                    .scaleEffect(hover ? 1 : 0.8)
+                    .contentShape(Circle())
+                    // Invisible when not hovered; do not swallow card taps.
+                    .allowsHitTesting(hover)
+                    .help("Play \(item.title)")
+                    .accessibilityLabel("Play \(item.title)")
                 }
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
@@ -1284,7 +1292,7 @@ private struct PosterCard: View {
                 .themeShadow(hover ? .cardHover : .cardRest)
                 .scaleEffect(hover ? 1.015 : 1)
                 .contentShape(Rectangle())
-                .onTapGesture { onOpen?() }
+                .onTapGesture { onShowInfo?() }
     }
 
     private var controls: some View {
