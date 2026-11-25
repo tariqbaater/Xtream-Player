@@ -1197,7 +1197,11 @@ private struct RecommendationRow: View {
                             .frame(width: 148)
                         }
                     }
+                    // The hover scale and shadow are drawn outside the card's
+                    // layout bounds; without vertical room the horizontal
+                    // scroll view clips the top of every poster.
                     .padding(.horizontal, Theme.Space.xxxlPlus)
+                    .padding(.vertical, Theme.Space.xxlPlus)
                 }
             }
         }
