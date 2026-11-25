@@ -308,7 +308,6 @@ struct LiveBrowserView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var previewCaption: String {
