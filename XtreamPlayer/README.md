@@ -172,9 +172,18 @@ python3 -m http.server 8100 --directory mock
   provider account, so they survive reloads, relaunches and sign-out, and a
   different provider keeps its own set.
 - **Live browser**: the right pane is an inline preview of the selected channel
-  plus the channel list of the folder picked in the sidebar. Click the
-  preview (or **Watch**) to hand the channel to the full player; the preview is
-  torn down so the panel's single connection belongs to the player.
+  with an **On now** panel above a time-based guide. The guide shows one row per
+  channel in the folder picked in the sidebar, programmes laid out on a rolling
+  three-hour window, and a live now-line; unmatched channels read **No
+  information**. Click a guide row to preview that channel, then click the
+  preview (or **Watch**) to hand it to the full player; the preview is torn down
+  so the panel's single connection belongs to the player.
+- **EPG guide**: XMLTV feeds are matched to channels by the provider's
+  `epg_channel_id` first and then by channel name, with punctuation, region and
+  quality markers ignored. The default feed is epgshare01's beIN guide; change
+  it with **Account → EPG Source…**, which also offers Open-EPG presets and
+  accepts any plain or gzip XMLTV URL. The parsed guide is cached for six hours
+  and is reused offline.
 - **Channel stepping**: previous/next move through the folder the channel was
   opened from, with a `12 / 81` position readout.
 - **Search** across the current section, plus a category filter in the sidebar.
@@ -249,7 +258,11 @@ XtreamPlayer/
 │   ├── LoginView.swift      login form
 │   ├── SavedSource.swift    persisted named source model
 │   ├── SourcesView.swift    add / switch / rename / remove sources
-│   ├── LiveBrowserView.swift  preview player + channel list for Live TV
+│   ├── LiveBrowserView.swift  preview, on-now panel and EPG guide for Live TV
+│   ├── EPGModels.swift      XMLTV guide, channel matching and programme indexes
+│   ├── EPGService.swift     XMLTV fetch, gzip decode and parser
+│   ├── EPGCache.swift       six-hour parsed-guide cache
+│   ├── EPGSourceView.swift  EPG feed picker sheet
 │   ├── MediaInfoView.swift  normalised metadata, details card and sheet
 │   ├── MainView.swift       sidebar, top bar, adaptive grid, cards
 │   ├── DropdownMenu.swift   themed in-app dropdowns and hover states
@@ -479,7 +492,8 @@ keep that in check:
 Everything else is small by comparison: the listings are fetched at most once
 per lifetime (above), artwork is cached on disk and never downloaded twice, and
 a `get_vod_info` year lookup is ~2.6 KB per movie (only for the movies in view,
-and only once — answers are cached).
+and only once — answers are cached). The EPG feed is a single compressed
+download at most every six hours, and only when the Live pane is opened.
 
 ## Notes
 

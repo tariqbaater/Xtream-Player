@@ -43,7 +43,7 @@ swiftc -parse-as-library -O \
     -F Vendor -framework VLCKit \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
     -framework SwiftUI -framework AppKit -framework AVKit -framework AVFoundation \
-    -framework WebKit \
+    -framework WebKit -lz \
     Sources/*.swift \
     -o "$BIN"
 

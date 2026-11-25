@@ -60,6 +60,10 @@ struct MainView: View {
             SourcesView()
                 .environmentObject(state)
         }
+        .sheet(isPresented: $state.epgSourcePresented) {
+            EPGSourceView()
+                .environmentObject(state)
+        }
         .animation(.easeInOut(duration: 0.18), value: state.playerItem?.id)
     }
 }
@@ -828,6 +832,10 @@ private struct TopBarView: View {
                 DropdownRow(title: "Manage Categories…", icon: "slider.horizontal.3") {
                     close()
                     state.categorySettingsSection = state.section
+                }
+                DropdownRow(title: "EPG Source…", icon: "calendar") {
+                    close()
+                    state.epgSourcePresented = true
                 }
                 DropdownRow(title: "Reload Section", icon: "arrow.clockwise") {
                     close()

@@ -30,6 +30,9 @@ struct CatalogItem: Identifiable, Hashable, Codable {
     /// Final stream URL for sources that ship one in the listing (M3U). When
     /// set, playback uses it directly instead of rebuilding an Xtream URL.
     var streamURL: URL? = nil
+    /// Xtream's own EPG channel id, when the listing supplies one. Used to
+    /// match live channels against the XMLTV guide.
+    var epgChannelID: String? = nil
 }
 
 // MARK: - Sorting
@@ -328,6 +331,76 @@ final class AppState: ObservableObject {
     @Published private(set) var liveQueue: [CatalogItem] = []
     @Published private(set) var liveQueueTitle = "All live"
 
+    // EPG
+    /// Parsed XMLTV guide, cached per source URL. The Live pane reads this
+    /// directly so switching preview channels never refetches the feed.
+    @Published private(set) var epgGuide: EPGGuide?
+    @Published private(set) var epgLoading = false
+    @Published private(set) var epgError: String?
+    /// Feed URL, persisted so the next launch keeps the same guide. The live
+    /// pane's menu opens a small sheet to change it.
+    @Published var epgSourceURL: String {
+        didSet {
+            defaults.set(epgSourceURL, forKey: Key.epgSourceURL)
+            epgLoadToken = nil
+            epgGuide = nil
+            epgError = nil
+            epgLoading = false
+        }
+    }
+    @Published var epgSourcePresented = false
+    private var epgLoadToken: String?
+
+    /// Reads the cached guide when it is still fresh, otherwise fetches the
+    /// configured XMLTV source. Called when the Live pane appears and when the
+    /// source URL changes.
+    func loadEPGIfNeeded() async {
+        let source = epgSourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !source.isEmpty else {
+            epgError = "Add an XMLTV source URL in the live pane menu."
+            return
+        }
+        if let guide = EPGCache.load(source: source) {
+            if epgGuide?.sourceURL != source || epgGuide?.fetchedAt != guide.fetchedAt {
+                epgGuide = guide
+            }
+            epgError = nil
+            return
+        }
+        await reloadEPG()
+    }
+
+    /// Manual refresh: bypasses the disk cache. The token prevents a slow
+    /// response for an old URL from overwriting a newer source's state.
+    func reloadEPG() async {
+        let source = epgSourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: source),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.host != nil else {
+            epgError = "Enter a valid http(s) XMLTV URL."
+            return
+        }
+        guard !epgLoading else { return }
+
+        epgLoadToken = source
+        epgLoading = true
+        epgError = nil
+        defer {
+            if epgLoadToken == source { epgLoading = false }
+        }
+
+        do {
+            let guide = try await EPGService.load(from: url)
+            guard epgLoadToken == source else { return }
+            epgGuide = guide
+            epgError = nil
+            EPGCache.save(guide)
+        } catch {
+            guard epgLoadToken == source else { return }
+            epgError = error.localizedDescription
+        }
+    }
+
     // Session restore
     /// True while a saved sign-in is being checked against the provider, so the
     /// login form doesn't flash on every launch.
@@ -373,7 +446,16 @@ final class AppState: ObservableObject {
     /// from the old source cannot write into the new one.
     private var sessionGeneration = 0
 
+    /// epgshare01's beIN feed is a compact gzip download that covers the beIN
+    /// channels in this provider, including the 8/9 and English/French
+    /// variants. The Open-EPG feeds stay as presets for comparison and for
+    /// channels this one doesn't carry (e.g. MBC).
+    static let defaultEPGSourceURL = "https://epgshare01.online/epgshare01/epg_ripper_BEIN1.xml.gz"
+    static let openEPGSourceURL = "https://www.open-epg.com/generate/SafJsQYYtU.xml.gz"
+    static let openEPGPlainSourceURL = "https://www.open-epg.com/generate/SafJsQYYtU.xml"
+
     private enum Key {
+        static let epgSourceURL = "epgSourceURL"
         static let sourceKind = "sourceKind"
         static let server = "server"
         static let username = "username"
@@ -578,6 +660,7 @@ final class AppState: ObservableObject {
         m3uURL = defaults.string(forKey: Key.m3uURL) ?? ""
         rememberPassword = defaults.object(forKey: Key.remember) as? Bool ?? true
         staySignedIn = defaults.object(forKey: Key.staySignedIn) as? Bool ?? true
+        epgSourceURL = defaults.string(forKey: Key.epgSourceURL) ?? Self.defaultEPGSourceURL
 
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
@@ -1458,7 +1541,8 @@ final class AppState: ObservableObject {
                             subtitle: nil,
                             image: mediaURL(stream.icon),
                             categoryID: stream.categoryID,
-                            ext: "m3u8"
+                            ext: "m3u8",
+                            epgChannelID: stream.epgChannelID
                         )
                     }
                 } else {
