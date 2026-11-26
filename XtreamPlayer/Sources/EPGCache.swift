@@ -29,6 +29,12 @@ enum EPGCache {
         }
     }
 
+    /// Removing a feed must remove its parsed copy too. A large guide can be
+    /// hundreds of MB, so leaving it behind wastes disk after the URL is gone.
+    static func remove(source: String) {
+        try? FileManager.default.removeItem(at: url(for: source))
+    }
+
     static func clear() {
         guard let files = try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: nil

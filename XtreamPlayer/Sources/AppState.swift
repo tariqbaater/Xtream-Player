@@ -380,7 +380,9 @@ final class AppState: ObservableObject {
     }
 
     func removeEPGSource(_ value: String) {
-        epgSourceURLs.removeAll { $0 == value }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        epgSourceURLs.removeAll { $0 == trimmed }
+        EPGCache.remove(source: trimmed)
     }
 
     /// Moves a feed to the front so its channels win when another feed carries
