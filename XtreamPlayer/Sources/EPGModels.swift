@@ -153,6 +153,15 @@ struct EPGFeed: Codable {
         (programsByChannel[channelID] ?? []).filter { $0.end > start && $0.start < end }
     }
 
+    /// IPTV playlists append display resolution to the visible name
+    /// (`Al Arabiya English (1080p)`) while XMLTV feeds leave it out. It is a
+    /// presentation detail, not part of the channel identity, so both fuzzy
+    /// lookup tiers ignore it.
+    private static let qualityTokens: Set<String> = [
+        "240p", "360p", "480p", "540p", "576p", "720p", "1080i", "1080p",
+        "1440p", "2160p", "4320p", "4k", "8k", "sd", "hd", "fhd", "uhd"
+    ]
+
     /// Punctuation- and case-insensitive, but keeps every word. This is the
     /// high-confidence tier: both sources often spell the same channel id
     /// differently only in spacing/casing.
@@ -164,7 +173,7 @@ struct EPGFeed: Codable {
     /// the XMLTV feed doesn't use (`BEIN SPORTS 1 4K`, `MBC 1 HD.sa`). `DIGITAL`
     /// is kept because the feed has genuinely separate digital variants.
     static func normalizedLoose(_ value: String) -> String {
-        let ignored: Set<String> = ["qa", "sa", "ae", "uk", "us", "hd", "fhd", "uhd", "4k", "sd"]
+        let ignored = qualityTokens.union(["qa", "sa", "ae", "uk", "us"])
         let tokens = fold(value)
             .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
             .map(String.init)
@@ -189,11 +198,11 @@ struct EPGFeed: Codable {
             .replacingOccurrences(of: "arabic", with: " ar ")
             .replacingOccurrences(of: "bein", with: " ")
 
-        let decoration: Set<String> = [
-            "bein", "qa", "sa", "ae", "uk", "us", "hd", "fhd", "uhd", "4k", "sd",
+        let decoration = qualityTokens.union([
+            "bein", "qa", "sa", "ae", "uk", "us",
             "digital", "mono", "new", "logo", "logos", "hdr", "com", "www", "d",
             "x", "copy", "200"
-        ]
+        ])
         var tokens: [String] = []
         for raw in folded.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
             let chunk = String(raw)

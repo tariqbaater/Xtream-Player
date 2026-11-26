@@ -411,6 +411,7 @@ final class AppState: ObservableObject {
         if epgGuide?.sourceURLs != guide.sourceURLs || epgGuide?.fetchedAt != guide.fetchedAt {
             epgGuide = guide
         }
+        adoptGuideForPreview()
         epgError = nil
         epgWarning = nil
     }
@@ -483,6 +484,7 @@ final class AppState: ObservableObject {
             return
         }
         epgGuide = EPGGuide(feeds: feeds)
+        adoptGuideForPreview()
         epgWarning = failures.isEmpty ? nil : failures.joined(separator: "\n")
     }
 
@@ -2307,6 +2309,31 @@ final class AppState: ObservableObject {
     var livePreview: CatalogItem? {
         let channels = liveChannels()
         return channels.first { $0.id == livePreviewID } ?? channels.first
+    }
+
+    /// A freshly loaded feed can cover only part of a large M3U list. When the
+    /// viewer has not picked a channel, start on one the guide can describe —
+    /// otherwise the default head row looks like EPG failed even though the
+    /// feed loaded. An explicit choice is never overridden.
+    private func adoptGuideForPreview() {
+        guard livePreviewID == nil, playerItem == nil, let guide = epgGuide else { return }
+        let channels = liveChannels()
+        let now = Date()
+        let liveWindow = (from: now.addingTimeInterval(-12 * 60 * 60),
+                          to: now.addingTimeInterval(1))
+
+        func guideChannel(for item: CatalogItem) -> EPGChannel? {
+            guide.channel(epgID: item.epgChannelID, title: item.title)
+        }
+
+        let withLiveProgram = channels.first { item in
+            guard let channel = guideChannel(for: item) else { return false }
+            return guide.programs(channelID: channel.id,
+                                  from: liveWindow.from, to: liveWindow.to)
+                .contains { $0.isLive(at: now) }
+        }
+        let matched = withLiveProgram ?? channels.first { guideChannel(for: $0) != nil }
+        if let matched { livePreviewID = matched.id }
     }
 
     func selectLiveChannel(_ item: CatalogItem) {
