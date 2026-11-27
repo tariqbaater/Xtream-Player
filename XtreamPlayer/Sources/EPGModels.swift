@@ -142,9 +142,11 @@ struct EPGFeed: Codable {
         guard let channel = channel(epgID: epgID, title: title) else { return [] }
         let from = now.addingTimeInterval(-30 * 60)
         let to = now.addingTimeInterval(6 * 60 * 60)
-        return programs
-            .filter { $0.channelID == channel.id && $0.end > from && $0.start < to }
-            .sorted { $0.start < $1.start }
+        // Use the per-channel index. Scanning the entire multi-day feed here
+        // cost O(all programmes) for every channel row in the live sidebar.
+        return (programsByChannel[channel.id] ?? []).filter {
+            $0.end > from && $0.start < to
+        }
     }
 
     /// Programmes for one feed channel inside a guide window. Rows draw only
@@ -152,6 +154,8 @@ struct EPGFeed: Codable {
     func programs(channelID: String, from start: Date, to end: Date) -> [EPGProgram] {
         (programsByChannel[channelID] ?? []).filter { $0.end > start && $0.start < end }
     }
+
+    func hasChannel(_ id: String) -> Bool { channelsByID[id] != nil }
 
     /// IPTV playlists append display resolution to the visible name
     /// (`Al Arabiya English (1080p)`) while XMLTV feeds leave it out. It is a
@@ -264,17 +268,22 @@ struct EPGFeed: Codable {
 struct EPGGuide {
     let sourceURLs: [String]
     let fetchedAt: Date
+    /// Counts only — lookups go straight to the owning feed below.
     let channels: [EPGChannel]
     let programs: [EPGProgram]
-    private let feed: EPGFeed
+    /// Feeds keep their own prebuilt indexes. Rebuilding one merged `EPGFeed`
+    /// re-normalised every channel alias and regrouped every programme on each
+    /// guide load, which was the slowest part of switching to Live with two
+    /// or more sources.
+    private let feeds: [EPGFeed]
 
     init(feeds: [EPGFeed]) {
+        self.feeds = feeds
         sourceURLs = feeds.map(\.sourceURL)
         fetchedAt = feeds.map(\.fetchedAt).min() ?? Date()
         if feeds.count == 1, let only = feeds.first {
             channels = only.channels
             programs = only.programs
-            feed = only
             return
         }
 
@@ -286,33 +295,42 @@ struct EPGGuide {
                 mergedChannels.append(channel)
             }
         }
-
         var mergedPrograms: [EPGProgram] = []
         for (index, source) in feeds.enumerated() {
             mergedPrograms.append(contentsOf: source.programs.filter {
                 ownerByChannelID[$0.channelID] == index
             })
         }
-
         channels = mergedChannels
         programs = mergedPrograms
-        feed = EPGFeed(sourceURL: sourceURLs.joined(separator: "\n"),
-                       fetchedAt: fetchedAt,
-                       channels: mergedChannels,
-                       programs: mergedPrograms)
     }
 
     var feedCount: Int { sourceURLs.count }
 
     func channel(epgID: String?, title: String?) -> EPGChannel? {
-        feed.channel(epgID: epgID, title: title)
+        for feed in feeds {
+            if let channel = feed.channel(epgID: epgID, title: title) { return channel }
+        }
+        return nil
     }
 
     func programs(epgID: String?, title: String?, now: Date = Date()) -> [EPGProgram] {
-        feed.programs(epgID: epgID, title: title, now: now)
+        for feed in feeds {
+            // `channel` may match a later feed after an earlier one failed;
+            // reuse the same resolver so both paths agree on the owner.
+            if let channel = feed.channel(epgID: epgID, title: title),
+               feed.hasChannel(channel.id) {
+                return feed.programs(channelID: channel.id, from: now - 30 * 60,
+                                      to: now + 6 * 60 * 60)
+            }
+        }
+        return []
     }
 
     func programs(channelID: String, from start: Date, to end: Date) -> [EPGProgram] {
-        feed.programs(channelID: channelID, from: start, to: end)
+        for feed in feeds where feed.hasChannel(channelID) {
+            return feed.programs(channelID: channelID, from: start, to: end)
+        }
+        return []
     }
 }

@@ -156,6 +156,18 @@ final class LibraryStore: ObservableObject {
     private(set) var resume: [ResumeEntry] = []
     @Published private(set) var completed: [WatchedItem] = []
 
+    /// O(1) membership test. Cards ask about favorites several times per
+    /// render; a linear scan over the array made large grids expensive.
+    private var favoriteIDs: Set<String> = []
+    /// Cheap cache key for derived live-channel lists. Joining every favorite
+    /// id on each `liveChannels()` call made a cache hit almost as costly as a
+    /// full filter.
+    private(set) var favoritesRevision = 0
+    /// Section slices are read by the sidebar, shelves and catalog query alike.
+    /// Rebuild only when the underlying arrays actually change.
+    private var favoritesBySection: [AppState.Section: [FavoriteItem]] = [:]
+    private var resumeBySection: [AppState.Section: [ResumeEntry]] = [:]
+
     private struct Snapshot: Codable {
         var favorites: [FavoriteItem]
         var resume: [ResumeEntry]
@@ -195,7 +207,7 @@ final class LibraryStore: ObservableObject {
     // MARK: Favorites
 
     func isFavorite(kind: CatalogItem.Kind, itemID: String) -> Bool {
-        favorites.contains { $0.kind == kind && $0.itemID == itemID }
+        favoriteIDs.contains(Self.key(kind: kind, itemID: itemID))
     }
 
     func isFavorite(_ item: CatalogItem) -> Bool {
@@ -205,6 +217,7 @@ final class LibraryStore: ObservableObject {
     func toggleFavorite(_ item: CatalogItem) {
         if isFavorite(item) {
             favorites.removeAll { $0.kind == item.kind && $0.itemID == item.id }
+            favoriteIDs.remove(Self.key(kind: item.kind, itemID: item.id))
         } else {
             favorites.insert(
                 FavoriteItem(
@@ -220,12 +233,18 @@ final class LibraryStore: ObservableObject {
                 ),
                 at: 0
             )
+            favoriteIDs.insert(Self.key(kind: item.kind, itemID: item.id))
         }
+        favoritesBySection.removeAll()
+        favoritesRevision += 1
         scheduleSave()
     }
 
     func favorites(for section: AppState.Section) -> [FavoriteItem] {
-        favorites.filter { $0.kind == section.kind }
+        if let cached = favoritesBySection[section] { return cached }
+        let result = favorites.filter { $0.kind == section.kind }
+        favoritesBySection[section] = result
+        return result
     }
 
     func favoriteCount(for section: AppState.Section) -> Int {
@@ -244,9 +263,12 @@ final class LibraryStore: ObservableObject {
     }
 
     func resumeEntries(for section: AppState.Section) -> [ResumeEntry] {
-        resume
+        if let cached = resumeBySection[section] { return cached }
+        let result = resume
             .filter { $0.kind == section.kind && !$0.isFinished }
             .sorted { $0.updated > $1.updated }
+        resumeBySection[section] = result
+        return result
     }
 
     func record(
@@ -302,6 +324,7 @@ final class LibraryStore: ObservableObject {
                 resume.insert(successor, at: 0)
             }
             trimResume()
+            resumeBySection.removeAll()
             if Set(resume.map(\.id)) != before { objectWillChange.send() }
             scheduleSave()
             return
@@ -337,6 +360,7 @@ final class LibraryStore: ObservableObject {
 
         if Set(updated.map(\.id)) != Set(resume.map(\.id)) { objectWillChange.send() }
         resume = updated
+        resumeBySection.removeAll()
         scheduleSave()
     }
 
@@ -381,6 +405,7 @@ final class LibraryStore: ObservableObject {
         guard resume.contains(where: { $0.id == id }) else { return }
         objectWillChange.send()
         resume.removeAll { $0.id == id }
+        resumeBySection.removeAll()
         scheduleSave()
     }
 
@@ -388,6 +413,7 @@ final class LibraryStore: ObservableObject {
         guard !resume.isEmpty else { return }
         objectWillChange.send()
         resume.removeAll()
+        resumeBySection.removeAll()
         scheduleSave()
     }
 
@@ -420,26 +446,30 @@ final class LibraryStore: ObservableObject {
         decoder.dateDecodingStrategy = .iso8601
         guard let snapshot = try? decoder.decode(Snapshot.self, from: data) else { return }
         favorites = snapshot.favorites
+        favoritesRevision += 1
+        favoriteIDs = Set(favorites.map(\.id))
         resume = snapshot.resume
         completed = snapshot.completed
+        favoritesBySection.removeAll()
+        resumeBySection.removeAll()
     }
 
     private func scheduleSave() {
         saveSoon?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.save() }
+        // Snapshot on the actor, then encode and write off it: pretty-printing
+        // a library with hundreds of entries can hitch a scroll on the main
+        // thread, and the 0.4 s debounce must not become a visible stall.
+        let snapshot = Snapshot(favorites: favorites, resume: resume, completed: completed)
+        let file = fileURL
+        let work = DispatchWorkItem {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            guard let data = try? encoder.encode(snapshot) else { return }
+            try? data.write(to: file, options: .atomic)
         }
         saveSoon = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
-    }
-
-    private func save() {
-        let snapshot = Snapshot(favorites: favorites, resume: resume, completed: completed)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(snapshot) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 }
 

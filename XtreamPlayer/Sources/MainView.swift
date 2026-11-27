@@ -536,6 +536,12 @@ private struct TopBarView: View {
     @FocusState private var searchFocused: Bool
     @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
     @AppStorage("livePreviewAutoplay") private var livePreviewAutoplay = true
+    /// Raw keystrokes stay in this leaf view. Writing every character into
+    /// `AppState.searchText` broadcast `objectWillChange` to the whole app —
+    /// sidebar, live guide and every visible card rebuilt before the debounce
+    /// could even filter anything.
+    @State private var searchDraft = ""
+    @State private var searchCommitTask: Task<Void, Never>?
 
     var body: some View {
         HStack(spacing: Theme.Space.xl) {
@@ -656,7 +662,7 @@ private struct TopBarView: View {
 
     private var canSort: Bool {
         state.supportsSorting(state.section)
-            && !(state.isCategoryOverview(state.section) && state.searchText.isEmpty)
+            && !(state.isCategoryOverview(state.section) && searchDraft.isEmpty)
     }
 
     private var sortMenu: some View {
@@ -723,13 +729,13 @@ private struct TopBarView: View {
     private var subtitle: String {
         if state.section == .live {
             let count = state.liveChannels().count
-            if !state.searchText.isEmpty {
+            if !state.activeSearchQuery.isEmpty {
                 return "\(count) result\(count == 1 ? "" : "s")"
             }
             return "\(count) channel\(count == 1 ? "" : "s") · click the preview to watch"
         }
 
-        if !state.searchText.isEmpty {
+        if !state.activeSearchQuery.isEmpty {
             let count = state.items(for: state.section).count
             return "\(count) result\(count == 1 ? "" : "s")"
         }
@@ -766,16 +772,38 @@ private struct TopBarView: View {
                 .font(.system(size: Theme.TextSize.body, weight: .semibold))
                 .foregroundStyle(Theme.textTertiary)
 
-            TextField("Search \(state.section.shortTitle.lowercased())", text: $state.searchText)
+            TextField("Search \(state.section.shortTitle.lowercased())", text: $searchDraft)
                 .textFieldStyle(.plain)
                 .font(.system(size: Theme.TextSize.control))
                 .foregroundStyle(Theme.textPrimary)
                 .focused($searchFocused)
-                .onSubmit { searchFocused = false }
+                .onSubmit {
+                    searchFocused = false
+                    searchCommitTask?.cancel()
+                    state.commitSearch(searchDraft)
+                }
+                .onChange(of: searchDraft) { text in
+                    searchCommitTask?.cancel()
+                    searchCommitTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 180_000_000)
+                        guard !Task.isCancelled else { return }
+                        state.commitSearch(text)
+                    }
+                }
+                // Clearing from a card's empty state or a source switch must
+                // also empty the field, not just the committed query.
+                .onChange(of: state.searchText) { text in
+                    if text.isEmpty && !searchDraft.isEmpty {
+                        searchCommitTask?.cancel()
+                        searchDraft = ""
+                    }
+                }
 
-            if !state.searchText.isEmpty {
+            if !searchDraft.isEmpty {
                 Button {
-                    state.searchText = ""
+                    searchCommitTask?.cancel()
+                    searchDraft = ""
+                    state.commitSearch("")
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: Theme.TextSize.body))
@@ -1061,8 +1089,14 @@ private struct RecommendationFeed: View {
     @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
+        // These were recomputed for the empty-state check, the row condition
+        // and the row content on every invalidation, including every favorite
+        // toggle and metadata batch.
+        let resume = resumeItems
+        let recommended = picks
+        let categories = state.categoryList(for: state.section)
         ScrollView {
-            if resumeItems.isEmpty && picks.isEmpty && state.categoryList(for: state.section).isEmpty {
+            if resume.isEmpty && recommended.isEmpty && categories.isEmpty {
                 StateView(
                     icon: "line.3.horizontal.decrease.circle",
                     title: "All categories are hidden",
@@ -1074,20 +1108,20 @@ private struct RecommendationFeed: View {
                 .padding(.top, Theme.Space.huge)
             } else {
                 LazyVStack(alignment: .leading, spacing: Theme.Space.jumboPlus) {
-                    if !resumeItems.isEmpty {
+                    if !resume.isEmpty {
                         RecommendationRow(
                             title: "Continue Watching",
                             subtitle: nil,
-                            items: resumeItems,
+                            items: resume,
                             onSeeAll: { state.showContinueWatching() }
                         )
                     }
 
-                    if !picks.isEmpty {
+                    if !recommended.isEmpty {
                         RecommendationRow(
                             title: "For You",
                             subtitle: "Picked from genres you've enjoyed",
-                            items: picks,
+                            items: recommended,
                             onSeeAll: { state.showSuggested() }
                         )
                     }
@@ -1104,7 +1138,7 @@ private struct RecommendationFeed: View {
                         )
                     }
 
-                    ForEach(state.categoryList(for: state.section)) { category in
+                    ForEach(categories) { category in
                         GenreRecommendationRow(category: category)
                     }
                 }

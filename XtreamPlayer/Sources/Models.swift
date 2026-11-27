@@ -3,19 +3,59 @@ import Foundation
 // MARK: - Flexible decoding
 // Xtream servers are inconsistent: IDs and numbers arrive as strings or ints.
 
+/// Panels send ids, ratings and counts as strings, ints, doubles or bools —
+/// sometimes inconsistently within the same response. Reading the JSON token
+/// once avoids up to four throwing `decode` attempts per field; a 20k-row
+/// listing decodes hundreds of thousands of these fields.
+private struct FlexibleValue: Decodable {
+    let text: String?
+    let number: Double?
+    let integer: Int?
+    let boolean: Bool?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            text = nil; number = nil; integer = nil; boolean = nil
+        } else if let value = try? container.decode(String.self) {
+            text = value
+            integer = Int(value)
+            number = Double(value)
+            boolean = nil
+        } else if let value = try? container.decode(Bool.self) {
+            boolean = value
+            text = nil; number = nil; integer = nil
+        } else if let value = try? container.decode(Int.self) {
+            integer = value
+            number = Double(value)
+            text = nil; boolean = nil
+        } else if let value = try? container.decode(Double.self) {
+            number = value
+            integer = Int(value)
+            text = nil; boolean = nil
+        } else {
+            throw DecodingError.typeMismatch(
+                FlexibleValue.self,
+                .init(codingPath: decoder.codingPath, debugDescription: "Expected a scalar")
+            )
+        }
+    }
+}
+
 extension KeyedDecodingContainer {
     func flexString(_ key: Key) -> String? {
-        if let s = try? decode(String.self, forKey: key) { return s }
-        if let i = try? decode(Int.self, forKey: key) { return String(i) }
-        if let d = try? decode(Double.self, forKey: key) { return String(d) }
-        if let b = try? decode(Bool.self, forKey: key) { return b ? "1" : "0" }
-        return nil
+        guard let value = try? decodeIfPresent(FlexibleValue.self, forKey: key) else { return nil }
+        if let text = value.text { return text }
+        if let integer = value.integer { return String(integer) }
+        if let number = value.number { return String(number) }
+        return value.boolean.map { $0 ? "1" : "0" }
     }
 
     func flexInt(_ key: Key) -> Int? {
-        if let i = try? decode(Int.self, forKey: key) { return i }
-        if let s = try? decode(String.self, forKey: key) { return Int(s) ?? Int(Double(s) ?? 0) }
-        if let d = try? decode(Double.self, forKey: key) { return Int(d) }
+        guard let value = try? decodeIfPresent(FlexibleValue.self, forKey: key) else { return nil }
+        if let integer = value.integer { return integer }
+        if let text = value.text { return Int(text) ?? Int(Double(text) ?? 0) }
+        if let number = value.number { return Int(number) }
         return nil
     }
 }

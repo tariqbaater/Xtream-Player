@@ -300,6 +300,22 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// The search field keeps its raw text locally so keystrokes don't
+    /// invalidate every view observing `AppState`. It commits once after a
+    /// pause; publishing the query here avoids a second debounce hop.
+    func commitSearch(_ text: String) {
+        searchDebounceTask?.cancel()
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if activeSearchQuery != query {
+            activeSearchQuery = query
+            itemsCache.removeAll()
+            genreItemsCache.removeAll()
+        }
+        // Assign last: `searchText`'s didSet then sees the query already
+        // applied and skips scheduling a duplicate debounce task.
+        searchText = text
+    }
+
     /// Source changes must drop the current query immediately, without waiting
     /// for the debounce timer to fire.
     private func resetSearch() {
@@ -353,6 +369,10 @@ final class AppState: ObservableObject {
         }
     }
     private var epgLoadToken: String?
+    /// Resolving a provider channel into the guide normalises names four ways.
+    /// Live rows ask for the same channels on every redraw, so memoise the
+    /// answer until the guide or the channel list changes.
+    private var epgMatchCache: [String: EPGChannel?] = [:]
 
     /// Trimmed, de-duplicated feeds in the order the user added them.
     private var normalizedEPGSourceURLs: [String] {
@@ -393,9 +413,51 @@ final class AppState: ObservableObject {
         epgSourceURLs.insert(url, at: 0)
     }
 
-    /// Reads cached feeds when every one is still fresh, otherwise fetches the
-    /// configured XMLTV sources. Called when the Live pane appears and when the
-    /// feed list changes.
+    /// Cache reads decode a whole guide, so they run in parallel off the main
+    /// actor. Index order matches the source list, which is feed priority order.
+    private func cachedEPGFeeds(_ sources: [String],
+                                maxAge: TimeInterval = EPGCache.maxAge) async -> [EPGFeed?] {
+        await withTaskGroup(of: (Int, EPGFeed?).self) { group in
+            for (index, source) in sources.enumerated() {
+                group.addTask {
+                    (index, await EPGCache.loadAsync(source: source, maxAge: maxAge))
+                }
+            }
+            var result = [EPGFeed?](repeating: nil, count: sources.count)
+            for await (index, feed) in group { result[index] = feed }
+            return result
+        }
+    }
+
+    /// Publish one guide and reset lookups that were resolved against the old
+    /// one. All other state changes stay with the caller.
+    private func install(_ feeds: [EPGFeed]) async {
+        // Merging feeds copies and reindexes the programme arrays. Keep that
+        // off the main actor; only the published assignment needs isolation.
+        let guide = await Task.detached(priority: .utility) {
+            EPGGuide(feeds: feeds)
+        }.value
+        epgMatchCache.removeAll()
+        epgGuide = guide
+        adoptGuideForPreview()
+    }
+
+    /// Resolves a provider channel once per guide/list combination. The live
+    /// sidebar redraws these rows on a timer; without this cache every row
+    /// re-normalised its name on each tick.
+    func epgChannel(for item: CatalogItem) -> EPGChannel? {
+        guard let guide = epgGuide else { return nil }
+        let key = "\(liveCatalogRevision)|\(item.epgChannelID ?? "")|\(item.title)"
+        if let cached = epgMatchCache[key] { return cached }
+        let match = guide.channel(epgID: item.epgChannelID, title: item.title)
+        if epgMatchCache.count > 4_000 { epgMatchCache.removeAll() }
+        epgMatchCache[key] = match
+        return match
+    }
+
+    /// Reads cached feeds when every one is still fresh, otherwise fetches only
+    /// the stale sources. Called when the Live pane appears and when the feed
+    /// list changes.
     func loadEPGIfNeeded() async {
         let sources = normalizedEPGSourceURLs
         guard !sources.isEmpty else {
@@ -404,30 +466,48 @@ final class AppState: ObservableObject {
             epgError = "Add an XMLTV feed URL in Sources → EPG."
             return
         }
-        let cached = sources.compactMap { EPGCache.load(source: $0) }
-        guard cached.count == sources.count else {
-            await reloadEPG()
+        let cached = await cachedEPGFeeds(sources)
+        if cached.allSatisfy({ $0 != nil }) {
+            let feeds = cached.compactMap { $0 }
+            if epgGuide?.sourceURLs != sources || epgGuide?.fetchedAt != feeds.map(\.fetchedAt).min() {
+                await install(feeds)
+            }
+            epgError = nil
+            epgWarning = nil
             return
         }
-        let guide = EPGGuide(feeds: cached)
-        if epgGuide?.sourceURLs != guide.sourceURLs || epgGuide?.fetchedAt != guide.fetchedAt {
-            epgGuide = guide
-        }
-        adoptGuideForPreview()
-        epgError = nil
-        epgWarning = nil
+        await reloadEPG(bypassCache: false, cachedFeeds: cached)
     }
 
     /// Manual refresh: bypasses the disk cache. Feeds download concurrently;
     /// a failed feed falls back to its cached guide when one exists. The token
     /// prevents a slow response for an old feed list from overwriting newer
     /// state.
-    func reloadEPG() async {
+    func reloadEPG(bypassCache: Bool = true,
+                   cachedFeeds: [EPGFeed?]? = nil) async {
         let sources = normalizedEPGSourceURLs
         guard !sources.isEmpty else {
             epgGuide = nil
             epgWarning = nil
             epgError = "Add an XMLTV feed URL in Sources → EPG."
+            return
+        }
+
+        // A stale feed must not force a fresh download of every other feed.
+        var cachedByIndex: [Int: EPGFeed] = [:]
+        if !bypassCache {
+            let cached: [EPGFeed?]
+            if let provided = cachedFeeds { cached = provided }
+            else { cached = await cachedEPGFeeds(sources) }
+            for (index, feed) in cached.enumerated() where feed != nil {
+                cachedByIndex[index] = feed
+            }
+        }
+        let staleIndices = sources.indices.filter { cachedByIndex[$0] == nil }
+        if staleIndices.isEmpty {
+            await install(sources.indices.compactMap { cachedByIndex[$0] })
+            epgError = nil
+            epgWarning = nil
             return
         }
         guard !epgLoading else { return }
@@ -442,8 +522,8 @@ final class AppState: ObservableObject {
         }
 
         let results = await withTaskGroup(of: (Int, Result<EPGFeed, Error>).self) { group in
-            for (index, source) in sources.enumerated() {
-                guard let url = Self.epgURL(from: source) else { continue }
+            for index in staleIndices {
+                guard let url = Self.epgURL(from: sources[index]) else { continue }
                 group.addTask {
                     do {
                         return (index, .success(try await EPGService.load(from: url)))
@@ -459,9 +539,10 @@ final class AppState: ObservableObject {
 
         guard epgLoadToken == token else { return }
 
-        var feeds: [EPGFeed] = []
+        var feedsByIndex: [Int: EPGFeed] = cachedByIndex
         var failures: [String] = []
-        for (index, source) in sources.enumerated() {
+        for index in staleIndices {
+            let source = sources[index]
             let host = URL(string: source)?.host ?? source
             guard let result = results[index] else {
                 failures.append("\(host): not a valid http(s) URL")
@@ -469,11 +550,11 @@ final class AppState: ObservableObject {
             }
             switch result {
             case .success(let feed):
-                feeds.append(feed)
+                feedsByIndex[index] = feed
                 EPGCache.save(feed)
             case .failure(let error):
-                if let cached = EPGCache.load(source: source, maxAge: .infinity) {
-                    feeds.append(cached)
+                if let cached = await EPGCache.loadAsync(source: source, maxAge: .infinity) {
+                    feedsByIndex[index] = cached
                     failures.append("\(host): \(error.localizedDescription) — using the cached guide")
                 } else {
                     failures.append("\(host): \(error.localizedDescription)")
@@ -481,12 +562,12 @@ final class AppState: ObservableObject {
             }
         }
 
+        let feeds = sources.indices.compactMap { feedsByIndex[$0] }
         guard !feeds.isEmpty else {
             epgError = failures.joined(separator: "\n")
             return
         }
-        epgGuide = EPGGuide(feeds: feeds)
-        adoptGuideForPreview()
+        await install(feeds)
         epgWarning = failures.isEmpty ? nil : failures.joined(separator: "\n")
     }
 
@@ -516,12 +597,14 @@ final class AppState: ObservableObject {
     /// last result until one of its inputs actually changes.
     private var liveChannelsCache: (signature: String, channels: [CatalogItem])?
     private var liveCatalogRevision = 0
+    private var hiddenCategoriesRevision = 0
     private var searchDebounceTask: Task<Void, Never>?
     /// Credentials/playlist inputs for sources added with Remember off.
     private var transientSources: [String: TransientSourceData] = [:]
 
     /// Synthetic folder for streams the panel shipped without a category.
-    static let uncategorizedID = "xtream:uncategorized"
+    /// `nonisolated` because the detached normaliser builds this folder too.
+    nonisolated static let uncategorizedID = "xtream:uncategorized"
 
     private let defaults = UserDefaults.standard
     private var libraryObserver: AnyCancellable?
@@ -1409,14 +1492,19 @@ final class AppState: ObservableObject {
         let excludedIDs = Set(favorites.map(\.itemID) + watched.map(\.itemID))
         let visible = all.filter { isItemVisible($0, in: section) }
 
+        // `all.first(where:)` per favorite made this O(favorites × catalog) —
+        // thousands of linear scans over a 20k-item array on every signature
+        // change. Build the lookup once instead.
+        let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
         // Favorites are a stronger signal than something merely finished.
         var taste: [String: Int] = [:]
         for favorite in favorites {
-            let item = all.first { $0.id == favorite.itemID } ?? favorite.catalogItem
+            let item = byID[favorite.itemID] ?? favorite.catalogItem
             for key in genres(for: item, in: section) { taste[key, default: 0] += 2 }
         }
         for entry in watched {
-            let item = all.first { $0.id == entry.itemID } ?? entry.catalogItem
+            let item = byID[entry.itemID] ?? entry.catalogItem
             for key in genres(for: item, in: section) { taste[key, default: 0] += 1 }
         }
 
@@ -1478,14 +1566,21 @@ final class AppState: ObservableObject {
     /// row per genre without disturbing the folder the user is browsing.
     func items(inCategory id: String, for section: Section, limit: Int = 24) -> [CatalogItem] {
         guard isCategoryVisible(id, in: section) else { return [] }
+        // One shelf per folder on the landing page: without a cache each
+        // visible row rescanned and resorted the whole catalog on every render.
+        let cacheKey = "category:\(section.rawValue)|\(id)|\(sortOrder(for: section).rawValue)|\(limit)"
+        if let cached = genreItemsCache[cacheKey] { return cached }
         let all = catalog[section] ?? []
         let result: [CatalogItem]
         if id == Self.uncategorizedID {
-            result = all.filter { isUncategorized($0) }
+            result = all.filter { Self.isUncategorized($0) }
         } else {
             result = all.filter { $0.categoryID == id }
         }
-        return Array(sorted(result, for: section).prefix(limit))
+        let ordered = Array(sorted(result, for: section).prefix(limit))
+        if genreItemsCache.count > 40 { genreItemsCache.removeAll() }
+        genreItemsCache[cacheKey] = ordered
+        return ordered
     }
 
     /// Stable genre buckets for one title. Movies read the cached detail
@@ -1538,16 +1633,31 @@ final class AppState: ObservableObject {
         genreItemsCache.removeAll()
         var next: [Section: [GenreRowData]] = [:]
         for section in [Section.movies, .series] {
-            var counts: [String: Int] = [:]
-            var labels: [String: String] = [:]
+            // `GenreCatalog.key(for:)` folds each string and scans every genre
+            // definition. Doing that once per title (20k+) dominated this pass.
+            // Count the raw strings first — there are only a few dozen distinct
+            // values — then normalise each one exactly once. `rawOrder` keeps
+            // first-seen order so the chosen display name stays deterministic.
+            var rawCounts: [String: Int] = [:]
+            var rawOrder: [String] = []
+            let movieGenresByID = section == .movies ? movieGenres : [:]
             for item in catalog[section] ?? [] {
                 guard isItemVisible(item, in: section) else { continue }
-                for raw in rawGenres(for: item, in: section) {
-                    guard let key = GenreCatalog.key(for: raw) else { continue }
-                    counts[key, default: 0] += 1
-                    if labels[key] == nil {
-                        labels[key] = GenreCatalog.displayName(for: key, raw: raw)
-                    }
+                let raws = section == .movies
+                    ? GenreCatalog.parse(movieGenresByID[item.id] ?? item.subtitle)
+                    : GenreCatalog.parse(item.subtitle)
+                for raw in raws {
+                    if rawCounts[raw] == nil { rawOrder.append(raw) }
+                    rawCounts[raw, default: 0] += 1
+                }
+            }
+            var counts: [String: Int] = [:]
+            var labels: [String: String] = [:]
+            for raw in rawOrder {
+                guard let key = GenreCatalog.key(for: raw) else { continue }
+                counts[key, default: 0] += rawCounts[raw] ?? 0
+                if labels[key] == nil {
+                    labels[key] = GenreCatalog.displayName(for: key, raw: raw)
                 }
             }
             // A genre with two titles is noise, especially while the movie
@@ -1605,128 +1715,90 @@ final class AppState: ObservableObject {
         }
 
         do {
+            // Raw provider payloads. Listing arrays are large, so normalising
+            // them (URLs, dates, trailers, folder counts) happens in one
+            // detached pass below instead of on the main actor.
+            enum Payload: Sendable {
+                case m3u([M3UChannel], [Category])
+                case live([LiveStream], [Category])
+                case movies([VODStream], [Category])
+                case series([SeriesItem], [Category])
+                case empty
+            }
+            let baseURL = session.baseURL
+            let payload: Payload
             switch section {
             case .live:
                 if let playlist = session.m3uPlaylist {
                     // M3U already contains the final URLs and group names.
                     // Prefix ids so they can't collide with Xtream's numeric
                     // stream ids in favorites or hidden-folder settings.
-                    let groups = playlist.groups
-                    categories[.live] = groups.map { Category(id: "m3u:\($0)", name: $0) }
-                    catalog[.live] = playlist.channels.map { channel in
-                        CatalogItem(
-                            id: "m3u:\(channel.id)",
-                            kind: .live,
-                            title: channel.title,
-                            subtitle: nil,
-                            image: channel.logoURL,
-                            categoryID: "m3u:\(channel.group)",
-                            ext: "m3u8",
-                            streamURL: channel.streamURL
-                        )
-                    }
+                    let groups = playlist.groups.map { Category(id: "m3u:\($0)", name: $0) }
+                    payload = .m3u(playlist.channels, groups)
                 } else if let api = session.api {
                     async let categoriesTask = api.liveCategories()
                     async let streamsTask = api.liveStreams()
                     let (cats, streams) = try await (categoriesTask, streamsTask)
-                    guard generation == sessionGeneration else { return }
-                    categories[.live] = cats
-                    catalog[.live] = streams.map { stream in
-                        CatalogItem(
-                            id: stream.id,
-                            kind: .live,
-                            title: stream.name,
-                            subtitle: nil,
-                            image: mediaURL(stream.icon),
-                            categoryID: stream.categoryID,
-                            ext: "m3u8",
-                            epgChannelID: stream.epgChannelID
-                        )
-                    }
+                    payload = .live(streams, cats)
                 } else {
                     throw APIError.auth("No source is connected.")
                 }
 
             case .movies:
                 guard let api = session.api else {
-                    categories[.movies] = []
-                    catalog[.movies] = []
+                    payload = .empty
                     break
                 }
                 async let categoriesTask = api.vodCategories()
                 async let streamsTask = api.vodStreams()
                 let (cats, streams) = try await (categoriesTask, streamsTask)
-                guard generation == sessionGeneration else { return }
-                categories[.movies] = cats
-                catalog[.movies] = streams.map { stream in
-                    CatalogItem(
-                        id: stream.id,
-                        kind: .movie,
-                        title: stream.name,
-                        subtitle: stream.rating,
-                        image: mediaURL(stream.icon),
-                        categoryID: stream.categoryID,
-                        ext: stream.containerExtension,
-                        rating: Self.ratingValue(stream.rating),
-                        year: Self.year(in: stream.name),
-                        addedAt: Self.timestamp(stream.added)
-                    )
-                }
+                payload = .movies(streams, cats)
 
             case .series:
                 guard let api = session.api else {
-                    categories[.series] = []
-                    catalog[.series] = []
+                    payload = .empty
                     break
                 }
                 async let categoriesTask = api.seriesCategories()
                 async let streamsTask = api.seriesList()
                 let (cats, list) = try await (categoriesTask, streamsTask)
-                guard generation == sessionGeneration else { return }
-                categories[.series] = cats
-                catalog[.series] = list.map { series in
-                    CatalogItem(
-                        id: series.id,
-                        kind: .series,
-                        title: series.name,
-                        subtitle: series.genre ?? series.rating,
-                        image: mediaURL(series.cover),
-                        categoryID: series.categoryID,
-                        ext: "mp4",
-                        rating: Self.ratingValue(series.rating),
-                        year: Self.year(in: series.releaseDate),
-                        addedAt: Self.timestamp(series.lastModified),
-                        trailerID: Trailer.videoID(from: series.youtubeTrailer)
-                    )
+                payload = .series(list, cats)
+            }
+            guard generation == sessionGeneration else { return }
+
+            let normalized = await Task.detached(priority: .utility) {
+                () -> (items: [CatalogItem], categories: [Category], counts: [String: Int]) in
+                let items: [CatalogItem]
+                let providerCategories: [Category]
+                switch payload {
+                case .m3u(let channels, let cats):
+                    items = Self.normalizedItems(channels)
+                    providerCategories = cats
+                case .live(let streams, let cats):
+                    items = Self.normalizedItems(streams, baseURL: baseURL)
+                    providerCategories = cats
+                case .movies(let streams, let cats):
+                    items = Self.normalizedItems(streams, baseURL: baseURL)
+                    providerCategories = cats
+                case .series(let list, let cats):
+                    items = Self.normalizedItems(list, baseURL: baseURL)
+                    providerCategories = cats
+                case .empty:
+                    items = []
+                    providerCategories = []
                 }
-            }
+                // Drop empty folders and fold category-less rows into one.
+                let organized = Self.organizedCategories(providerCategories, items: items)
+                return (items, organized.categories, organized.counts)
+            }.value
 
-            // Folders the provider actually fills. Empty ones are dropped so the
-            // grid is never a list of dead ends; streams without a category are
-            // collected into a single folder at the end.
-            var counts: [String: Int] = [:]
-            var uncategorized = 0
-            for item in catalog[section] ?? [] {
-                if let id = item.categoryID, !id.isEmpty, id != "0" {
-                    counts[id, default: 0] += 1
-                } else {
-                    uncategorized += 1
-                }
-            }
+            guard generation == sessionGeneration else { return }
+            catalog[section] = normalized.items
+            categories[section] = normalized.categories
+            categoryCounts[section] = normalized.counts
 
-            var seen = Set<String>()
-            var filled = (categories[section] ?? []).filter { category in
-                guard (counts[category.id] ?? 0) > 0, !seen.contains(category.id) else { return false }
-                seen.insert(category.id)
-                return true
-            }
-            if uncategorized > 0 {
-                counts[Self.uncategorizedID] = uncategorized
-                filled.append(Category(id: Self.uncategorizedID, name: "Uncategorized"))
-            }
-
-            categories[section] = filled
-            categoryCounts[section] = counts
+            let filled = normalized.categories
+            let counts = normalized.counts
 
             let fetchedAt = Date()
             catalogUpdatedAt[section] = fetchedAt
@@ -1768,14 +1840,32 @@ final class AppState: ObservableObject {
     /// Filename-safe scope for cached artwork. Public images are shared per
     /// source, never merged across providers, and signing out leaves them in
     /// place so the next sign-in has artwork offline from the first frame.
+    private var artworkScopeCache: String?
     var artworkCacheScope: String {
-        M3USource.fingerprint(catalogAccount)
+        if let scope = artworkScopeCache { return scope }
+        let scope = M3USource.fingerprint(catalogAccount)
+        artworkScopeCache = scope
+        return scope
     }
 
     /// Identifies whose cached catalog and folder preferences these are. Kept
     /// identical to the old `server|username` value for Xtream so existing data
-    /// survives the source abstraction.
+    /// survives the source abstraction. The value is read from every artwork
+    /// cell, so compute it once per session instead of re-decoding a playlist
+    /// for each card.
     private var catalogAccount: String {
+        if let accountCache, accountCacheGeneration == sessionGeneration { return accountCache }
+        let account = resolvedCatalogAccount()
+        accountCache = account
+        accountCacheGeneration = sessionGeneration
+        artworkScopeCache = nil
+        return account
+    }
+
+    private var accountCache: String?
+    private var accountCacheGeneration = -1
+
+    private func resolvedCatalogAccount() -> String {
         if let session { return session.accountID }
         let activeID = defaults.string(forKey: Key.activeSourceID)
         if let source = savedSources.first(where: { $0.id == activeID }) ?? savedSources.first {
@@ -1846,7 +1936,7 @@ final class AppState: ObservableObject {
     func isItemVisible(_ item: CatalogItem, in section: Section) -> Bool {
         let hidden = hiddenCategories[section] ?? []
         guard !hidden.isEmpty else { return true }
-        if isUncategorized(item) { return !hidden.contains(Self.uncategorizedID) }
+        if Self.isUncategorized(item) { return !hidden.contains(Self.uncategorizedID) }
         guard let id = item.categoryID, !id.isEmpty, id != "0" else { return true }
         return !hidden.contains(id)
     }
@@ -1878,6 +1968,7 @@ final class AppState: ObservableObject {
     private func applyHiddenCategories(_ hidden: Set<String>, in section: Section) {
         guard hiddenCategories[section] != hidden else { return }
         hiddenCategories[section] = hidden
+        hiddenCategoriesRevision += 1
         defaults.set(hidden.sorted(), forKey: Key.hiddenCategories(section, account: catalogAccount))
         visibleItemCountCache.removeValue(forKey: section)
         itemsCache.removeAll()
@@ -1912,57 +2003,61 @@ final class AppState: ObservableObject {
     }
 
     func items(for section: Section) -> [CatalogItem] {
+        // Every one of these selections is read by the grid, the sidebar count
+        // and the top bar on the same render pass. Cache them all — library
+        // changes already clear `itemsCache` via `libraryObserver`.
+        let key = cacheKey(for: section)
+        if let cached = itemsCache[key] { return cached }
+
         let query = activeSearchQuery
         let matchesQuery: (CatalogItem) -> Bool = { item in
             query.isEmpty || item.title.lowercased().contains(query)
         }
 
+        let result: [CatalogItem]
         switch categorySelection[section] {
         case .favorites:
-            return LibraryStore.shared.favorites(for: section)
+            result = LibraryStore.shared.favorites(for: section)
                 .map(\.catalogItem)
                 .filter { isItemVisible($0, in: section) && matchesQuery($0) }
         case .continueWatching:
-            return LibraryStore.shared.resumeEntries(for: section)
+            result = LibraryStore.shared.resumeEntries(for: section)
                 .map(\.catalogItem)
                 .filter { isItemVisible($0, in: section) && matchesQuery($0) }
         case .suggested:
-            return suggestions(for: section).filter(matchesQuery)
-        case .genre(let key):
-            return items(inGenre: key, for: section, limit: Int.max)
+            result = suggestions(for: section).filter(matchesQuery)
+        case .genre(let genreKey):
+            result = items(inGenre: genreKey, for: section, limit: Int.max)
                 .filter(matchesQuery)
         default:
-            break
-        }
-
-        let key = cacheKey(for: section)
-        if let cached = itemsCache[key] { return cached }
-
-        let all = catalog[section] ?? []
-        let result: [CatalogItem]
-        switch categorySelection[section] {
-        case .none:
-            // Folder overview shows folders, unless the user is searching. If the
-            // panel shipped no categories at all, fall back to a flat list.
-            if !query.isEmpty {
+            let all = catalog[section] ?? []
+            switch categorySelection[section] {
+            case .none:
+                // Folder overview shows folders, unless the user is searching.
+                // If the panel shipped no categories, fall back to a flat list.
+                if !query.isEmpty {
+                    result = all.filter(matchesQuery)
+                } else {
+                    result = hasFolders(section) ? [] : all
+                }
+            case .all:
                 result = all.filter(matchesQuery)
-            } else {
-                result = hasFolders(section) ? [] : all
+            case .category(let id):
+                if id == Self.uncategorizedID {
+                    result = all.filter { Self.isUncategorized($0) && matchesQuery($0) }
+                } else {
+                    result = all.filter { $0.categoryID == id && matchesQuery($0) }
+                }
+            case .favorites, .continueWatching, .suggested, .genre:
+                result = []
             }
-        case .all:
-            result = all.filter(matchesQuery)
-        case .category(let id):
-            if id == Self.uncategorizedID {
-                result = all.filter { isUncategorized($0) && matchesQuery($0) }
-            } else {
-                result = all.filter { $0.categoryID == id && matchesQuery($0) }
-            }
-        case .favorites, .continueWatching, .suggested, .genre:
-            result = []
         }
 
         if itemsCache.count > 12 { itemsCache.removeAll() }
-        let ordered = sorted(visibleOnly(result, in: section), for: section)
+        // Favorites and progress carry their own meaningful order.
+        let ordered = supportsSorting(section)
+            ? sorted(visibleOnly(result, in: section), for: section)
+            : result
         itemsCache[key] = ordered
         return ordered
     }
@@ -1997,7 +2092,7 @@ final class AppState: ObservableObject {
         defaults.set(order.rawValue, forKey: Key.sort(section))
         itemsCache.removeAll()
         genreItemsCache.removeAll()
-        objectWillChange.send()
+        // `sortOrders` is `@Published`; SwiftUI already receives the change.
     }
 
     /// Release year for an item, preferring what the provider's detail endpoint
@@ -2011,31 +2106,45 @@ final class AppState: ObservableObject {
         let order = sortOrder(for: section)
         guard order != .provider else { return items }
 
+        // `localizedStandardCompare` used to run inside every comparison —
+        // ~280k locale-aware scans for a 20k-title catalog. Fold once per row
+        // and compare the prepared keys instead. The id tiebreaker keeps the
+        // order stable for duplicate titles.
+        let titleKeys = items.map {
+            $0.title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        }
+        func titleBefore(_ i: Int, _ j: Int) -> Bool {
+            if titleKeys[i] == titleKeys[j] { return items[i].id < items[j].id }
+            return titleKeys[i] < titleKeys[j]
+        }
+
         /// Titles the provider didn't rate or date sink below the rest instead
-        /// of ranking as zero.
+        /// of ranking as zero. Values are read once, not on every comparison.
         func ranked<T: Comparable>(_ value: (CatalogItem) -> T?, ascending: Bool) -> [CatalogItem] {
-            items.sorted { lhs, rhs in
-                switch (value(lhs), value(rhs)) {
+            let values = items.map(value)
+            let order = items.indices.sorted { i, j in
+                switch (values[i], values[j]) {
                 case let (left?, right?):
                     if left != right { return ascending ? left < right : left > right }
-                    return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+                    return titleBefore(i, j)
                 case (nil, nil):
-                    return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+                    return titleBefore(i, j)
                 case (nil, _):
                     return false
                 case (_, nil):
                     return true
                 }
             }
+            return order.map { items[$0] }
         }
 
         switch order {
         case .provider:
             return items
         case .nameAscending:
-            return items.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            return items.indices.sorted(by: titleBefore).map { items[$0] }
         case .nameDescending:
-            return items.sorted { $0.title.localizedStandardCompare($1.title) == .orderedDescending }
+            return items.indices.sorted { titleBefore($1, $0) }.map { items[$0] }
         case .ratingDescending:
             return ranked({ $0.rating }, ascending: false)
         case .ratingAscending:
@@ -2209,6 +2318,9 @@ final class AppState: ObservableObject {
         api: XtreamAPI,
         id: String
     ) async -> (year: Int?, genres: String) {
+        // Sign-out or a playing video cancels the pass; don't keep issuing
+        // detail requests for a catalog that is no longer on screen.
+        guard !Task.isCancelled else { return (nil, "") }
         guard let detail = try? await api.movieInfo(id: id) else { return (nil, "") }
         let year = year(in: detail.info?.year) ?? year(in: detail.info?.releaseDate)
         let genres = detail.info?.genre?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -2222,13 +2334,24 @@ final class AppState: ObservableObject {
     }
 
     private func saveMovieGenres() {
-        guard let data = try? JSONEncoder().encode(movieGenres) else { return }
-        try? data.write(to: genresFileURL, options: .atomic)
+        // Encoding a dictionary of a thousand titles and writing it atomically
+        // used to run on the main actor mid-scroll. Snapshot, then write on a
+        // utility task; the in-memory value is already published.
+        let snapshot = movieGenres
+        let file = genresFileURL
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? data.write(to: file, options: .atomic)
+        }
     }
 
     private func saveMovieYears() {
-        guard let data = try? JSONEncoder().encode(movieYears) else { return }
-        try? data.write(to: yearsFileURL, options: .atomic)
+        let snapshot = movieYears
+        let file = yearsFileURL
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? data.write(to: file, options: .atomic)
+        }
     }
 
     // MARK: Parsing
@@ -2265,9 +2388,127 @@ final class AppState: ObservableObject {
         return value
     }
 
-    private func isUncategorized(_ item: CatalogItem) -> Bool {
+    nonisolated static func isUncategorized(_ item: CatalogItem) -> Bool {
         guard let id = item.categoryID else { return true }
         return id.isEmpty || id == "0"
+    }
+
+    // MARK: Detached catalog normalisation
+    //
+    // Listing responses can hold tens of thousands of rows. Building URLs,
+    // scanning release dates and parsing trailers is pure value work; doing it
+    // on the main actor after each fetch resumed was a visible stall when a
+    // section finished loading.
+
+    nonisolated static func normalizedItems(_ channels: [M3UChannel]) -> [CatalogItem] {
+        var result = [CatalogItem]()
+        result.reserveCapacity(channels.count)
+        for channel in channels {
+            result.append(
+                CatalogItem(
+                    id: "m3u:\(channel.id)",
+                    kind: .live,
+                    title: channel.title,
+                    subtitle: nil,
+                    image: channel.logoURL,
+                    categoryID: "m3u:\(channel.group)",
+                    ext: "m3u8",
+                    streamURL: channel.streamURL
+                )
+            )
+        }
+        return result
+    }
+
+    nonisolated static func normalizedItems(_ streams: [LiveStream], baseURL: URL?) -> [CatalogItem] {
+        var result = [CatalogItem]()
+        result.reserveCapacity(streams.count)
+        for stream in streams {
+            result.append(
+                CatalogItem(
+                    id: stream.id,
+                    kind: .live,
+                    title: stream.name,
+                    subtitle: nil,
+                    image: mediaURL(stream.icon, baseURL: baseURL),
+                    categoryID: stream.categoryID,
+                    ext: "m3u8",
+                    epgChannelID: stream.epgChannelID
+                )
+            )
+        }
+        return result
+    }
+
+    nonisolated static func normalizedItems(_ streams: [VODStream], baseURL: URL?) -> [CatalogItem] {
+        var result = [CatalogItem]()
+        result.reserveCapacity(streams.count)
+        for stream in streams {
+            result.append(
+                CatalogItem(
+                    id: stream.id,
+                    kind: .movie,
+                    title: stream.name,
+                    subtitle: stream.rating,
+                    image: mediaURL(stream.icon, baseURL: baseURL),
+                    categoryID: stream.categoryID,
+                    ext: stream.containerExtension,
+                    rating: ratingValue(stream.rating),
+                    year: year(in: stream.name),
+                    addedAt: timestamp(stream.added)
+                )
+            )
+        }
+        return result
+    }
+
+    nonisolated static func normalizedItems(_ list: [SeriesItem], baseURL: URL?) -> [CatalogItem] {
+        var result = [CatalogItem]()
+        result.reserveCapacity(list.count)
+        for series in list {
+            result.append(
+                CatalogItem(
+                    id: series.id,
+                    kind: .series,
+                    title: series.name,
+                    subtitle: series.genre ?? series.rating,
+                    image: mediaURL(series.cover, baseURL: baseURL),
+                    categoryID: series.categoryID,
+                    ext: "mp4",
+                    rating: ratingValue(series.rating),
+                    year: year(in: series.releaseDate),
+                    addedAt: timestamp(series.lastModified),
+                    trailerID: Trailer.videoID(from: series.youtubeTrailer)
+                )
+            )
+        }
+        return result
+    }
+
+    /// Drops empty provider folders and folds category-less rows into one folder.
+    nonisolated static func organizedCategories(
+        _ providerCategories: [Category], items: [CatalogItem]
+    ) -> (categories: [Category], counts: [String: Int]) {
+        var counts: [String: Int] = [:]
+        var uncategorized = 0
+        for item in items {
+            if let id = item.categoryID, !id.isEmpty, id != "0" {
+                counts[id, default: 0] += 1
+            } else {
+                uncategorized += 1
+            }
+        }
+        var seen = Set<String>()
+        var filled = providerCategories.filter { category in
+            guard (counts[category.id] ?? 0) > 0, !seen.contains(category.id) else { return false }
+            seen.insert(category.id)
+            return true
+        }
+        if uncategorized > 0 {
+            counts[Self.uncategorizedID] = uncategorized
+            filled.append(Category(id: Self.uncategorizedID, name: "Uncategorized"))
+        }
+        return (filled, counts)
     }
 
     // MARK: Live browsing
@@ -2277,9 +2518,9 @@ final class AppState: ObservableObject {
     /// "no selection" means every channel rather than nothing.
     func liveChannels() -> [CatalogItem] {
         let selection = String(describing: categorySelection[.live])
-        let hidden = (hiddenCategories[.live] ?? []).sorted().joined(separator: ",")
-        let favorites = LibraryStore.shared.favorites(for: .live).map(\.id).joined(separator: ",")
-        let signature = "\(liveCatalogRevision)|\(favorites)|\(activeSearchQuery)|\(selection)|\(hidden)"
+        // Revision counters keep a cache hit cheap. Sorting and joining the
+        // favorite/hidden lists on every call cost more than the filter itself.
+        let signature = "\(liveCatalogRevision)|\(LibraryStore.shared.favoritesRevision)|\(activeSearchQuery)|\(selection)|\(hiddenCategoriesRevision)"
         if let cached = liveChannelsCache, cached.signature == signature { return cached.channels }
 
         let query = activeSearchQuery
@@ -2296,7 +2537,7 @@ final class AppState: ObservableObject {
                 .filter { isItemVisible($0, in: .live) && matches($0) }
         case .category(let id):
             if id == Self.uncategorizedID {
-                channels = all.filter { isUncategorized($0) && matches($0) }
+                channels = all.filter { Self.isUncategorized($0) && matches($0) }
             } else {
                 channels = all.filter { $0.categoryID == id && matches($0) }
             }
@@ -2325,7 +2566,7 @@ final class AppState: ObservableObject {
                           to: now.addingTimeInterval(1))
 
         func guideChannel(for item: CatalogItem) -> EPGChannel? {
-            guide.channel(epgID: item.epgChannelID, title: item.title)
+            epgChannel(for: item)
         }
 
         let withLiveProgram = channels.first { item in
@@ -2534,6 +2775,11 @@ final class AppState: ObservableObject {
     // MARK: Helpers
 
     func mediaURL(_ raw: String?) -> URL? {
+        Self.mediaURL(raw, baseURL: session?.baseURL)
+    }
+
+    /// Pure form used by the detached catalog normaliser.
+    nonisolated static func mediaURL(_ raw: String?, baseURL: URL?) -> URL? {
         guard var value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
             return nil
         }
@@ -2542,7 +2788,7 @@ final class AppState: ObservableObject {
         value = value.replacingOccurrences(of: "\\/", with: "/")
         guard value.lowercased() != "null", !value.isEmpty else { return nil }
 
-        if value.hasPrefix("//"), let base = session?.baseURL {
+        if value.hasPrefix("//"), let base = baseURL {
             value = "\(base.scheme ?? "http"):\(value)"
         }
 
@@ -2558,7 +2804,7 @@ final class AppState: ObservableObject {
             return url
         }
 
-        guard let base = session?.baseURL else { return nil }
+        guard let base = baseURL else { return nil }
         if value.hasPrefix("/") {
             var comps = URLComponents(url: base, resolvingAgainstBaseURL: false)
             comps?.path = value

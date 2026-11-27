@@ -74,7 +74,9 @@ enum M3USource {
             ?? String(data: data, encoding: .utf16)
             ?? String(decoding: data, as: UTF8.self)
         let label = url.host ?? "M3U Playlist"
-        return try parse(text, baseURL: url, name: label, host: label)
+        // A URL playlist can be tens of thousands of lines; tokenising it on
+        // the caller's actor would freeze the sign-in sheet.
+        return try await parseAsync(text, baseURL: url, name: label, host: label)
     }
 
     /// Parsing a large pasted playlist (10k+ channels) is CPU-bound tokenizing
@@ -96,7 +98,10 @@ enum M3USource {
         name: String? = nil,
         host: String? = nil
     ) throws -> M3UPlaylist {
+        // One EXTINF + URL pair is roughly 100 bytes; preallocating avoids
+        // repeated array growth when a playlist has tens of thousands of rows.
         var channels: [M3UChannel] = []
+        channels.reserveCapacity(text.utf8.count / 100)
         var seenURLs = Set<String>()
         var seenIDs = Set<String>()
         var pendingName: String?
@@ -104,7 +109,7 @@ enum M3USource {
         var pendingGroup: String?
 
         for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = String(rawLine).trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             if line.isEmpty { continue }
 
             if line.hasPrefix("#EXTINF:") {

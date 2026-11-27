@@ -65,9 +65,11 @@ enum Theme {
 
     // MARK: Gradients
 
-    static var accentGradient: LinearGradient {
-        LinearGradient(colors: [accent, accentSoft], startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
+    /// A value type, so one instance can be shared by every progress bar and
+    /// hovered card instead of rebuilding it in each hot body.
+    static let accentGradient = LinearGradient(
+        colors: [accent, accentSoft], startPoint: .topLeading, endPoint: .bottomTrailing
+    )
 
     // MARK: Scales
 

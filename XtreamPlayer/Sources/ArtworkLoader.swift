@@ -76,14 +76,32 @@ actor ArtworkLoader {
     func cachedImage(for url: URL, scope: String) async -> NSImage? {
         let key = ArtworkKey(scope: scope, url: url)
         if let cached = memory.object(forKey: Self.memoryKey(key) as NSString) { return cached }
-        return await Task.detached(priority: .utility, operation: { Self.loadDiskImage(key) }).value
+        guard let disk = await Task.detached(priority: .utility,
+                                             operation: { Self.loadDiskImage(key) }).value else {
+            return nil
+        }
+        // A recycled cell calls `cachedImage` then `image`. Remembering the
+        // decode here prevents the same file being read and decoded twice.
+        remember(disk, for: key)
+        return disk
     }
 
     func image(for url: URL, scope: String) async -> NSImage? {
         let key = ArtworkKey(scope: scope, url: url)
         if let cached = memory.object(forKey: Self.memoryKey(key) as NSString) { return cached }
 
-        if let disk = await Task.detached(priority: .utility, operation: { Self.loadDiskImage(key) }).value {
+        // Check in-flight work before disk so a grid of uncached cells doesn't
+        // queue hundreds of redundant file reads before dedupe kicks in.
+        if let pending = inFlight[key] {
+            if let image = await pending.value?.image {
+                remember(image, for: key)
+                return image
+            }
+            return nil
+        }
+
+        if let disk = await Task.detached(priority: .utility,
+                                          operation: { Self.loadDiskImage(key) }).value {
             remember(disk, for: key)
             return disk
         }
@@ -91,7 +109,6 @@ actor ArtworkLoader {
         if let failure = failedAt[key], Date().timeIntervalSince(failure) < Self.negativeCacheTTL {
             return nil
         }
-        if let pending = inFlight[key] { return await pending.value?.image }
 
         let task = Task<Downloaded?, Never> { [session] in
             await Self.fetch(url, session: session)
@@ -154,6 +171,7 @@ actor ArtworkLoader {
     private func remember(_ image: NSImage, for key: ArtworkKey) {
         let name = Self.memoryKey(key)
         memory.setObject(image, forKey: name as NSString, cost: Self.cost(of: image))
+        if memoryKeys.count > 8_000 { memoryKeys.removeAll() }
         memoryKeys.insert(name)
     }
 
@@ -239,9 +257,14 @@ actor ArtworkLoader {
     private static func loadDiskImage(_ key: ArtworkKey) -> NSImage? {
         let file = diskURL(key)
         guard let data = try? Data(contentsOf: file) else { return nil }
-        // Modification time is the LRU stamp; a disk hit during scrolling marks
-        // the image as freshly used without rewriting its bytes.
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+        // Modification time is the LRU stamp, but rewriting it on every cell
+        // reuse costs a metadata syscall per scrolled row. Refresh at most once
+        // an hour; that is precise enough for cache trimming.
+        let attributes = try? FileManager.default.attributesOfItem(atPath: file.path)
+        if let stamp = attributes?[.modificationDate] as? Date,
+           Date().timeIntervalSince(stamp) > 3600 {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+        }
         return decode(data)
     }
 

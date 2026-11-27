@@ -47,6 +47,10 @@ struct XtreamAPI {
         return comps?.url
     }
 
+    /// Listing responses are 4–11 MB. In Swift 5 mode a nonisolated async
+    /// method called from the main actor still inherits main-actor execution,
+    /// so decoding here would block every view for hundreds of milliseconds.
+    /// Decode on a detached task explicitly; only the network wait stays here.
     func get<T: Decodable>(action: String? = nil, extra: [URLQueryItem] = []) async throws -> T {
         guard let url = endpoint(action: action, extra: extra) else { throw APIError.badURL }
         var request = URLRequest(url: url)
@@ -57,11 +61,16 @@ struct XtreamAPI {
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw APIError.http(http.statusCode)
         }
-        do {
-            return try JSONDecoder().decode(T.self, from: data)
-        } catch {
-            throw APIError.decoding(error.localizedDescription)
-        }
+        return try await Self.decode(T.self, from: data)
+    }
+
+    private static func decode<T: Decodable>(
+        _ type: T.Type, from data: Data
+    ) async throws -> T {
+        try await Task.detached(priority: .utility) {
+            do { return try JSONDecoder().decode(type, from: data) }
+            catch { throw APIError.decoding(error.localizedDescription) }
+        }.value
     }
 
     func account() async throws -> Account {

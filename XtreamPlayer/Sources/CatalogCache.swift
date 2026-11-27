@@ -63,17 +63,19 @@ enum CatalogCache {
     /// explicitly deleted. Signing out keeps the account-scoped files so the
     /// next sign-in restores the grid instead of pulling it again.
     static func clear(account: String? = nil) {
-        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else {
-            return
-        }
-        for file in files where file.lastPathComponent.hasPrefix("catalog-")
-                && file.pathExtension == "json" {
-            if let account {
-                guard let data = try? Data(contentsOf: file),
-                      let snapshot = try? JSONDecoder().decode(CatalogSnapshot.self, from: data),
-                      snapshot.account == account else { continue }
+        // Filenames already carry the account fingerprint. Decoding a 10 MB
+        // snapshot just to read its `account` field stalled sign-out for
+        // seconds, so match the prefix instead.
+        let prefix = account.map { "catalog-\(M3USource.fingerprint($0))-" }
+        Task.detached(priority: .utility) {
+            guard let files = try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: nil
+            ) else { return }
+            for file in files where file.lastPathComponent.hasPrefix("catalog-")
+                    && file.pathExtension == "json" {
+                if let prefix, !file.lastPathComponent.hasPrefix(prefix) { continue }
+                try? FileManager.default.removeItem(at: file)
             }
-            try? FileManager.default.removeItem(at: file)
         }
     }
 }

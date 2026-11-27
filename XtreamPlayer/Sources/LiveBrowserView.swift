@@ -25,6 +25,9 @@ struct LiveBrowserView: View {
     @State private var hostVisible = true
     /// Drives the now-line, progress bars and the rolling guide window.
     @State private var epgNow = Date()
+    /// Keep one timer instance instead of rebuilding the publisher on every
+    /// body evaluation.
+    @State private var clock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     private var channels: [CatalogItem] { state.liveChannels() }
     private var preview: CatalogItem? { state.livePreview }
@@ -72,7 +75,7 @@ struct LiveBrowserView: View {
         }
         .background(Theme.background)
         .task(id: state.epgSourceURLs) { await state.loadEPGIfNeeded() }
-        .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { epgNow = $0 }
+        .onReceive(clock) { epgNow = $0 }
         // A muted preview nobody can see is still a full stream on the wire.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didHideNotification)) { _ in
             hostVisible = false
@@ -127,11 +130,12 @@ struct LiveBrowserView: View {
             RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
                 .fill(Color.black)
 
-            if isStreaming, let preview, let url = previewURL {
-                // Keyed on the channel so a container change (AV ↔ VLC) gets a
-                // fresh engine; same-container changes reuse it via `load`.
+            if isStreaming, let url = previewURL {
+                // Keep the native player alive across channel zaps. Re-keying
+                // this view on `preview.id` destroyed and recreated VLCMediaPlayer
+                // for every channel even though `LivePreviewSurface.load(_:)`
+                // already handles URL changes in place.
                 LivePreviewSurface(url: url, muted: muted, engine: .vlc)
-                    .id(preview.id)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
             } else if state.playerItem != nil {
                 // Full player is on top: releasing the preview frees the single
@@ -359,6 +363,7 @@ struct LiveBrowserView: View {
                             let channel = channels[index]
                             LiveGuideRow(
                                 channel: channel,
+                                epgChannel: state.epgChannel(for: channel),
                                 index: index,
                                 guide: state.epgGuide,
                                 window: guideWindow,
@@ -464,9 +469,7 @@ struct LiveBrowserView: View {
         if let warning = state.epgWarning { return warning }
         guard state.epgGuide != nil else { return "No guide loaded" }
         let updated = "Updated \(guideAge)"
-        guard let preview,
-              let guide = state.epgGuide,
-              guide.channel(epgID: preview.epgChannelID, title: preview.title) != nil else {
+        guard let preview, state.epgChannel(for: preview) != nil else {
             return "\(updated) · preview unmatched"
         }
         return updated
@@ -479,7 +482,7 @@ struct LiveBrowserView: View {
             return "No guide loaded. Add an XMLTV feed in Sources → EPG."
         }
         guard let preview else { return nil }
-        if guide.channel(epgID: preview.epgChannelID, title: preview.title) == nil {
+        if state.epgChannel(for: preview) == nil {
             return "The guide has no channel matching “\(preview.title)”."
         }
         return nil
@@ -509,7 +512,7 @@ struct LiveBrowserView: View {
     private var liveProgram: EPGProgram? {
         guard let preview,
               let guide = state.epgGuide,
-              let channel = guide.channel(epgID: preview.epgChannelID, title: preview.title) else {
+              let channel = state.epgChannel(for: preview) else {
             return nil
         }
         return guide.programs(channelID: channel.id,
@@ -705,6 +708,9 @@ private struct ProgramProgressBar: View {
 
 private struct LiveGuideRow: View {
     let channel: CatalogItem
+    /// Resolved once by `AppState` and reused across redraws: matching a
+    /// provider channel into the guide normalises several name variants.
+    let epgChannel: EPGChannel?
     let index: Int
     let guide: EPGGuide?
     let window: DateInterval
@@ -716,8 +722,7 @@ private struct LiveGuideRow: View {
     @State private var hover = false
 
     private var segments: [GuideSegment] {
-        guard let guide,
-              let epgChannel = guide.channel(epgID: channel.epgChannelID, title: channel.title) else {
+        guard let guide, let epgChannel else {
             return [GuideSegment(id: "\(channel.id)-none",
                                  start: window.start, end: window.end, program: nil)]
         }
@@ -744,11 +749,15 @@ private struct LiveGuideRow: View {
         return result
     }
 
-    private var liveTitle: String? {
+    private func liveTitle(in segments: [GuideSegment]) -> String? {
         segments.compactMap(\.program).first { $0.isLive(at: now) }?.title
     }
 
     var body: some View {
+        // Building the timeline searched and sorted programme arrays; the old
+        // body did it three times per row (segments, live title, accessibility).
+        let rowSegments = segments
+        let liveTitle = liveTitle(in: rowSegments)
         HStack(spacing: 0) {
             channelCell
                 .frame(width: GuideMetrics.channelWidth, height: GuideMetrics.rowHeight)
@@ -756,7 +765,7 @@ private struct LiveGuideRow: View {
 
             GeometryReader { geo in
                 ZStack(alignment: .topLeading) {
-                    ForEach(segments) { segment in
+                    ForEach(rowSegments) { segment in
                         let x = geo.size.width * fraction(segment.start)
                         let width = max(1, geo.size.width * fraction(segment.end) - x)
                         programCell(segment, width: width)
@@ -779,7 +788,7 @@ private struct LiveGuideRow: View {
             withAnimation(.easeOut(duration: 0.12)) { hover = hovering }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel)
+        .accessibilityLabel(accessibilityLabel(liveTitle: liveTitle))
     }
 
     private var channelCell: some View {
@@ -911,7 +920,7 @@ private struct LiveGuideRow: View {
                      start: start, end: end, program: nil)
     }
 
-    private var accessibilityLabel: String {
+    private func accessibilityLabel(liveTitle: String?) -> String {
         var parts = ["Channel \(index + 1)", channel.title]
         if let liveTitle {
             parts.append("now \(liveTitle)")
