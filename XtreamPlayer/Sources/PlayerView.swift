@@ -1,6 +1,7 @@
 import SwiftUI
 import AVKit
 import Combine
+import UniformTypeIdentifiers
 
 struct PlayerView: View {
     let item: PlayerItem
@@ -13,6 +14,8 @@ struct PlayerView: View {
     @State private var showInfo = false
     @State private var showEpisodes = false
     @State private var showCollection = false
+    @State private var showSubtitles = false
+    @State private var showSubtitleImporter = false
     @State private var series: SeriesDetail?
     /// Flattened once when the detail response arrives. The player body is
     /// re-evaluated at the engine's tick rate, so re-sorting every season there
@@ -51,6 +54,9 @@ struct PlayerView: View {
     @State private var mouseMonitor: Any?
     @State private var volumeHUDVisible = false
     @State private var volumeHUDTask: Task<Void, Never>?
+    /// Keyboard sync nudges need visible feedback when the menu is closed.
+    @State private var subtitleDelayHUDVisible = false
+    @State private var subtitleDelayHUDTask: Task<Void, Never>?
     /// AirPlay runs in a separate AVFoundation session so this player can stay
     /// on VLCKit — required for the 4K HEVC live tier.
     @State private var showAirPlay = false
@@ -114,6 +120,11 @@ struct PlayerView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
 
+            if subtitleDelayHUDVisible {
+                subtitleDelayHUD
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
+
             if showInfo {
                 infoOverlay
             }
@@ -134,6 +145,7 @@ struct PlayerView: View {
             model.stop()
             stopChromeTracking()
             volumeHUDTask?.cancel()
+            subtitleDelayHUDTask?.cancel()
         }
         .onChange(of: model.didFinish) { _, finished in
             guard finished, !upNextDismissed else { return }
@@ -153,8 +165,32 @@ struct PlayerView: View {
         }) {
             AirPlayCastView(url: item.url, title: item.title)
         }
+        .fileImporter(
+            isPresented: $showSubtitleImporter,
+            allowedContentTypes: subtitleContentTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                _ = model.importSubtitle(from: url)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            guard let provider = providers.first else { return false }
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let dropped: URL?
+                if let data = item as? Data {
+                    dropped = URL(dataRepresentation: data, relativeTo: nil)
+                } else {
+                    dropped = item as? URL
+                }
+                guard let dropped else { return }
+                DispatchQueue.main.async { _ = model.importSubtitle(from: dropped) }
+            }
+            return true
+        }
         .animation(.easeInOut(duration: 0.2), value: showEpisodes)
         .animation(.easeInOut(duration: 0.2), value: showCollection)
+        .animation(.easeInOut(duration: 0.2), value: showSubtitles)
         .animation(.easeInOut(duration: 0.2), value: showChannels)
         .animation(.easeInOut(duration: 0.16), value: showInfo)
         .animation(.easeInOut(duration: 0.22), value: shouldOfferUpNext)
@@ -193,7 +229,7 @@ struct PlayerView: View {
         model.error == nil
             && model.isPlaying
             && !pointerInChrome
-            && !showInfo && !showEpisodes && !showCollection
+            && !showInfo && !showEpisodes && !showCollection && !showSubtitles
     }
 
     private func startChromeTracking() {
@@ -280,6 +316,14 @@ struct PlayerView: View {
             return true
         }
 
+        // Subtitle sync by character, so it works on non-US keyboard layouts.
+        if let character = event.characters?.first, character == "[" || character == "]" {
+            guard !showSubtitles else { return false }
+            model.adjustSubtitleDelay(by: character == "[" ? -0.25 : 0.25)
+            flashSubtitleDelayHUD()
+            return true
+        }
+
         switch code {
         case 49: // Space
             model.togglePlayPause()
@@ -349,6 +393,32 @@ struct PlayerView: View {
             savedVolume = model.volume
             withAnimation(.easeOut(duration: 0.2)) { volumeHUDVisible = false }
         }
+    }
+
+    private func flashSubtitleDelayHUD() {
+        subtitleDelayHUDTask?.cancel()
+        withAnimation(.easeOut(duration: 0.12)) { subtitleDelayHUDVisible = true }
+        subtitleDelayHUDTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { subtitleDelayHUDVisible = false }
+        }
+    }
+
+    private var subtitleDelayHUD: some View {
+        HStack(spacing: Theme.Space.sm) {
+            Image(systemName: "captions.bubble")
+                .font(.system(size: Theme.TextSize.meta, weight: .semibold))
+                .foregroundStyle(.white)
+            Text("Subtitles \(subtitleDelayLabel)")
+                .font(.system(size: Theme.TextSize.body, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Theme.textHover)
+        }
+        .padding(.horizontal, Theme.Space.xl)
+        .padding(.vertical, Theme.Space.lg)
+        .background(.black.opacity(0.78), in: Capsule())
+        .overlay(Capsule().stroke(Theme.overlayStrong))
+        .themeShadow(.card)
     }
 
     private var volumeSymbol: String {
@@ -710,6 +780,35 @@ struct PlayerView: View {
                                  arrowEdge: .bottom) {
                             collectionPanel
                                 .frame(width: 380, height: 520)
+                                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)
+                                        .stroke(Theme.overlayStrong)
+                                )
+                        }
+                    }
+
+                    if model.engine == .vlc {
+                        Button {
+                            showSubtitles.toggle()
+                        } label: {
+                            Image(systemName: model.selectedSubtitleTrackID == nil
+                                  && model.externalSubtitleName == nil
+                                  ? "captions.bubble" : "captions.bubble.fill")
+                                .font(.system(size: Theme.TextSize.control, weight: .semibold))
+                                .foregroundStyle(Theme.textHover)
+                                .frame(width: 26, height: 26)
+                                .background(.white.opacity(showSubtitles ? 0.28 : 0.14), in: Circle())
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Subtitles and timing")
+                        .accessibilityLabel(showSubtitles ? "Hide subtitles" : "Show subtitles")
+                        .popover(isPresented: $showSubtitles,
+                                 attachmentAnchor: .point(.top),
+                                 arrowEdge: .bottom) {
+                            subtitlePanel
+                                .frame(width: 340)
                                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)
@@ -1266,6 +1365,179 @@ struct PlayerView: View {
             .themeShadow(.modal)
         }
         .transition(.opacity)
+    }
+
+    // MARK: Subtitles
+
+    private var subtitleContentTypes: [UTType] {
+        ["srt", "vtt", "ass", "ssa", "sub"].compactMap { UTType(filenameExtension: $0) }
+    }
+
+    private var subtitleDelayLabel: String {
+        let value = model.subtitleDelay
+        return String(format: "%@%.2fs", value >= 0 ? "+" : "-", abs(value))
+    }
+
+    @ViewBuilder
+    private var subtitlePanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                    Text("Subtitles")
+                        .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text(model.externalSubtitleName ?? item.title)
+                        .font(.system(size: Theme.TextSize.meta))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button { showSubtitles = false } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: Theme.TextSize.meta, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .frame(width: 22, height: 22)
+                        .background(Theme.overlayStrong, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled(true)
+            }
+            .padding(Theme.Space.xxl)
+
+            Divider().overlay(.white.opacity(0.1))
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Space.md) {
+                    subtitleSectionLabel("Tracks")
+
+                    if model.subtitleTracks.isEmpty {
+                        Text("No subtitle tracks found in this stream.")
+                            .font(.system(size: Theme.TextSize.meta))
+                            .foregroundStyle(.white.opacity(0.5))
+                    } else {
+                        ForEach(model.subtitleTracks) { track in
+                            subtitleTrackRow(track)
+                        }
+                    }
+                    subtitleOffRow
+
+                    Divider().overlay(.white.opacity(0.1))
+
+                    subtitleSectionLabel("Timing")
+                    HStack(spacing: Theme.Space.sm) {
+                        subtitleStepButton("minus", help: "Show captions earlier") {
+                            model.adjustSubtitleDelay(by: -0.25)
+                        }
+                        Text(subtitleDelayLabel)
+                            .font(.system(size: Theme.TextSize.body, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white)
+                            .frame(minWidth: 68)
+                        subtitleStepButton("plus", help: "Show captions later") {
+                            model.adjustSubtitleDelay(by: 0.25)
+                        }
+                        Spacer()
+                        Button("Reset") { model.resetSubtitleDelay() }
+                            .font(.system(size: Theme.TextSize.meta, weight: .semibold))
+                            .foregroundStyle(Theme.accentSoft)
+                            .buttonStyle(.plain)
+                    }
+                    Text("Positive delay holds captions longer. Shortcuts: [ and ].")
+                        .font(.system(size: Theme.TextSize.caption))
+                        .foregroundStyle(.white.opacity(0.4))
+
+                    Divider().overlay(.white.opacity(0.1))
+
+                    subtitleSectionLabel("External subtitles")
+                    Button {
+                        showSubtitleImporter = true
+                    } label: {
+                        HStack(spacing: Theme.Space.sm) {
+                            Image(systemName: "folder")
+                                .font(.system(size: Theme.TextSize.meta, weight: .semibold))
+                            Text("Choose .srt or .vtt file…")
+                                .font(.system(size: Theme.TextSize.row, weight: .medium))
+                        }
+                        .foregroundStyle(Theme.textHover)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Text("Or drop a subtitle file onto the player. Imported captions apply to this stream only.")
+                        .font(.system(size: Theme.TextSize.caption))
+                        .foregroundStyle(.white.opacity(0.4))
+
+                    if let message = model.subtitleError {
+                        Text(message)
+                            .font(.system(size: Theme.TextSize.caption))
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .padding(.horizontal, Theme.Space.xxl)
+                .padding(.vertical, Theme.Space.md)
+            }
+            .frame(maxHeight: 420)
+        }
+        .background(Theme.background.opacity(0.96))
+    }
+
+    private func subtitleSectionLabel(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.system(size: Theme.TextSize.captionPlus, weight: .bold))
+            .tracking(0.6)
+            .foregroundStyle(.white.opacity(0.45))
+    }
+
+    private func subtitleStepButton(
+        _ symbol: String,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: Theme.TextSize.meta, weight: .bold))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 26, height: 26)
+                .background(Theme.overlayStrong, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private func subtitleTrackRow(_ track: SubtitleTrack) -> some View {
+        let selected = model.selectedSubtitleTrackID == track.id
+        return Button { model.selectSubtitleTrack(track.id) } label: {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(selected ? Theme.accent : .white.opacity(0.35))
+                Text(track.name)
+                    .font(.system(size: Theme.TextSize.row, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? .white : Theme.textHover)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var subtitleOffRow: some View {
+        let selected = model.selectedSubtitleTrackID == nil
+        return Button { model.selectSubtitleTrack(nil) } label: {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(selected ? Theme.accent : .white.opacity(0.35))
+                Text("Off")
+                    .font(.system(size: Theme.TextSize.row, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? .white : Theme.textHover)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: Collection movies

@@ -36,6 +36,14 @@ enum PlayerEnginePicker {
     static func mainPlayerEngine(for url: URL) -> PlaybackEngine { .vlc }
 }
 
+/// A subtitle track exposed by libVLC. `id` is the value libVLC expects in
+/// `currentVideoSubTitleIndex`, not the track's position in the list.
+struct SubtitleTrack: Identifiable, Hashable {
+    /// libVLC's track index type is Int32.
+    let id: Int32
+    let name: String
+}
+
 /// One playback session, backed by either AVPlayer or VLCMediaPlayer.
 final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     let engine: PlaybackEngine
@@ -52,6 +60,18 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// Set once the stream reaches its natural end, so the player can offer the
     /// next episode. Not set by an explicit `stop()`.
     @Published var didFinish: Bool = false
+
+    // MARK: Subtitles
+
+    /// Tracks libVLC found in the current media. Empty until the demuxer has
+    /// parsed the stream, and again after `load(url:)` swaps the stream.
+    @Published private(set) var subtitleTracks: [SubtitleTrack] = []
+    @Published private(set) var selectedSubtitleTrackID: Int32? = nil
+    /// Seconds. libVLC stores the offset in microseconds; positive values show
+    /// captions later, which is what viewers normally need to fix A/V sync.
+    @Published private(set) var subtitleDelay: Double = 0
+    @Published private(set) var externalSubtitleName: String? = nil
+    @Published var subtitleError: String? = nil
 
     var onProgress: ((Double, Double) -> Void)?
 
@@ -70,6 +90,21 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private var lastPosition: Double = 0
     private var lastDuration: Double = 0
     private var stopped = false
+
+    /// libVLC only accepts an input slave once a media item exists. Imports made
+    /// before playback starts (or before a stream switch) wait here.
+    private var pendingSubtitleURL: URL?
+    /// Track lists are populated asynchronously. Poll briefly after playback
+    /// starts instead of assuming they are ready on the first state callback.
+    private var trackRefreshAttempts = 0
+    private var lastTrackRefresh = Date.distantPast
+    /// Guards the deferred "slave attached" refresh against a stream switch
+    /// (Up Next, collection autoplay, live channel) happening in the meantime.
+    private var subtitleGeneration = 0
+    /// Imported files are copied into our temp directory so security-scoped
+    /// URLs from the file importer and drag-and-drop stay readable without
+    /// keeping Finder scopes open. Removed when this player goes away.
+    private var importedSubtitleURLs: [URL] = []
 
     init(url: URL, startAt: Double?, preferredEngine: PlaybackEngine? = nil) {
         self.url = url
@@ -186,6 +221,11 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 // The audio output may only exist once playback starts.
                 self.applyVolume()
                 self.applyVLCResumeIfNeeded()
+                self.refreshSubtitleTracks()
+                if let pending = self.pendingSubtitleURL {
+                    self.pendingSubtitleURL = nil
+                    self.attachSubtitle(at: pending)
+                }
             case .paused, .stopped, .ended:
                 self.isPlaying = false
                 if player.state == .ended {
@@ -217,6 +257,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             }
             self.isPlaying = player.isPlaying
             self.applyVLCResumeIfNeeded()
+            self.pollSubtitleTracksIfNeeded()
         }
     }
 
@@ -243,6 +284,137 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             toleranceBefore: .zero,
             toleranceAfter: .zero
         )
+    }
+
+    // MARK: Subtitles
+
+    /// Track IDs come from libVLC itself; the array position is only used for
+    /// naming. The fake "Disable" entry (id -1) is replaced by our own Off row.
+    func refreshSubtitleTracks() {
+        guard let player = vlcPlayer else { return }
+        let names = player.videoSubTitlesNames
+        let ids = player.videoSubTitlesIndexes
+        var tracks: [SubtitleTrack] = []
+        for index in 0..<min(names.count, ids.count) {
+            let id: Int32
+            if let number = ids[index] as? NSNumber {
+                id = number.int32Value
+            } else if let text = ids[index] as? String, let parsed = Int32(text) {
+                id = parsed
+            } else {
+                continue
+            }
+            guard id >= 0 else { continue }
+            let rawName = "\(names[index])".trimmingCharacters(in: .whitespacesAndNewlines)
+            tracks.append(SubtitleTrack(id: id, name: rawName.isEmpty ? "Track \(index)" : rawName))
+        }
+        if tracks != subtitleTracks { subtitleTracks = tracks }
+        if let selected = selectedSubtitleTrackID,
+           !tracks.contains(where: { $0.id == selected }) {
+            selectedSubtitleTrackID = nil
+        }
+    }
+
+    /// libVLC fills the track list asynchronously. Poll briefly after playback
+    /// starts, then stop — a stream with no text tracks shouldn't be polled for
+    /// the whole session.
+    private func pollSubtitleTracksIfNeeded() {
+        guard vlcPlayer != nil, subtitleTracks.isEmpty else { return }
+        guard trackRefreshAttempts < 40 else { return }
+        guard Date().timeIntervalSince(lastTrackRefresh) >= 0.5 else { return }
+        lastTrackRefresh = Date()
+        trackRefreshAttempts += 1
+        refreshSubtitleTracks()
+    }
+
+    func selectSubtitleTrack(_ id: Int32?) {
+        selectedSubtitleTrackID = id
+        vlcPlayer?.currentVideoSubTitleIndex = id ?? -1
+    }
+
+    /// libVLC's offset is in microseconds; positive shows captions later.
+    func setSubtitleDelay(_ seconds: Double) {
+        let clamped = min(max(seconds, -30), 30)
+        subtitleDelay = clamped
+        vlcPlayer?.currentVideoSubTitleDelay = Int(clamped * 1_000_000)
+    }
+
+    func adjustSubtitleDelay(by delta: Double) { setSubtitleDelay(subtitleDelay + delta) }
+    func resetSubtitleDelay() { setSubtitleDelay(0) }
+
+    /// Copies an imported file into our temp directory so security-scoped URLs
+    /// from the file panel or Finder stay readable without holding scopes open.
+    @discardableResult
+    func importSubtitle(from url: URL) -> Bool {
+        subtitleError = nil
+        let ext = url.pathExtension.lowercased()
+        guard ["srt", "vtt", "ass", "ssa", "sub"].contains(ext) else {
+            subtitleError = "Choose an .srt or .vtt subtitle file."
+            return false
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let local = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xtream-subtitle-\(UUID().uuidString).\(ext)")
+        do {
+            try FileManager.default.copyItem(at: url, to: local)
+        } catch {
+            subtitleError = "Couldn't read that subtitle file."
+            return false
+        }
+        guard attachSubtitle(at: local) else {
+            try? FileManager.default.removeItem(at: local)
+            return false
+        }
+        importedSubtitleURLs.append(local)
+        externalSubtitleName = url.lastPathComponent
+        return true
+    }
+
+    /// libVLC only accepts an input slave once a media item exists. Returns
+    /// false only for a real load failure; a missing media item is queued.
+    @discardableResult
+    private func attachSubtitle(at url: URL) -> Bool {
+        guard let player = vlcPlayer, player.media != nil else {
+            pendingSubtitleURL = url
+            return true
+        }
+        let status = player.addPlaybackSlave(url, type: .subtitle, enforce: true)
+        guard status == 0 else {
+            subtitleError = "VLC couldn't load that subtitle file."
+            return false
+        }
+        trackRefreshAttempts = 0
+        lastTrackRefresh = .distantPast
+        let generation = subtitleGeneration
+        // The slave shows up as a new track after the demuxer catches up. Adopt
+        // libVLC's selection so the checkmark matches what's on screen, and
+        // reapply the viewer's sync offset (adding a slave can reset it).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, let player = self.vlcPlayer else { return }
+            guard self.subtitleGeneration == generation else { return }
+            player.currentVideoSubTitleDelay = Int(self.subtitleDelay * 1_000_000)
+            self.refreshSubtitleTracks()
+            let current = player.currentVideoSubTitleIndex
+            if current >= 0, self.subtitleTracks.contains(where: { $0.id == current }) {
+                self.selectedSubtitleTrackID = current
+            }
+        }
+        return true
+    }
+
+    private func clearSubtitleState() {
+        pendingSubtitleURL = nil
+        subtitleTracks = []
+        selectedSubtitleTrackID = nil
+        subtitleDelay = 0
+        externalSubtitleName = nil
+        subtitleError = nil
+        trackRefreshAttempts = 0
+        lastTrackRefresh = .distantPast
+        subtitleGeneration += 1
+        importedSubtitleURLs.forEach { try? FileManager.default.removeItem(at: $0) }
+        importedSubtitleURLs.removeAll()
     }
 
     // MARK: Transport
@@ -272,6 +444,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         stopped = true
         progressTimer?.invalidate()
         progressTimer = nil
+        clearSubtitleState()
 
         switch engine {
         case .av:
@@ -306,6 +479,9 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         didFinish = false
         pendingResume = nil
         resumeAttempts = 0
+        // A subtitle belongs to the stream it was imported for. Channel
+        // switches reuse this model, so never carry tracks or offsets over.
+        clearSubtitleState()
         position = 0
         duration = 0
         lastPosition = 0
@@ -445,6 +621,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         avPlayer?.pause()
         vlcPlayer?.stop()
         vlcPlayer?.drawable = nil
+        importedSubtitleURLs.forEach { try? FileManager.default.removeItem(at: $0) }
     }
 }
 
