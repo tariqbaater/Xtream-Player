@@ -388,9 +388,11 @@ struct PlayerView: View {
 
             VStack(alignment: .leading, spacing: Theme.Space.hairline) {
                 Text(item.title)
-                    .font(.system(size: Theme.TextSize.controlPlus, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.title, weight: .bold))
                     .foregroundStyle(.white)
+                    .textCase(.uppercase)
                     .lineLimit(1)
+                    .accessibilityLabel(item.title)
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.system(size: Theme.TextSize.meta))
