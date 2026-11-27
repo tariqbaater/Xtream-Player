@@ -959,7 +959,9 @@ struct PlayerView: View {
                 season: nil,
                 episodeNum: nil,
                 position: 0,
-                duration: 1
+                duration: 1,
+                collectionID: item.collectionID,
+                collectionTitle: item.collectionTitle
             )
         }
         guard let next = nextEpisode else { return nil }
@@ -1608,6 +1610,8 @@ struct PlayerView: View {
             episodeNum: item.episodeNum,
             position: position,
             duration: duration,
+            collectionID: item.collectionID,
+            collectionTitle: item.collectionTitle,
             next: nextUpEntry
         )
     }

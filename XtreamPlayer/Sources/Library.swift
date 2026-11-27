@@ -45,6 +45,10 @@ struct ResumeEntry: Codable, Identifiable, Hashable {
     var position: Double
     var duration: Double
     var updated: Date
+    /// TMDb collection this movie was playing as part of. Older rows decode
+    /// these as nil and are recovered from the TMDb cache when resumed.
+    var collectionID: String?
+    var collectionTitle: String?
 
     var progress: Double {
         guard duration > 1 else { return 0 }
@@ -80,7 +84,9 @@ struct ResumeEntry: Codable, Identifiable, Hashable {
         episodeNum: Int?,
         position: Double,
         duration: Double,
-        updated: Date = Date()
+        updated: Date = Date(),
+        collectionID: String? = nil,
+        collectionTitle: String? = nil
     ) {
         self.id = Self.key(kind: kind, itemID: itemID)
         self.kind = kind
@@ -95,6 +101,8 @@ struct ResumeEntry: Codable, Identifiable, Hashable {
         self.position = position
         self.duration = duration
         self.updated = updated
+        self.collectionID = collectionID
+        self.collectionTitle = collectionTitle
     }
 
     var catalogItem: CatalogItem {
@@ -263,6 +271,27 @@ final class LibraryStore: ObservableObject {
         resume.first { $0.kind == kind && $0.itemID == itemID }
     }
 
+    /// Backfill collection identity recovered from the TMDb cache, so the next
+    /// resume of an older row starts in the collection without another lookup.
+    func updateResumeCollection(
+        kind: CatalogItem.Kind,
+        itemID: String,
+        collectionID: String,
+        collectionTitle: String?
+    ) {
+        guard let index = resume.firstIndex(where: { $0.kind == kind && $0.itemID == itemID }) else {
+            return
+        }
+        let existing = resume[index]
+        guard existing.collectionID != collectionID || existing.collectionTitle != collectionTitle else {
+            return
+        }
+        resume[index].collectionID = collectionID
+        resume[index].collectionTitle = collectionTitle
+        resumeBySection.removeAll()
+        scheduleSave()
+    }
+
     func resumeEntries(for section: AppState.Section) -> [ResumeEntry] {
         if let cached = resumeBySection[section] { return cached }
         let result = resume
@@ -284,6 +313,8 @@ final class LibraryStore: ObservableObject {
         episodeNum: Int?,
         position: Double,
         duration: Double,
+        collectionID: String? = nil,
+        collectionTitle: String? = nil,
         /// When an episode or collection movie finishes, its resume slot is
         /// replaced by this entry so the shelf still knows what comes next.
         next: ResumeEntry? = nil
@@ -318,7 +349,9 @@ final class LibraryStore: ObservableObject {
                         season: existing.season,
                         episodeNum: existing.episodeNum,
                         position: existing.position,
-                        duration: existing.duration
+                        duration: existing.duration,
+                        collectionID: next.collectionID ?? existing.collectionID,
+                        collectionTitle: next.collectionTitle ?? existing.collectionTitle
                     )
                 } ?? next
                 resume.removeAll { $0.id == next.id }
@@ -344,7 +377,9 @@ final class LibraryStore: ObservableObject {
             season: season,
             episodeNum: episodeNum,
             position: position,
-            duration: duration
+            duration: duration,
+            collectionID: collectionID,
+            collectionTitle: collectionTitle
         )
         var updated = resume
         if let index = updated.firstIndex(where: { $0.id == key }) {

@@ -3194,23 +3194,70 @@ final class AppState: ObservableObject {
         )
     }
 
-    private func playResume(_ entry: ResumeEntry) {
-        guard let api = session?.api else { return }
-        let kind: XtreamAPI.StreamKind = entry.kind == .series ? .series : .movie
-        guard let url = api.streamURL(kind, id: entry.itemID, ext: entry.ext) else { return }
-        playerItem = PlayerItem(
+    /// Older resume rows have no collection fields. Recover them from the TMDb
+    /// cache so Continue Watching still opens the sequel picker and autoplay.
+    private func resolvedResumeEntry(_ entry: ResumeEntry) -> ResumeEntry {
+        guard entry.kind == .movie, entry.collectionID == nil else { return entry }
+        guard let context = collectionContext(forResumeItemID: entry.itemID) else { return entry }
+        var resolved = entry
+        resolved.collectionID = context.id
+        resolved.collectionTitle = context.title
+        LibraryStore.shared.updateResumeCollection(
             kind: entry.kind,
             itemID: entry.itemID,
-            title: entry.title,
-            subtitle: entry.subtitle,
+            collectionID: context.id,
+            collectionTitle: context.title
+        )
+        return resolved
+    }
+
+    private func collectionContext(forResumeItemID itemID: String) -> (id: String, title: String?)? {
+        func title(for id: Int) -> String? {
+            tmdbCache.collections[String(id)]?.details.name
+                ?? collections.first { $0.id == String(id) }?.name
+        }
+
+        let key = "\(catalogAccount)|movie|\(itemID)"
+        if let id = tmdbCache.movies[key]?.collectionID {
+            return (String(id), title(for: id))
+        }
+        // Account-agnostic keys from earlier cache versions. Prefer a record
+        // for this account; provider ids can overlap across sources.
+        if let id = tmdbCache.movies.values.first(where: {
+            $0.movieID == itemID && $0.account == catalogAccount
+        })?.collectionID {
+            return (String(id), title(for: id))
+        }
+        if let id = tmdbCache.movies.values.first(where: { $0.movieID == itemID })?.collectionID {
+            return (String(id), title(for: id))
+        }
+        // Last resort when the cache was cleared but Collections is still open.
+        if let pair = collectionMovies.first(where: { $0.value.contains { $0.id == itemID } }) {
+            return (pair.key, collections.first { $0.id == pair.key }?.name)
+        }
+        return nil
+    }
+
+    private func playResume(_ entry: ResumeEntry) {
+        guard let api = session?.api else { return }
+        let resolved = resolvedResumeEntry(entry)
+        let kind: XtreamAPI.StreamKind = resolved.kind == .series ? .series : .movie
+        guard let url = api.streamURL(kind, id: resolved.itemID, ext: resolved.ext) else { return }
+        playerItem = PlayerItem(
+            kind: resolved.kind,
+            itemID: resolved.itemID,
+            title: resolved.title,
+            subtitle: resolved.kind == .series ? resolved.subtitle : resolved.playerSubtitle,
             url: url,
-            artwork: entry.image.flatMap(URL.init(string:)),
-            ext: entry.ext,
-            seriesID: entry.seriesID,
-            seriesTitle: entry.playerSubtitle,
-            season: entry.season,
-            episodeNum: entry.episodeNum,
-            startAt: entry.position
+            artwork: resolved.image.flatMap(URL.init(string:)),
+            ext: resolved.ext,
+            seriesID: resolved.seriesID,
+            seriesTitle: resolved.playerSubtitle,
+            season: resolved.season,
+            episodeNum: resolved.episodeNum,
+            startAt: resolved.position,
+            collectionID: resolved.collectionID,
+            collectionTitle: resolved.collectionTitle
         )
     }
 
@@ -3240,7 +3287,10 @@ final class AppState: ObservableObject {
     /// Provider movies in this TMDb collection, already ordered by release year.
     /// Used both by the browser's Play All button and by the player's sequel list.
     func collectionQueue(for id: String) -> [CatalogItem] {
-        collectionMovies[id] ?? []
+        if collectionMovies[id] == nil, !tmdbCache.movies.isEmpty {
+            rebuildCollections()
+        }
+        return collectionMovies[id] ?? []
     }
 
     func playCollection(_ id: String) {
@@ -3275,7 +3325,11 @@ final class AppState: ObservableObject {
 
     private func play(_ kind: CatalogItem.Kind, item: CatalogItem, subtitle: String?) {
         guard let url = streamURL(for: item) else { return }
-        let resume = LibraryStore.shared.resumeEntry(kind: item.kind, itemID: item.id)
+        if kind == .movie,
+           let resume = LibraryStore.shared.resumeEntry(kind: item.kind, itemID: item.id) {
+            playResume(resume)
+            return
+        }
         playerItem = PlayerItem(
             kind: item.kind,
             itemID: item.id,
@@ -3288,7 +3342,7 @@ final class AppState: ObservableObject {
             seriesTitle: nil,
             season: nil,
             episodeNum: nil,
-            startAt: resume?.position ?? item.startAt
+            startAt: item.startAt
         )
     }
 
