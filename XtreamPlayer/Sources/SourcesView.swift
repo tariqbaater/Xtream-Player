@@ -1,25 +1,34 @@
 import SwiftUI
 
-/// The saved-source list and EPG feed editor. Selecting a name reconnects
-/// instantly; adding, renaming and removing are all available here without
-/// signing out, and the EPG tab merges one or more XMLTV feeds.
+enum SourcesTab: String, CaseIterable, Identifiable {
+    case sources = "Sources"
+    case epg = "EPG"
+    case tmdb = "TMDb"
+
+    var id: String { rawValue }
+}
+
+/// The saved-source list, EPG feed editor and optional TMDb key. Selecting a
+/// name reconnects instantly; adding, renaming and removing are all available
+/// here without signing out.
 struct SourcesView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
 
-    private enum Tab: String, CaseIterable, Identifiable {
-        case sources = "Sources"
-        case epg = "EPG"
-
-        var id: String { rawValue }
-    }
-
-    @State private var tab: Tab = .sources
+    @State private var tab: SourcesTab
     @State private var showingAddSheet = false
     @State private var showingAddFeedSheet = false
     @State private var renameTarget: SavedSource?
     @State private var renameText = ""
     @State private var removeTarget: SavedSource?
+    @State private var tmdbKeyDraft = ""
+    @State private var tmdbStatus: String?
+    @State private var tmdbStatusIsError = false
+    @State private var tmdbBusy = false
+
+    init(initialTab: SourcesTab = .sources) {
+        _tab = State(initialValue: initialTab)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -36,6 +45,10 @@ struct SourcesView: View {
                 epgContent
                 Divider().overlay(Theme.stroke)
                 epgFooter
+            case .tmdb:
+                tmdbContent
+                Divider().overlay(Theme.stroke)
+                tmdbFooter
             }
         }
         .frame(width: 480, height: 540)
@@ -78,11 +91,15 @@ struct SourcesView: View {
         } message: {
             Text(removeMessage)
         }
+        .onAppear { tmdbKeyDraft = state.tmdbCredential?.value ?? "" }
+        .onChange(of: state.tmdbCredential?.value) { _, newValue in
+            tmdbKeyDraft = newValue ?? ""
+        }
     }
 
     private var tabPicker: some View {
         Picker("Manage", selection: $tab) {
-            ForEach(Tab.allCases) { tab in
+            ForEach(SourcesTab.allCases) { tab in
                 Text(tab.rawValue).tag(tab)
             }
         }
@@ -165,6 +182,117 @@ struct SourcesView: View {
         }
         .padding(.horizontal, Theme.Space.xxxl)
         .padding(.vertical, Theme.Space.xl)
+    }
+
+    private var tmdbContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Space.lgPlus) {
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    Text("TMDb API key")
+                        .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                        .foregroundStyle(Theme.textTertiary)
+                    SecureField("API read access token or legacy API key", text: $tmdbKeyDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: Theme.TextSize.control, design: .monospaced))
+                        .disableAutocorrection(true)
+                        .accessibilityLabel("TMDb API key")
+                        .onSubmit(saveTMDbKey)
+                }
+
+                Text("Add a key only if you want the Movies → Collections section. It is used to find movie sequels, trilogies and franchises. The key is stored in the Keychain and is never written to a settings file.")
+                    .font(.system(size: Theme.TextSize.metaPlus))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let tmdbStatus {
+                    Text(tmdbStatus)
+                        .font(.system(size: Theme.TextSize.meta))
+                        .foregroundStyle(tmdbStatusIsError ? Theme.danger : Theme.success)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(Theme.Space.xxl)
+        }
+    }
+
+    private var tmdbFooter: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                Text(state.hasTMDbKey ? "TMDb enabled" : "TMDb disabled")
+                    .font(.system(size: Theme.TextSize.metaPlus))
+                    .foregroundStyle(state.hasTMDbKey ? Theme.success : Theme.textTertiary)
+                Text(state.hasTMDbKey
+                     ? "Stored in Keychain · not shown here"
+                     : "Collections are hidden until a key is saved")
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if state.hasTMDbKey {
+                Button("Remove") { removeTMDbKey() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: Theme.TextSize.row, weight: .semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.trailing, Theme.Space.md)
+                    .disabled(tmdbBusy)
+                    .opacity(tmdbBusy ? 0.45 : 1)
+            }
+            Button { saveTMDbKey() } label: {
+                HStack(spacing: Theme.Space.xsPlus) {
+                    if tmdbBusy { ProgressView().controlSize(.small) }
+                    Text(tmdbBusy ? "Checking…" : "Save Key")
+                        .font(.system(size: Theme.TextSize.row, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, Theme.Space.lgPlus)
+                .padding(.vertical, Theme.Space.sm)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                        .fill(Theme.accentGradient)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(tmdbBusy || tmdbKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .opacity(tmdbBusy || tmdbKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
+        }
+        .padding(.horizontal, Theme.Space.xxxl)
+        .padding(.vertical, Theme.Space.xl)
+    }
+
+    private func saveTMDbKey() {
+        let key = tmdbKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, !tmdbBusy else { return }
+        tmdbBusy = true
+        tmdbStatus = nil
+        Task {
+            do {
+                try await state.saveTMDbAPIKey(key)
+                await MainActor.run {
+                    tmdbStatus = "Key saved. Movie Collections is available in the Movies sidebar."
+                    tmdbStatusIsError = false
+                    tmdbBusy = false
+                }
+            } catch {
+                await MainActor.run {
+                    tmdbStatus = error.localizedDescription
+                    tmdbStatusIsError = true
+                    tmdbBusy = false
+                }
+            }
+        }
+    }
+
+    private func removeTMDbKey() {
+        guard state.removeTMDbAPIKey() else {
+            tmdbStatus = "The key could not be removed from the Keychain. Try again."
+            tmdbStatusIsError = true
+            return
+        }
+        tmdbKeyDraft = ""
+        tmdbStatus = "Key removed from the Keychain."
+        tmdbStatusIsError = false
     }
 
     private func epgFeedRow(index: Int, url: String) -> some View {
@@ -275,7 +403,9 @@ struct SourcesView: View {
                     .foregroundStyle(Theme.textPrimary)
                 Text(tab == .sources
                      ? "Click a name to switch without signing out"
-                     : "Configure XMLTV guide feeds")
+                     : tab == .epg
+                        ? "Configure XMLTV guide feeds"
+                        : "Optional movie collections, powered by TMDb")
                     .font(.system(size: Theme.TextSize.metaPlus))
                     .foregroundStyle(Theme.textTertiary)
             }

@@ -57,7 +57,7 @@ struct MainView: View {
                 .frame(minWidth: 500, minHeight: 660)
         }
         .sheet(isPresented: $state.sourcesViewPresented) {
-            SourcesView()
+            SourcesView(initialTab: state.sourcesInitialTab)
                 .environmentObject(state)
         }
         .animation(.easeInOut(duration: 0.18), value: state.playerItem?.id)
@@ -204,7 +204,7 @@ private struct SidebarView: View {
                 DropdownSeparator()
                 DropdownRow(title: "Manage Sources…", icon: "gearshape") {
                     close()
-                    state.sourcesViewPresented = true
+                    state.openSources()
                 }
             }
             .frame(width: 260, alignment: .leading)
@@ -306,6 +306,17 @@ private struct SidebarView: View {
                 count: state.favoriteCount(for: state.section)
             ) {
                 state.showFavorites()
+            }
+
+            if state.section == .movies && state.hasTMDbKey {
+                selectionRow(
+                    title: "Collections",
+                    icon: "rectangle.stack.fill",
+                    selection: .collections,
+                    count: state.collections.count
+                ) {
+                    state.showCollections()
+                }
             }
 
             if state.section != .live {
@@ -561,7 +572,7 @@ private struct TopBarView: View {
 
             if state.section != .live, state.browsingTitle(for: state.section) != nil {
                 Button {
-                    state.backToCategories()
+                    state.goBack()
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: Theme.TextSize.body, weight: .bold))
@@ -597,6 +608,20 @@ private struct TopBarView: View {
                         .monospacedDigit()
                 }
                 .help("Reading genres and release years from your provider. Rows fill in as they arrive.")
+            }
+
+            if state.isBrowsingCollections,
+               let build = state.collectionBuild,
+               !build.isComplete {
+                HStack(spacing: Theme.Space.sm) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Collections \(build.done)/\(build.total)")
+                        .font(.system(size: Theme.TextSize.meta))
+                        .foregroundStyle(Theme.textTertiary)
+                        .monospacedDigit()
+                }
+                .help("Matching your movies against TMDb. Cached matches are reused, so this only runs once per title.")
             }
 
             if canSort {
@@ -735,6 +760,11 @@ private struct TopBarView: View {
             return "\(count) channel\(count == 1 ? "" : "s") · click the preview to watch"
         }
 
+        if state.section == .movies, case .collections = state.selection(for: .movies) {
+            let count = state.collections.count
+            return "\(count) collection\(count == 1 ? "" : "s") · sequels and trilogies"
+        }
+
         if !state.activeSearchQuery.isEmpty {
             let count = state.items(for: state.section).count
             return "\(count) result\(count == 1 ? "" : "s")"
@@ -851,7 +881,18 @@ private struct TopBarView: View {
                 }
                 DropdownRow(title: "Switch Sources…", icon: "network") {
                     close()
-                    state.sourcesViewPresented = true
+                    state.openSources()
+                }
+                DropdownRow(
+                    title: state.hasTMDbKey ? "Movie Collections…" : "Movie Collections (TMDb)…",
+                    icon: "rectangle.stack.fill"
+                ) {
+                    close()
+                    if state.hasTMDbKey {
+                        state.showCollections()
+                    } else {
+                        state.openSources(tab: .tmdb)
+                    }
                 }
                 DropdownRow(title: "Manage Categories…", icon: "slider.horizontal.3") {
                     close()
@@ -911,7 +952,7 @@ private enum JumpToTopScroll {
 /// Vertical scroll container for the catalogue panes. The floating button is
 /// deliberately outside the scroll view so it stays pinned while artwork
 /// moves underneath it. It stays visible so it is easy to discover.
-private struct JumpToTopScrollView<Content: View>: View {
+struct JumpToTopScrollView<Content: View>: View {
     private let content: () -> Content
 
     init(@ViewBuilder content: @escaping () -> Content) {
@@ -993,6 +1034,8 @@ private struct CatalogContentView: View {
         ZStack {
             if state.section == .live {
                 LiveBrowserView()
+            } else if state.section == .movies, case .collections = state.selection(for: .movies) {
+                CollectionsView()
             } else if showsRecommendations {
                 RecommendationFeed()
             } else {
@@ -1006,6 +1049,11 @@ private struct CatalogContentView: View {
         // is replaced (or cancelled) when the user leaves or plays something.
         .task(id: state.movieMetadataTrigger) {
             state.startMovieMetadataRefresh()
+        }
+        // TMDb lookups are cached permanently by provider movie id. This task
+        // only restarts when the key, catalog or collection view changes.
+        .task(id: state.collectionRefreshTrigger) {
+            state.startCollectionsRefresh()
         }
     }
 
@@ -1074,6 +1122,15 @@ private struct CatalogContentView: View {
                     actionTitle: "Back to \(state.section.title)"
                 ) {
                     state.backToCategories()
+                }
+            } else if state.section == .movies, case .collection = state.selection(for: .movies) {
+                StateView(
+                    icon: "rectangle.stack",
+                    title: "No movies in this collection",
+                    message: "None of your provider's movies matched this TMDb collection.",
+                    actionTitle: "Back to Collections"
+                ) {
+                    state.showCollections()
                 }
             } else if let title = state.browsingTitle(for: state.section) {
                 StateView(

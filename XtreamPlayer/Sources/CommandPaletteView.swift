@@ -79,7 +79,7 @@ struct CommandPaletteView: View {
         }
         if state.browsingTitle(for: state.section) != nil {
             add("back", "Back to Categories", "Leave the current folder", "chevron.left",
-                "Navigate", nil, "back categories folders up") { state.backToCategories() }
+                "Navigate", nil, "back categories folders up") { state.goBack() }
         }
 
         // Library
@@ -93,7 +93,11 @@ struct CommandPaletteView: View {
         }
         add("sources", "Manage Sources", "Switch, rename or remove connections", "server.rack",
             "Library", nil, "sources connections servers manage switch rename") {
-            state.sourcesViewPresented = true
+            state.openSources()
+        }
+        add("collections", "Movie Collections", "Find sequels and trilogies in your movie library", "rectangle.stack.fill",
+            "Library", nil, "collections sequels trilogies franchise movies tmdb") {
+            state.showCollections()
         }
         add("add-source", "Add Source", "Connect another provider or playlist", "plus",
             "Library", nil, "add source connect provider playlist login") {

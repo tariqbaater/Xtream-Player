@@ -4,7 +4,7 @@ import Combine
 // MARK: - Display model
 
 /// A single row in the grid, normalised across Live / Movies / Series.
-struct CatalogItem: Identifiable, Hashable, Codable {
+struct CatalogItem: Identifiable, Hashable, Codable, Sendable {
     enum Kind: String, Codable, Hashable { case live, movie, series }
 
     let id: String
@@ -33,6 +33,9 @@ struct CatalogItem: Identifiable, Hashable, Codable {
     /// Xtream's own EPG channel id, when the listing supplies one. Used to
     /// match live channels against the XMLTV guide.
     var epgChannelID: String? = nil
+    /// TMDb id some panels ship in their movie listing. Used by the optional
+    /// Collections view so exact matches need no title search.
+    var tmdbID: String? = nil
 }
 
 // MARK: - Sorting
@@ -89,6 +92,8 @@ enum CategorySelection: Hashable {
     case favorites
     case continueWatching
     case suggested
+    case collections
+    case collection(String)
 
     /// Short stable tag for cache keys and task identities.
     var cacheTag: String {
@@ -99,6 +104,8 @@ enum CategorySelection: Hashable {
         case .favorites: return "fav"
         case .continueWatching: return "resume"
         case .suggested: return "suggested"
+        case .collections: return "collections"
+        case .collection(let id): return "collection:\(id)"
         }
     }
 }
@@ -115,6 +122,16 @@ struct InfoTarget: Identifiable {
     let artwork: URL?
     let url: URL?
     let ext: String
+}
+
+/// Progress of the optional TMDb collection pass. Counts are provider movies,
+/// not TMDb requests, so the number on screen matches the user's library.
+struct CollectionBuildProgress: Equatable, Sendable {
+    var done: Int
+    var total: Int
+    var found: Int
+
+    var isComplete: Bool { done >= total }
 }
 
 // MARK: - Session
@@ -237,6 +254,15 @@ final class AppState: ObservableObject {
     @Published private(set) var loading: Set<Section> = []
     @Published private(set) var errors: [Section: String] = [:]
 
+    // Optional movie collections (TMDb)
+    /// Loaded from the Keychain. Non-nil is the single switch that exposes the
+    /// Collections entry and starts the matching pass.
+    @Published private(set) var tmdbCredential: TMDbCredential?
+    @Published private(set) var collections: [MovieCollection] = []
+    @Published private(set) var collectionMovies: [String: [CatalogItem]] = [:]
+    @Published private(set) var collectionBuild: CollectionBuildProgress?
+    @Published private(set) var collectionError: String?
+
     // Presentation
     @Published var playerItem: PlayerItem?
     @Published var seriesTarget: CatalogItem?
@@ -248,6 +274,8 @@ final class AppState: ObservableObject {
     @Published var sourcePickerPresented = false
     /// Saved-source list for switching, renaming and adding connections.
     @Published var sourcesViewPresented = false
+    /// Which tab the Sources sheet should open on.
+    @Published var sourcesInitialTab: SourcesTab = .sources
     /// ⌘K command palette. Kept here so it can be opened from any view,
     /// including the full-screen player where the top bar is not present.
     @Published var commandPalettePresented = false
@@ -262,6 +290,11 @@ final class AppState: ObservableObject {
     func focusCatalogSearch() {
         commandPalettePresented = false
         focusSearchRequest += 1
+    }
+
+    func openSources(tab: SourcesTab = .sources) {
+        sourcesInitialTab = tab
+        sourcesViewPresented = true
     }
 
     /// Source selected when the picker opened, restored if the user cancels.
@@ -614,6 +647,11 @@ final class AppState: ObservableObject {
     private let m3uFileURL: URL
     private let sourcesFileURL: URL
     private var metadataTask: Task<Void, Never>?
+    private var tmdbCache = TMDbCache()
+    private var collectionTask: Task<Void, Never>?
+    private var collectionTaskID: String?
+    /// Invalidates a key validation that finishes after the user removes it.
+    private var tmdbSaveGeneration: UInt64 = 0
     /// Incremented whenever the source changes, so an in-flight catalog fetch
     /// from the old source cannot write into the new one.
     private var sessionGeneration = 0
@@ -898,7 +936,12 @@ final class AppState: ObservableObject {
             self.suggestionsCache.removeAll()
             self.objectWillChange.send()
         }
+
+        tmdbCredential = KeychainStore.loadTMDbCredential()
+        tmdbCache = TMDbCacheStore.load()
     }
+
+    var hasTMDbKey: Bool { tmdbCredential != nil }
 
     // MARK: Login
 
@@ -1215,6 +1258,7 @@ final class AppState: ObservableObject {
         KeychainStore.delete(for: source.id)
         try? FileManager.default.removeItem(at: m3uFileURL(for: source.id))
         CatalogCache.clear(account: source.id)
+        TMDbCacheStore.remove(account: source.id)
         Task { await ArtworkLoader.shared.clear(scope: M3USource.fingerprint(source.id)) }
         persistSources()
 
@@ -1265,6 +1309,7 @@ final class AppState: ObservableObject {
         movieGenres = [:]
         genreRows = [:]
         genreItemsCache.removeAll()
+        cancelCollectionWork()
 
         hiddenCategories = Self.loadHiddenCategories(for: catalogAccount)
         genresFileURL = Self.metadataFileURL(
@@ -1301,6 +1346,7 @@ final class AppState: ObservableObject {
         movieGenres = [:]
         genreRows = [:]
         genreItemsCache.removeAll()
+        cancelCollectionWork()
         loading = []
         errors = [:]
         itemsCache.removeAll()
@@ -1405,6 +1451,38 @@ final class AppState: ObservableObject {
         searchText = ""
     }
 
+    /// Movies-only collection view. Without a key it opens the TMDb settings
+    /// tab instead of showing an empty feature.
+    func showCollections() {
+        guard supports(.movies) else { return }
+        guard hasTMDbKey else {
+            openSources(tab: .tmdb)
+            return
+        }
+        // `select` already schedules the first movie load. Doing it here as
+        // well could issue two panel requests before either sets `loading`.
+        if section != .movies { select(.movies) }
+        categorySelection[.movies] = .collections
+        itemsCache.removeAll()
+        searchText = ""
+    }
+
+    func openCollection(_ id: String) {
+        guard section == .movies else { return }
+        categorySelection[.movies] = .collection(id)
+        itemsCache.removeAll()
+        searchText = ""
+    }
+
+    /// Back from a collection goes to the collection list, not provider folders.
+    func goBack() {
+        if section == .movies, case .collection = categorySelection[.movies] {
+            showCollections()
+        } else {
+            backToCategories()
+        }
+    }
+
     /// Open the full poster grid for one provider-derived genre.
     func showGenre(_ key: String) {
         categorySelection[section] = .genre(key)
@@ -1449,6 +1527,19 @@ final class AppState: ObservableObject {
         case .genre(let key):
             return genreRows[section]?.first { $0.id == key }?.name
                 ?? GenreCatalog.displayName(for: key)
+        case .collections:
+            return "Movie Collections"
+        case .collection(let id):
+            return collections.first { $0.id == id }?.name ?? "Collection"
+        }
+    }
+
+    /// True while either level of the optional collections view is open.
+    var isBrowsingCollections: Bool {
+        guard section == .movies else { return false }
+        switch categorySelection[.movies] {
+        case .collections, .collection: return true
+        default: return false
         }
     }
 
@@ -1977,6 +2068,10 @@ final class AppState: ObservableObject {
         if case .category(let selected) = categorySelection[section], hidden.contains(selected) {
             categorySelection.removeValue(forKey: section)
         }
+        // Collection membership is a filtered view of the movie catalog, so
+        // hiding a folder must remove its titles immediately, not on the next
+        // background pass.
+        if hasTMDbKey { rebuildCollections() }
     }
 
     func isLoading(_ section: Section) -> Bool {
@@ -2029,6 +2124,10 @@ final class AppState: ObservableObject {
         case .genre(let genreKey):
             result = items(inGenre: genreKey, for: section, limit: Int.max)
                 .filter(matchesQuery)
+        case .collections:
+            result = []
+        case .collection(let id):
+            result = collectionItems(for: id).filter(matchesQuery)
         default:
             let all = catalog[section] ?? []
             switch categorySelection[section] {
@@ -2048,7 +2147,7 @@ final class AppState: ObservableObject {
                 } else {
                     result = all.filter { $0.categoryID == id && matchesQuery($0) }
                 }
-            case .favorites, .continueWatching, .suggested, .genre:
+            case .favorites, .continueWatching, .suggested, .genre, .collections, .collection:
                 result = []
             }
         }
@@ -2079,7 +2178,7 @@ final class AppState: ObservableObject {
     func supportsSorting(_ section: Section) -> Bool {
         guard section != .live else { return false }
         switch categorySelection[section] {
-        case .favorites, .continueWatching:
+        case .favorites, .continueWatching, .collections, .collection:
             return false
         case .none, .all, .category, .genre, .suggested:
             return true
@@ -2158,6 +2257,323 @@ final class AppState: ObservableObject {
         }
     }
 
+    // MARK: Movie collections (optional TMDb)
+
+    func saveTMDbAPIKey(_ raw: String) async throws {
+        let generation = tmdbSaveGeneration &+ 1
+        tmdbSaveGeneration = generation
+        let credential: TMDbCredential
+        do {
+            credential = try await TMDbService.validate(raw)
+        } catch {
+            guard generation == tmdbSaveGeneration else { throw TMDbError.superseded }
+            throw error
+        }
+        guard generation == tmdbSaveGeneration else { throw TMDbError.superseded }
+        guard KeychainStore.saveTMDbCredential(credential) else { throw TMDbError.keychain }
+        tmdbCredential = credential
+        collectionError = nil
+        collectionTaskID = nil
+        collectionBuild = nil
+        rebuildCollections()
+    }
+
+    @discardableResult
+    func removeTMDbAPIKey() -> Bool {
+        tmdbSaveGeneration &+= 1
+        guard KeychainStore.deleteTMDbCredential() else { return false }
+        tmdbCredential = nil
+        cancelCollectionWork()
+        if case .collections = categorySelection[.movies] {
+            categorySelection.removeValue(forKey: .movies)
+        }
+        if case .collection = categorySelection[.movies] {
+            categorySelection.removeValue(forKey: .movies)
+        }
+        return true
+    }
+
+    private func cancelCollectionWork() {
+        collectionTask?.cancel()
+        collectionTask = nil
+        collectionTaskID = nil
+        collectionBuild = nil
+        collectionError = nil
+        collections = []
+        collectionMovies = [:]
+        itemsCache.removeAll()
+    }
+
+    /// Identity for the background pass. It changes only when the underlying
+    /// matching inputs change, not when the user moves between the collection
+    /// list and a collection's movie grid.
+    var collectionRefreshTrigger: String {
+        let stamp = catalogUpdatedAt[.movies]?.timeIntervalSince1970 ?? 0
+        let hidden = hiddenCategories[.movies]?.sorted().joined(separator: ",") ?? ""
+        return "\(catalogAccount)|\(stamp)|\(hidden)|\(tmdbCredential?.fingerprint ?? "-")|\(isBrowsingCollections ? "on" : "off")"
+    }
+
+    /// `.task` entry point from the catalog pane. Cached matches make repeat
+    /// visits instant; only new or uncertain titles reach TMDb again.
+    func startCollectionsRefresh() {
+        guard hasTMDbKey else {
+            collectionTask?.cancel()
+            collectionTask = nil
+            return
+        }
+        guard isBrowsingCollections else {
+            // Leaving the view stops the pass, but keeps the cached matches so
+            // returning later does not repeat TMDb requests.
+            collectionTask?.cancel()
+            collectionTask = nil
+            collectionTaskID = nil
+            return
+        }
+        guard catalog[.movies] != nil || errors[.movies] != nil else { return }
+        let trigger = collectionRefreshTrigger
+        if collectionTaskID == trigger && collectionTask != nil { return }
+        collectionTask?.cancel()
+        collectionTaskID = trigger
+        collectionTask = Task { [weak self] in
+            await self?.prepareCollections(trigger: trigger)
+        }
+    }
+
+    private func movieCacheKey(_ item: CatalogItem) -> String {
+        "\(catalogAccount)|movie|\(item.id)"
+    }
+
+    private func movieFingerprint(_ item: CatalogItem) -> String {
+        let title = TMDbText.normalized(item.title)
+        let year = item.year.map(String.init) ?? ""
+        let providerID = item.tmdbID ?? ""
+        return "\(title)|\(year)|\(providerID)"
+    }
+
+    private func collectionItems(for id: String) -> [CatalogItem] {
+        let query = activeSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let items = collectionMovies[id] ?? []
+        guard !query.isEmpty else { return items }
+        return items.filter { $0.title.lowercased().contains(query) }
+    }
+
+    private func prepareCollections(trigger: String) async {
+        defer {
+            if collectionTaskID == trigger { collectionTask = nil }
+        }
+        guard trigger == collectionRefreshTrigger, isBrowsingCollections else { return }
+        guard let credential = tmdbCredential else { return }
+
+        let account = catalogAccount
+        let movies = (catalog[.movies] ?? []).filter { isItemVisible($0, in: .movies) }
+        guard !movies.isEmpty else {
+            collectionBuild = nil
+            collectionError = nil
+            rebuildCollections()
+            return
+        }
+
+        struct PendingMovie {
+            let key: String
+            let item: CatalogItem
+            let fingerprint: String
+        }
+
+        var pending: [PendingMovie] = []
+        for item in movies {
+            let key = movieCacheKey(item)
+            let fingerprint = movieFingerprint(item)
+            let record = tmdbCache.movies[key]
+            let existsForAccount = record?.account == account
+            let needsRefresh = record == nil || !existsForAccount
+                || record!.needsRefresh(currentFingerprint: fingerprint)
+            if needsRefresh {
+                pending.append(PendingMovie(key: key, item: item, fingerprint: fingerprint))
+            }
+        }
+
+        var done = movies.count - pending.count
+        var saveCount = 0
+        collectionError = nil
+        collectionBuild = CollectionBuildProgress(done: done, total: movies.count, found: collections.count)
+
+        await withTaskGroup(of: TMDbMovieResolution.self) { group in
+            let concurrency = 4
+            var iterator = pending.makeIterator()
+            var inFlight = 0
+
+            func fill() {
+                while inFlight < concurrency, let next = iterator.next() {
+                    let item = next.item
+                    let key = next.key
+                    let fingerprint = next.fingerprint
+                    group.addTask {
+                        await TMDbService.resolveMovie(
+                            item: item,
+                            key: key,
+                            fingerprint: fingerprint,
+                            credential: credential
+                        )
+                    }
+                    inFlight += 1
+                }
+            }
+
+            fill()
+            while inFlight > 0, let resolution = await group.next() {
+                inFlight -= 1
+                fill()
+                if Task.isCancelled || trigger != collectionRefreshTrigger {
+                    group.cancelAll()
+                    break
+                }
+                done += 1
+                tmdbCache.movies[resolution.key] = TMDbMovieRecord(
+                    account: account,
+                    movieID: resolution.movieID,
+                    fingerprint: resolution.fingerprint,
+                    state: resolution.state,
+                    tmdbID: resolution.tmdbID,
+                    collectionID: resolution.collectionID,
+                    checkedAt: Date()
+                )
+                saveCount += 1
+                if saveCount % 20 == 0 { TMDbCacheStore.save(tmdbCache) }
+                collectionBuild = CollectionBuildProgress(done: done, total: movies.count, found: collections.count)
+            }
+        }
+        TMDbCacheStore.save(tmdbCache)
+
+        // A cancelled or superseded pass must not refill state that another
+        // view (or key removal) has already cleared.
+        guard !Task.isCancelled, trigger == collectionRefreshTrigger else { return }
+
+        let collectionIDs = Set<Int>(tmdbCache.movies.values.compactMap { record in
+            guard record.account == account, record.state == .matched else { return nil }
+            return record.collectionID
+        })
+        let missing = collectionIDs.filter { tmdbCache.collections[String($0)] == nil }
+        var failedCollectionIDs: Set<String> = []
+        if !missing.isEmpty {
+            await withTaskGroup(of: (String, TMDbCollectionDetails?).self) { group in
+                let concurrency = 3
+                var iterator = missing.makeIterator()
+                var inFlight = 0
+
+                func fill() {
+                    while inFlight < concurrency, let id = iterator.next() {
+                        group.addTask {
+                            let details = try? await TMDbService.collectionDetails(
+                                id: id,
+                                credential: credential
+                            )
+                            return (String(id), details)
+                        }
+                        inFlight += 1
+                    }
+                }
+
+                fill()
+                while inFlight > 0, let (id, details) = await group.next() {
+                    inFlight -= 1
+                    fill()
+                    if Task.isCancelled || trigger != collectionRefreshTrigger {
+                        group.cancelAll()
+                        break
+                    }
+                    if let details {
+                        tmdbCache.collections[id] = TMDbCollectionRecord(
+                            details: details,
+                            fetchedAt: Date()
+                        )
+                    } else {
+                        // Not cached, so a later visit retries these ids.
+                        failedCollectionIDs.insert(id)
+                    }
+                }
+            }
+            TMDbCacheStore.save(tmdbCache)
+        }
+
+        // A cancelled or superseded pass must not refill state that another
+        // view (or key removal) has already cleared.
+        guard !Task.isCancelled, trigger == collectionRefreshTrigger else { return }
+
+        let failedCount = tmdbCache.movies.values.reduce(0) { total, record in
+            guard record.account == account, record.state == .failed else { return total }
+            return total + 1
+        }
+        rebuildCollections()
+        let failureMessage: String?
+        if !failedCollectionIDs.isEmpty {
+            failureMessage = "TMDb couldn't load \(failedCollectionIDs.count) collection details. Check the key or try again later."
+        } else if failedCount > 0 {
+            failureMessage = "TMDb could not be reached for \(failedCount) movies. Check the key or try again later."
+        } else {
+            failureMessage = nil
+        }
+        // Keep this visible as a non-blocking notice when some collections
+        // succeeded, so a partial TMDb outage is not silently hidden.
+        collectionError = failureMessage
+        if !Task.isCancelled {
+            collectionBuild = CollectionBuildProgress(done: movies.count, total: movies.count, found: collections.count)
+        }
+    }
+
+    /// Turns cached movie matches into collections with at least two provider
+    /// movies. TMDb part order is preserved so sequels appear in sequence.
+    private func rebuildCollections() {
+        let account = catalogAccount
+        let itemsByID = Dictionary(
+            (catalog[.movies] ?? []).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var grouped: [String: [(order: Int, item: CatalogItem, tmdbID: Int)]] = [:]
+        var seenTMDbIDs = Set<Int>()
+
+        for record in tmdbCache.movies.values {
+            guard record.account == account,
+                  record.state == .matched,
+                  let collectionID = record.collectionID,
+                  let tmdbID = record.tmdbID,
+                  let item = itemsByID[record.movieID],
+                  isItemVisible(item, in: .movies),
+                  seenTMDbIDs.insert(tmdbID).inserted else { continue }
+            let key = String(collectionID)
+            let parts = tmdbCache.collections[key]?.details.parts ?? []
+            let order = parts.firstIndex { $0.id == tmdbID } ?? Int.max
+            grouped[key, default: []].append((order, item, tmdbID))
+        }
+
+        var rebuilt: [MovieCollection] = []
+        var moviesByCollection: [String: [CatalogItem]] = [:]
+        for (id, entries) in grouped where entries.count >= 2 {
+            guard let details = tmdbCache.collections[id]?.details else { continue }
+            let ordered = entries.sorted { left, right in
+                if left.order != right.order { return left.order < right.order }
+                return left.item.title.localizedStandardCompare(right.item.title) == .orderedAscending
+            }.map(\.item)
+            rebuilt.append(
+                MovieCollection(
+                    id: id,
+                    name: details.name,
+                    posterURL: TMDbService.imageURL(path: details.posterPath),
+                    backdropURL: TMDbService.imageURL(path: details.backdropPath, size: "w780"),
+                    movies: ordered
+                )
+            )
+            moviesByCollection[id] = ordered
+        }
+        rebuilt.sort { left, right in
+            if left.movies.count != right.movies.count { return left.movies.count > right.movies.count }
+            return left.name.localizedStandardCompare(right.name) == .orderedAscending
+        }
+
+        collections = rebuilt
+        collectionMovies = moviesByCollection
+        itemsCache.removeAll()
+    }
+
     // MARK: Movie metadata (genres + years)
 
     /// Non-nil while movie details are being read. The same `get_vod_info`
@@ -2183,6 +2599,7 @@ final class AppState: ObservableObject {
     func startMovieMetadataRefresh() {
         metadataTask?.cancel()
         guard section == .movies,
+              !isBrowsingCollections,
               let stamp = catalogUpdatedAt[.movies] else {
             metadataTask = nil
             metadataLookup = nil
@@ -2214,7 +2631,7 @@ final class AppState: ObservableObject {
     private func prepareMovieMetadata() async {
         defer { metadataTask = nil }
 
-        guard section == .movies else { metadataLookup = nil; return }
+        guard section == .movies, !isBrowsingCollections else { metadataLookup = nil; return }
         guard let api = session?.api else { metadataLookup = nil; return }
 
         let visible = (catalog[.movies] ?? []).filter { isItemVisible($0, in: .movies) }
@@ -2455,7 +2872,8 @@ final class AppState: ObservableObject {
                     ext: stream.containerExtension,
                     rating: ratingValue(stream.rating),
                     year: year(in: stream.name),
-                    addedAt: timestamp(stream.added)
+                    addedAt: timestamp(stream.added),
+                    tmdbID: stream.tmdbID
                 )
             )
         }
@@ -2610,6 +3028,8 @@ final class AppState: ObservableObject {
         case .favorites: selection = "fav"
         case .continueWatching: selection = "resume"
         case .suggested: selection = "suggested"
+        case .collections: selection = "collections"
+        case .collection(let id): selection = "collection:\(id)"
         }
         return "\(section.rawValue)|\(selection)|\(sortOrder(for: section).rawValue)|\(activeSearchQuery)"
     }

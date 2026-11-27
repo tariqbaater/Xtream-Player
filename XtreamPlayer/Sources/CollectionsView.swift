@@ -1,0 +1,169 @@
+import SwiftUI
+
+/// Movies-only view of TMDb collections. Collections with fewer than two of
+/// the provider's movies are hidden: a single movie is not a sequel set.
+struct CollectionsView: View {
+    @EnvironmentObject private var state: AppState
+
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: 170, maximum: 260), spacing: Theme.Space.xxlPlus)]
+    }
+
+    var body: some View {
+        Group {
+            if state.collections.isEmpty {
+                emptyState
+            } else {
+                JumpToTopScrollView {
+                    VStack(alignment: .leading, spacing: Theme.Space.lgPlus) {
+                        if let error = state.collectionError {
+                            collectionWarning(error)
+                        }
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: Theme.Space.xxlPlus) {
+                            ForEach(state.collections) { collection in
+                                CollectionCard(collection: collection) {
+                                    state.openCollection(collection.id)
+                                }
+                            }
+                        }
+                    }
+                    .padding(Theme.Space.xxxlPlus)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func collectionWarning(_ message: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+            Image(systemName: "exclamationmark.triangle")
+                .foregroundStyle(Theme.danger)
+            Text(message)
+                .font(.system(size: Theme.TextSize.metaPlus))
+                .foregroundStyle(Theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Theme.Space.sm)
+            Button("Retry") { state.startCollectionsRefresh() }
+                .buttonStyle(.plain)
+                .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+            Button("Settings") { state.openSources(tab: .tmdb) }
+                .buttonStyle(.plain)
+                .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
+                .foregroundStyle(Theme.textSecondary)
+        }
+        .padding(Theme.Space.md)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                .fill(Theme.surfaceRaised)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                .stroke(Theme.stroke, lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        if let error = state.collectionError {
+            StateView(
+                icon: "exclamationmark.triangle",
+                title: "Couldn't check TMDb",
+                message: error,
+                actionTitle: "TMDb Settings"
+            ) {
+                state.openSources(tab: .tmdb)
+            }
+        } else if let progress = state.collectionBuild, !progress.isComplete {
+            StateView(
+                icon: nil,
+                title: "Finding collections…",
+                message: "Checked \(progress.done) of \(progress.total) movies. Cached matches are reused on later visits.",
+                spinner: true
+            )
+        } else if state.isLoading(.movies) {
+            StateView(
+                icon: nil,
+                title: "Loading movies…",
+                message: "Fetching the movie catalog from your provider.",
+                spinner: true
+            )
+        } else if let error = state.error(for: .movies) {
+            StateView(
+                icon: "wifi.exclamationmark",
+                title: "Couldn't load movies",
+                message: error,
+                actionTitle: "Try Again"
+            ) {
+                Task { await state.load(.movies, force: true) }
+            }
+        } else {
+            StateView(
+                icon: "rectangle.stack",
+                title: "No collections found",
+                message: "TMDb groups movies into sequels and trilogies. None of your provider's movies matched a collection with at least two titles.",
+                actionTitle: "Reload Movies"
+            ) {
+                Task { await state.load(.movies, force: true) }
+            }
+        }
+    }
+}
+
+private struct CollectionCard: View {
+    let collection: MovieCollection
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: Theme.Space.smPlus) {
+                ZStack(alignment: .bottomLeading) {
+                    RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+                        .fill(Theme.surfaceRaised)
+                        .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                        .overlay {
+                            RemoteImage(url: collection.posterURL ?? collection.backdropURL, contentMode: .fill)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
+                        .overlay(alignment: .bottomLeading) {
+                            Text("\(collection.movies.count) movies")
+                                .font(.system(size: Theme.TextSize.caption, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, Theme.Space.smPlus)
+                                .padding(.vertical, Theme.Space.tiny)
+                                .background(.black.opacity(0.66), in: Capsule())
+                                .padding(Theme.Space.sm)
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
+                                .stroke(hover ? Theme.accent.opacity(0.85) : Theme.stroke,
+                                        lineWidth: hover ? 1.5 : 1)
+                        )
+                        .themeShadow(hover ? .cardHover : .cardRest)
+                        .scaleEffect(hover ? 1.015 : 1)
+                }
+
+                Text(collection.name)
+                    .font(.system(size: Theme.TextSize.row, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let first = collection.movies.first?.title {
+                    Text(first)
+                        .font(.system(size: Theme.TextSize.meta))
+                        .foregroundStyle(Theme.textTertiary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.15)) { hover = hovering }
+        }
+        .help("\(collection.name) · \(collection.movies.count) movies")
+        .accessibilityLabel("\(collection.name), \(collection.movies.count) movies")
+    }
+}

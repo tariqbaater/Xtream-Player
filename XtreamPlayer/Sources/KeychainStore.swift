@@ -25,10 +25,17 @@ struct SourceSecrets: Codable {
 /// dropping them.
 enum KeychainStore {
     private static let service = "com.tariq.XtreamPlayer.credentials"
+    /// TMDb is an optional user setting, not a source credential. Keeping it
+    /// under a separate service means "Sign Out" never deletes it by accident.
+    private static let tmdbService = "com.tariq.XtreamPlayer.tmdb"
+    private static let tmdbAccount = "api-key"
 
     /// Returns the item reference and its payload together, so modify/delete
     /// can act on the exact item that was found.
-    private static func find(_ account: String) -> (item: SecKeychainItem, data: Data)? {
+    private static func find(
+        _ account: String,
+        service: String = KeychainStore.service
+    ) -> (item: SecKeychainItem, data: Data)? {
         var length: UInt32 = 0
         var raw: UnsafeMutableRawPointer?
         var item: SecKeychainItem?
@@ -69,6 +76,38 @@ enum KeychainStore {
     @discardableResult
     static func delete(for account: String) -> Bool {
         guard let found = find(account) else { return false }
+        return SecKeychainItemDelete(found.item) == errSecSuccess
+    }
+
+    // MARK: TMDb key
+
+    static func loadTMDbCredential() -> TMDbCredential? {
+        guard let found = find(tmdbAccount, service: tmdbService) else { return nil }
+        return try? JSONDecoder().decode(TMDbCredential.self, from: found.data)
+    }
+
+    @discardableResult
+    static func saveTMDbCredential(_ credential: TMDbCredential) -> Bool {
+        guard let data = try? JSONEncoder().encode(credential) else { return false }
+        let bytes = Array(data)
+        if let found = find(tmdbAccount, service: tmdbService) {
+            return SecKeychainItemModifyAttributesAndData(
+                found.item, nil, UInt32(bytes.count), bytes
+            ) == errSecSuccess
+        }
+        return SecKeychainAddGenericPassword(
+            nil,
+            UInt32(tmdbService.utf8.count), tmdbService,
+            UInt32(tmdbAccount.utf8.count), tmdbAccount,
+            UInt32(bytes.count), bytes, nil
+        ) == errSecSuccess
+    }
+
+    /// Missing is already the desired state, so it counts as success. Only a
+    /// real Keychain failure is reported back to the settings UI.
+    @discardableResult
+    static func deleteTMDbCredential() -> Bool {
+        guard let found = find(tmdbAccount, service: tmdbService) else { return true }
         return SecKeychainItemDelete(found.item) == errSecSuccess
     }
 

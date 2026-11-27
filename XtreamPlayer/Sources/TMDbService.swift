@@ -1,0 +1,531 @@
+import Foundation
+
+/// Optional TMDb access. The key is kept in the Keychain; nothing here is
+/// written to UserDefaults or to a plain-text file.
+struct TMDbCredential: Codable, Hashable, Sendable {
+    enum Style: String, Codable, Hashable, Sendable {
+        case bearer
+        case query
+    }
+
+    let value: String
+    let style: Style
+
+    /// Stable, non-reversible identity for cache refreshes. Never show the key
+    /// itself — or a slice of it — in UI or logs.
+    var fingerprint: String {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in "\(style.rawValue):\(value)".utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1_099_511_628_211
+        }
+        let hex = String(hash, radix: 16).padding(toLength: 16, withPad: "0", startingAt: 0)
+        return "\(style.rawValue):\(hex)"
+    }
+}
+
+enum TMDbError: LocalizedError, Sendable {
+    case emptyKey
+    case unauthorized
+    case http(Int)
+    case decoding(String)
+    case keychain
+    case transport(String)
+    case superseded
+
+    var errorDescription: String? {
+        switch self {
+        case .emptyKey: return "Enter a TMDb API key."
+        case .unauthorized: return "TMDb rejected that key. Check the API read access token or legacy API key."
+        case .http(let code): return "TMDb returned HTTP \(code)."
+        case .decoding(let detail): return "TMDb returned an unexpected response. \(detail)"
+        case .keychain: return "The key could not be saved to the Keychain."
+        case .transport(let detail): return "Couldn't reach TMDb. \(detail)"
+        case .superseded: return "That key change was superseded. Try again."
+        }
+    }
+
+    var isAuthenticationError: Bool {
+        if case .unauthorized = self { return true }
+        return false
+    }
+}
+
+// MARK: - TMDb responses
+
+private struct TMDbSearchResponse: Decodable {
+    let results: [TMDbMovieResult]
+}
+
+struct TMDbMovieResult: Decodable, Sendable {
+    let id: Int
+    let title: String
+    let originalTitle: String?
+    let releaseDate: String?
+    let voteCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, title
+        case originalTitle = "original_title"
+        case releaseDate = "release_date"
+        case voteCount = "vote_count"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        originalTitle = try? c.decode(String.self, forKey: .originalTitle)
+        releaseDate = try? c.decode(String.self, forKey: .releaseDate)
+        voteCount = (try? c.decode(Int.self, forKey: .voteCount)) ?? 0
+    }
+}
+
+private struct TMDbCollectionStub: Decodable {
+    let id: Int
+    let name: String?
+}
+
+struct TMDbMovieDetails: Decodable, Sendable {
+    let id: Int
+    let title: String
+    let originalTitle: String?
+    let releaseDate: String?
+    let collectionID: Int?
+    let collectionName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title
+        case originalTitle = "original_title"
+        case releaseDate = "release_date"
+        case collectionID = "belongs_to_collection"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        originalTitle = try? c.decode(String.self, forKey: .originalTitle)
+        releaseDate = try? c.decode(String.self, forKey: .releaseDate)
+        let collection = try? c.decode(TMDbCollectionStub.self, forKey: .collectionID)
+        collectionID = collection?.id
+        collectionName = collection?.name
+    }
+}
+
+struct TMDbCollectionPart: Codable, Hashable, Sendable {
+    let id: Int
+    let title: String
+    let releaseDate: String?
+    let posterPath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title
+        case releaseDate = "release_date"
+        case posterPath = "poster_path"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        releaseDate = try? c.decode(String.self, forKey: .releaseDate)
+        posterPath = try? c.decode(String.self, forKey: .posterPath)
+    }
+}
+
+struct TMDbCollectionDetails: Codable, Hashable, Sendable {
+    let id: Int
+    let name: String
+    let posterPath: String?
+    let backdropPath: String?
+    let parts: [TMDbCollectionPart]
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, parts
+        case posterPath = "poster_path"
+        case backdropPath = "backdrop_path"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        name = (try? c.decode(String.self, forKey: .name)) ?? "Collection"
+        posterPath = try? c.decode(String.self, forKey: .posterPath)
+        backdropPath = try? c.decode(String.self, forKey: .backdropPath)
+        parts = (try? c.decode([TMDbCollectionPart].self, forKey: .parts)) ?? []
+    }
+}
+
+// MARK: - Title matching
+
+enum TMDbText {
+    /// Provider titles carry quality tags, language markers and years. TMDb
+    /// search works best on the bare title.
+    static func searchQuery(from raw: String) -> String {
+        var text = raw
+        if let regex = try? NSRegularExpression(pattern: #"[\(\[][^)\]]*[\)\]]"#) {
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
+        }
+        if let regex = try? NSRegularExpression(
+            pattern: #"\b(4k|uhd|hdr10|hdr|2160p|1080p|720p|480p|bluray|blu-ray|web-?dl|webrip|h264|h265|x264|x265|hevc|aac|ac3)\b"#,
+            options: [.caseInsensitive]
+        ) {
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
+        }
+        return text
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func normalized(_ raw: String) -> String {
+        var output = ""
+        for character in searchQuery(from: raw) {
+            if character.isLetter || character.isNumber {
+                output += String(character).lowercased()
+            } else if character.isWhitespace {
+                output.append(" ")
+            }
+        }
+        return output.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    static func year(from date: String?) -> Int? {
+        guard let date, date.count >= 4 else { return nil }
+        return Int(date.prefix(4))
+    }
+
+    /// Only exact normalized titles are accepted. A wrong match is worse than
+    /// a missing collection, so ambiguous search results are silently skipped.
+    static func bestMatch(
+        in results: [TMDbMovieResult],
+        for item: CatalogItem
+    ) -> TMDbMovieResult? {
+        let desired = normalized(item.title)
+        guard !desired.isEmpty else { return nil }
+        let exact = results.filter {
+            normalized($0.title) == desired || normalized($0.originalTitle ?? "") == desired
+        }
+        guard !exact.isEmpty else { return nil }
+
+        if let wanted = item.year {
+            return exact.first {
+                guard let year = year(from: $0.releaseDate) else { return false }
+                return abs(year - wanted) <= 1
+            }
+        }
+        return exact.max { $0.voteCount < $1.voteCount }
+    }
+
+    /// A wrong match is worse than a missing collection: require an exact
+    /// normalized title. `bestMatch` uses the year to rank exact candidates;
+    /// a bad provider year must never override an exact title match.
+    static func isPlausibleMatch(_ details: TMDbMovieDetails, for item: CatalogItem) -> Bool {
+        let desired = normalized(item.title)
+        guard !desired.isEmpty else { return false }
+        return normalized(details.title) == desired || normalized(details.originalTitle ?? "") == desired
+    }
+}
+
+// MARK: - API
+
+enum TMDbService {
+    private static let baseURL = URL(string: "https://api.themoviedb.org/3")!
+    private static let imageBase = "https://image.tmdb.org/t/p/"
+
+    static func imageURL(path: String?, size: String = "w500") -> URL? {
+        guard let path, !path.isEmpty else { return nil }
+        return URL(string: imageBase + size + path)
+    }
+
+    /// Works with both the current read access token (Bearer) and legacy v3
+    /// API keys (query parameter). Verification picks the style once so later
+    /// calls never need to guess.
+    static func validate(_ rawKey: String) async throws -> TMDbCredential {
+        let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw TMDbError.emptyKey }
+
+        let candidates: [TMDbCredential]
+        if key.hasPrefix("eyJ") || key.contains(".") {
+            candidates = [TMDbCredential(value: key, style: .bearer)]
+        } else {
+            candidates = [
+                TMDbCredential(value: key, style: .query),
+                TMDbCredential(value: key, style: .bearer)
+            ]
+        }
+
+        var lastAuthError: TMDbError?
+        for candidate in candidates {
+            do {
+                _ = try await decode(
+                    TMDbSearchResponse.self,
+                    path: "search/movie",
+                    query: [URLQueryItem(name: "query", value: "matrix")],
+                    credential: candidate
+                )
+                return candidate
+            } catch let error as TMDbError where error.isAuthenticationError {
+                lastAuthError = error
+            }
+        }
+        throw lastAuthError ?? TMDbError.unauthorized
+    }
+
+    static func searchMovie(for item: CatalogItem, credential: TMDbCredential) async throws -> TMDbMovieResult? {
+        let query = TMDbText.searchQuery(from: item.title)
+        guard !query.isEmpty else { return nil }
+        var items = [
+            URLQueryItem(name: "query", value: query),
+            URLQueryItem(name: "include_adult", value: "false"),
+            URLQueryItem(name: "language", value: "en-US"),
+            URLQueryItem(name: "page", value: "1")
+        ]
+        if let year = item.year {
+            items.append(URLQueryItem(name: "year", value: String(year)))
+        }
+        let response: TMDbSearchResponse = try await decode(
+            TMDbSearchResponse.self,
+            path: "search/movie",
+            query: items,
+            credential: credential
+        )
+        return TMDbText.bestMatch(in: response.results, for: item)
+    }
+
+    static func movieDetails(id: Int, credential: TMDbCredential) async throws -> TMDbMovieDetails {
+        try await decode(
+            TMDbMovieDetails.self,
+            path: "movie/\(id)",
+            query: [URLQueryItem(name: "language", value: "en-US")],
+            credential: credential
+        )
+    }
+
+    static func collectionDetails(id: Int, credential: TMDbCredential) async throws -> TMDbCollectionDetails {
+        try await decode(
+            TMDbCollectionDetails.self,
+            path: "collection/\(id)",
+            query: [URLQueryItem(name: "language", value: "en-US")],
+            credential: credential
+        )
+    }
+
+    private static func decode<T: Decodable>(
+        _ type: T.Type,
+        path: String,
+        query: [URLQueryItem],
+        credential: TMDbCredential
+    ) async throws -> T {
+        guard var components = URLComponents(
+            url: baseURL.appendingPathComponent(path),
+            resolvingAgainstBaseURL: false
+        ) else { throw TMDbError.decoding("Invalid request URL.") }
+
+        var items = query
+        if credential.style == .query {
+            items.append(URLQueryItem(name: "api_key", value: credential.value))
+        }
+        components.queryItems = items
+        guard let url = components.url else { throw TMDbError.decoding("Invalid request URL.") }
+
+        var request = URLRequest(url: url)
+        request.setValue("application/json", forHTTPHeaderField: "accept")
+        if credential.style == .bearer {
+            request.setValue("Bearer \(credential.value)", forHTTPHeaderField: "Authorization")
+        }
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw TMDbError.transport(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw TMDbError.transport("No HTTP response.")
+        }
+        if http.statusCode == 401 || http.statusCode == 403 {
+            throw TMDbError.unauthorized
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw TMDbError.http(http.statusCode)
+        }
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw TMDbError.decoding(error.localizedDescription)
+        }
+    }
+
+    /// One provider movie → one TMDb movie → optional collection id. A panel
+    /// id is accepted only when TMDb's title agrees; otherwise an exact title
+    /// search decides, so a wrong id cannot invent a collection.
+    static func resolveMovie(
+        item: CatalogItem,
+        key: String,
+        fingerprint: String,
+        credential: TMDbCredential
+    ) async -> TMDbMovieResolution {
+        func result(
+            _ state: TMDbMovieResolution.State,
+            tmdbID: Int? = nil,
+            collectionID: Int? = nil
+        ) -> TMDbMovieResolution {
+            TMDbMovieResolution(
+                key: key,
+                movieID: item.id,
+                fingerprint: fingerprint,
+                state: state,
+                tmdbID: tmdbID,
+                collectionID: collectionID
+            )
+        }
+
+        func resolution(for details: TMDbMovieDetails, id: Int) -> TMDbMovieResolution {
+            if let collectionID = details.collectionID {
+                return result(.matched, tmdbID: id, collectionID: collectionID)
+            }
+            return result(.noCollection, tmdbID: id)
+        }
+
+        let providerID = item.tmdbID.flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
+
+        do {
+            if let providerID {
+                // A stale or invalid panel id must not hide a movie that exact
+                // title search can find, so lookup failures fall through too.
+                do {
+                    let details = try await movieDetails(id: providerID, credential: credential)
+                    if TMDbText.isPlausibleMatch(details, for: item) {
+                        return resolution(for: details, id: providerID)
+                    }
+                } catch {
+                    // Fall through to exact search.
+                }
+            }
+            guard let movieID = try await searchMovie(for: item, credential: credential).map(\.id)
+            else { return result(.unmatched) }
+            let details = try await movieDetails(id: movieID, credential: credential)
+            guard TMDbText.isPlausibleMatch(details, for: item) else { return result(.unmatched) }
+            return resolution(for: details, id: movieID)
+        } catch {
+            return result(.failed)
+        }
+    }
+}
+
+// MARK: - Resolution and cache
+
+struct TMDbMovieResolution: Sendable {
+    enum State: String, Codable, Hashable, Sendable {
+        case matched
+        case noCollection
+        case unmatched
+        case failed
+    }
+
+    let key: String
+    let movieID: String
+    let fingerprint: String
+    let state: State
+    let tmdbID: Int?
+    let collectionID: Int?
+}
+
+struct TMDbMovieRecord: Codable, Hashable, Sendable {
+    let account: String
+    let movieID: String
+    let fingerprint: String
+    let state: TMDbMovieResolution.State
+    let tmdbID: Int?
+    let collectionID: Int?
+    let checkedAt: Date
+
+    func needsRefresh(currentFingerprint: String, now: Date = Date()) -> Bool {
+        if fingerprint != currentFingerprint { return true }
+        let age = max(0, now.timeIntervalSince(checkedAt))
+        switch state {
+        case .matched, .noCollection:
+            return false
+        case .unmatched:
+            return age > 7 * 24 * 60 * 60
+        case .failed:
+            return age > 24 * 60 * 60
+        }
+    }
+}
+
+struct TMDbCollectionRecord: Codable, Hashable, Sendable {
+    let details: TMDbCollectionDetails
+    let fetchedAt: Date
+}
+
+struct TMDbCache: Codable, Sendable {
+    var version: Int
+    var movies: [String: TMDbMovieRecord]
+    var collections: [String: TMDbCollectionRecord]
+
+    init(version: Int = 1, movies: [String: TMDbMovieRecord] = [:], collections: [String: TMDbCollectionRecord] = [:]) {
+        self.version = version
+        self.movies = movies
+        self.collections = collections
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = (try? c.decode(Int.self, forKey: .version)) ?? 1
+        movies = (try? c.decode([String: TMDbMovieRecord].self, forKey: .movies)) ?? [:]
+        collections = (try? c.decode([String: TMDbCollectionRecord].self, forKey: .collections)) ?? [:]
+    }
+}
+
+enum TMDbCacheStore {
+    private static var fileURL: URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        let folder = support.appendingPathComponent("XtreamPlayer", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("tmdb-collections.json")
+    }
+
+    static func load() -> TMDbCache {
+        guard let data = try? Data(contentsOf: fileURL),
+              let cache = try? JSONDecoder().decode(TMDbCache.self, from: data) else {
+            return TMDbCache()
+        }
+        return cache
+    }
+
+    @discardableResult
+    static func save(_ cache: TMDbCache) -> Bool {
+        guard let data = try? JSONEncoder().encode(cache) else { return false }
+        let destination = fileURL
+        let temporary = destination.appendingPathExtension("tmp")
+        guard (try? data.write(to: temporary, options: .atomic)) != nil else { return false }
+        if FileManager.default.fileExists(atPath: destination.path) {
+            return (try? FileManager.default.replaceItemAt(destination, withItemAt: temporary)) != nil
+        }
+        return (try? FileManager.default.moveItem(at: temporary, to: destination)) != nil
+    }
+
+    @discardableResult
+    static func remove(account: String) -> Bool {
+        var cache = load()
+        cache.movies = cache.movies.filter { $0.value.account != account }
+        return save(cache)
+    }
+}
+
+/// A TMDb collection that has at least two movies in the current provider
+/// catalog. Artwork paths are resolved when the collection is rebuilt so the
+/// cache stays independent of image size preferences.
+struct MovieCollection: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let posterURL: URL?
+    let backdropURL: URL?
+    let movies: [CatalogItem]
+}

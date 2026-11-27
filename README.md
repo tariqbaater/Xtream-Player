@@ -160,6 +160,13 @@ python3 -m http.server 8100 --directory mock
   runs once per catalog version (or when the cache is empty), not on every
   launch. Hidden folders are excluded from genre rows, the sidebar and the
   genre grid.
+- **Optional movie collections**: add a TMDb API key in **Account → Switch
+  Sources… → TMDb** to enable **Movies → Collections**. It groups your provider's
+  movies by TMDb `belongs_to_collection`, so sequels and trilogies are browsed as
+  a set; ambiguous titles are skipped rather than guessed. The key is kept in the
+  Keychain, and confirmed matches are cached on disk, so repeat visits reuse them
+  without requests. Uncertain or failed titles are retried only after a long
+  interval. Removing the key hides the feature without touching your library.
 - **Collapsible sidebar sections**: chevrons beside CATEGORIES and GENRES expand
   or collapse those lists, and the choice is remembered between launches.
 - **In-app dropdowns**: the sort and account controls open themed panels instead

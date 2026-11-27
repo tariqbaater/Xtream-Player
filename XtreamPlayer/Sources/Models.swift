@@ -197,6 +197,9 @@ struct VODStream: Decodable, Identifiable, Hashable {
     let rating: String?
     let added: String?
     let containerExtension: String
+    /// Some panels ship TMDb ids in the listing. Used only by the optional
+    /// Collections feature, and ignored when blank or invalid.
+    let tmdbID: String?
 
     enum CodingKeys: String, CodingKey {
         case id = "stream_id"
@@ -206,6 +209,7 @@ struct VODStream: Decodable, Identifiable, Hashable {
         case rating
         case added
         case containerExtension = "container_extension"
+        case tmdbID = "tmdb_id"
     }
 
     init(from decoder: Decoder) throws {
@@ -217,6 +221,7 @@ struct VODStream: Decodable, Identifiable, Hashable {
         rating = c.flexString(.rating)
         added = c.flexString(.added)
         containerExtension = c.flexString(.containerExtension) ?? "mp4"
+        tmdbID = c.flexString(.tmdbID)
     }
 }
 
