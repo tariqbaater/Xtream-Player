@@ -44,6 +44,49 @@ struct SubtitleTrack: Identifiable, Hashable {
     let name: String
 }
 
+/// Text-renderer settings for libVLC. These are media options, not player
+/// properties, so a change has to restart the input to take effect.
+struct SubtitleStyle: Equatable {
+    /// Value for `freetype-rel-fontsize`: 0 Smaller … 4 Larger.
+    var fontSize: Int
+    /// `freetype-color` takes an 0xRRGGBB integer.
+    var colorHex: Int
+
+    static let `default` = SubtitleStyle(fontSize: 2, colorHex: 0xFFFFFF)
+    static let sizeLabels = ["Smaller", "Small", "Normal", "Large", "Larger"]
+    static let palette: [(name: String, hex: Int)] = [
+        ("White", 0xFFFFFF), ("Yellow", 0xFFFF00), ("Cyan", 0x00FFFF),
+        ("Green", 0x00FF00), ("Orange", 0xFFA500)
+    ]
+
+    private enum Key {
+        static let fontSize = "subtitleFontSize"
+        static let colorHex = "subtitleColorHex"
+    }
+
+    static func load() -> SubtitleStyle {
+        let defaults = UserDefaults.standard
+        let size = defaults.object(forKey: Key.fontSize) as? Int ?? Self.default.fontSize
+        let color = defaults.object(forKey: Key.colorHex) as? Int ?? Self.default.colorHex
+        return SubtitleStyle(
+            fontSize: (0...4).contains(size) ? size : Self.default.fontSize,
+            colorHex: (0...0xFFFFFF).contains(color) ? color : Self.default.colorHex
+        )
+    }
+
+    func save() {
+        UserDefaults.standard.set(fontSize, forKey: Key.fontSize)
+        UserDefaults.standard.set(colorHex, forKey: Key.colorHex)
+    }
+
+    var sizeLabel: String { Self.sizeLabels[min(max(fontSize, 0), 4)] }
+    var colorName: String { Self.palette.first { $0.hex == colorHex }?.name ?? "Custom" }
+
+    var mediaOptions: [String] {
+        [":freetype-rel-fontsize=\(fontSize)", ":freetype-color=\(colorHex)"]
+    }
+}
+
 /// One playback session, backed by either AVPlayer or VLCMediaPlayer.
 final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     let engine: PlaybackEngine
@@ -72,6 +115,8 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     @Published private(set) var subtitleDelay: Double = 0
     @Published private(set) var externalSubtitleName: String? = nil
     @Published var subtitleError: String? = nil
+    /// Persisted across streams; applied to each new libVLC input.
+    @Published private(set) var subtitleStyle: SubtitleStyle = .default
 
     var onProgress: ((Double, Double) -> Void)?
 
@@ -108,6 +153,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     init(url: URL, startAt: Double?, preferredEngine: PlaybackEngine? = nil) {
         self.url = url
+        self.subtitleStyle = SubtitleStyle.load()
         self.pendingResume = (startAt ?? 0) > 20 ? startAt : nil
 
         if (preferredEngine ?? PlayerEnginePicker.engine(for: url)) == .vlc {
@@ -204,11 +250,18 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private func configureVLC() {
         guard let player = vlcPlayer else { return }
         player.delegate = self
-        player.media = VLCMedia(url: url)
-        // Keep network streams from dying on slow starts.
-        player.media?.addOption(":network-caching=1500")
-        player.media?.addOption(":live-caching=1500")
+        let media = VLCMedia(url: url)
+        applyMediaOptions(to: media)
+        player.media = media
         player.audio?.volume = Int32((volume * 100).rounded())
+    }
+
+    /// Caching keeps network streams alive on slow starts; the text-renderer
+    /// options are what make subtitle size and colour changes stick.
+    private func applyMediaOptions(to media: VLCMedia) {
+        media.addOption(":network-caching=1500")
+        media.addOption(":live-caching=1500")
+        for option in subtitleStyle.mediaOptions { media.addOption(option) }
     }
 
     func mediaPlayerStateChanged(_ aNotification: Notification) {
@@ -341,6 +394,57 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func adjustSubtitleDelay(by delta: Double) { setSubtitleDelay(subtitleDelay + delta) }
     func resetSubtitleDelay() { setSubtitleDelay(0) }
+
+    /// Text-renderer settings are read when an input starts, so a change has to
+    /// rebuild the current media. Position, sync, imported files and the chosen
+    /// track are restored immediately afterwards.
+    func applySubtitleStyle(_ style: SubtitleStyle) {
+        guard engine == .vlc, let player = vlcPlayer, style != subtitleStyle else { return }
+        let target = max(0, lastPosition)
+        let wasPlaying = player.isPlaying
+        let slaves = importedSubtitleURLs
+        let delay = subtitleDelay
+        let selected = selectedSubtitleTrackID
+
+        subtitleStyle = style
+        style.save()
+
+        pendingSubtitleURL = nil
+        player.stop()
+        let media = VLCMedia(url: url)
+        applyMediaOptions(to: media)
+        player.media = media
+        player.audio?.isMuted = isMuted
+        player.audio?.volume = Int32((volume * 100).rounded())
+        player.currentVideoSubTitleDelay = Int(delay * 1_000_000)
+
+        // Deferred refreshes from the old input must not touch this one.
+        subtitleGeneration += 1
+        subtitleTracks = []
+        selectedSubtitleTrackID = nil
+        trackRefreshAttempts = 0
+        lastTrackRefresh = .distantPast
+
+        if wasPlaying { player.play() }
+        pendingResume = target
+        resumeAttempts = 0
+        subtitleDelay = delay
+        for slave in slaves { attachSubtitle(at: slave) }
+
+        let generation = subtitleGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self, let player = self.vlcPlayer else { return }
+            guard self.subtitleGeneration == generation else { return }
+            self.refreshSubtitleTracks()
+            // An external slave enforces its own selection; only restore an
+            // embedded track when no slave is in play.
+            if slaves.isEmpty, let selected,
+               self.subtitleTracks.contains(where: { $0.id == selected }) {
+                self.selectSubtitleTrack(selected)
+            }
+            player.currentVideoSubTitleDelay = Int(self.subtitleDelay * 1_000_000)
+        }
+    }
 
     /// Copies an imported file into our temp directory so security-scoped URLs
     /// from the file panel or Finder stay readable without holding scopes open.
@@ -501,8 +605,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             guard let player = vlcPlayer else { return }
             player.stop()
             let media = VLCMedia(url: url)
-            media.addOption(":network-caching=1500")
-            media.addOption(":live-caching=1500")
+            applyMediaOptions(to: media)
             player.media = media
             player.audio?.isMuted = isMuted
             player.audio?.volume = Int32((volume * 100).rounded())

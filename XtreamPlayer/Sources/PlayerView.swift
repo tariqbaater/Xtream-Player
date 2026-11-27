@@ -54,9 +54,10 @@ struct PlayerView: View {
     @State private var mouseMonitor: Any?
     @State private var volumeHUDVisible = false
     @State private var volumeHUDTask: Task<Void, Never>?
-    /// Keyboard sync nudges need visible feedback when the menu is closed.
-    @State private var subtitleDelayHUDVisible = false
-    @State private var subtitleDelayHUDTask: Task<Void, Never>?
+    /// Sync and style changes need visible feedback when the menu is closed.
+    @State private var subtitleToastVisible = false
+    @State private var subtitleToastMessage = ""
+    @State private var subtitleToastTask: Task<Void, Never>?
     /// AirPlay runs in a separate AVFoundation session so this player can stay
     /// on VLCKit — required for the 4K HEVC live tier.
     @State private var showAirPlay = false
@@ -120,8 +121,8 @@ struct PlayerView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
 
-            if subtitleDelayHUDVisible {
-                subtitleDelayHUD
+            if subtitleToastVisible {
+                subtitleToast
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
 
@@ -145,7 +146,7 @@ struct PlayerView: View {
             model.stop()
             stopChromeTracking()
             volumeHUDTask?.cancel()
-            subtitleDelayHUDTask?.cancel()
+            subtitleToastTask?.cancel()
         }
         .onChange(of: model.didFinish) { _, finished in
             guard finished, !upNextDismissed else { return }
@@ -320,7 +321,7 @@ struct PlayerView: View {
         if let character = event.characters?.first, character == "[" || character == "]" {
             guard !showSubtitles else { return false }
             model.adjustSubtitleDelay(by: character == "[" ? -0.25 : 0.25)
-            flashSubtitleDelayHUD()
+            flashSubtitleToast("Subtitles \(subtitleDelayLabel)")
             return true
         }
 
@@ -395,22 +396,23 @@ struct PlayerView: View {
         }
     }
 
-    private func flashSubtitleDelayHUD() {
-        subtitleDelayHUDTask?.cancel()
-        withAnimation(.easeOut(duration: 0.12)) { subtitleDelayHUDVisible = true }
-        subtitleDelayHUDTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 900_000_000)
+    private func flashSubtitleToast(_ message: String) {
+        subtitleToastTask?.cancel()
+        subtitleToastMessage = message
+        withAnimation(.easeOut(duration: 0.12)) { subtitleToastVisible = true }
+        subtitleToastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) { subtitleDelayHUDVisible = false }
+            withAnimation(.easeOut(duration: 0.2)) { subtitleToastVisible = false }
         }
     }
 
-    private var subtitleDelayHUD: some View {
+    private var subtitleToast: some View {
         HStack(spacing: Theme.Space.sm) {
             Image(systemName: "captions.bubble")
                 .font(.system(size: Theme.TextSize.meta, weight: .semibold))
                 .foregroundStyle(.white)
-            Text("Subtitles \(subtitleDelayLabel)")
+            Text(subtitleToastMessage)
                 .font(.system(size: Theme.TextSize.body, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Theme.textHover)
         }
@@ -1448,6 +1450,70 @@ struct PlayerView: View {
 
                     Divider().overlay(.white.opacity(0.1))
 
+                    subtitleSectionLabel("Appearance")
+                    HStack {
+                        Text("Font size")
+                            .font(.system(size: Theme.TextSize.row, weight: .medium))
+                            .foregroundStyle(Theme.textHover)
+                        Spacer()
+                        Picker("", selection: Binding(
+                            get: { model.subtitleStyle.fontSize },
+                            set: { size in
+                                let style = SubtitleStyle(
+                                    fontSize: size,
+                                    colorHex: model.subtitleStyle.colorHex
+                                )
+                                model.applySubtitleStyle(style)
+                                flashSubtitleToast("Size: \(style.sizeLabel)")
+                            }
+                        )) {
+                            ForEach(0..<SubtitleStyle.sizeLabels.count, id: \.self) { index in
+                                Text(SubtitleStyle.sizeLabels[index]).tag(index)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .frame(width: 112)
+                    }
+                    HStack(spacing: Theme.Space.sm) {
+                        Text("Text color")
+                            .font(.system(size: Theme.TextSize.row, weight: .medium))
+                            .foregroundStyle(Theme.textHover)
+                        Spacer()
+                        ForEach(SubtitleStyle.palette.indices, id: \.self) { index in
+                            let option = SubtitleStyle.palette[index]
+                            let selected = model.subtitleStyle.colorHex == option.hex
+                            Button {
+                                let style = SubtitleStyle(
+                                    fontSize: model.subtitleStyle.fontSize,
+                                    colorHex: option.hex
+                                )
+                                model.applySubtitleStyle(style)
+                                flashSubtitleToast("Color: \(option.name)")
+                            } label: {
+                                Circle()
+                                    .fill(subtitleColor(option.hex))
+                                    .frame(width: 18, height: 18)
+                                    .overlay(
+                                        Circle().stroke(
+                                            .white.opacity(selected ? 1 : 0.25),
+                                            lineWidth: selected ? 2 : 1
+                                        )
+                                    )
+                                    .padding(2)
+                                    .background(selected ? Theme.overlayStrong : .clear, in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(option.name)
+                            .accessibilityLabel(option.name)
+                        }
+                    }
+                    Text("Size and color restart the stream briefly to take effect.")
+                        .font(.system(size: Theme.TextSize.caption))
+                        .foregroundStyle(.white.opacity(0.4))
+
+                    Divider().overlay(.white.opacity(0.1))
+
                     subtitleSectionLabel("External subtitles")
                     Button {
                         showSubtitleImporter = true
@@ -1478,6 +1544,14 @@ struct PlayerView: View {
             .frame(maxHeight: 420)
         }
         .background(Theme.background.opacity(0.96))
+    }
+
+    private func subtitleColor(_ hex: Int) -> Color {
+        Color(
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255
+        )
     }
 
     private func subtitleSectionLabel(_ title: String) -> some View {
