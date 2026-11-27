@@ -2360,7 +2360,7 @@ final class AppState: ObservableObject {
     }
 
     private func movieFingerprint(_ item: CatalogItem) -> String {
-        let title = TMDbText.normalized(item.title)
+        let title = TMDbText.matchIdentity(item.title)
         let year = item.year.map(String.init) ?? ""
         let providerID = item.tmdbID ?? ""
         return "\(title)|\(year)|\(providerID)"
