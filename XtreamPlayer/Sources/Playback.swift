@@ -1,8 +1,17 @@
 import AVFoundation
 import AVKit
 import Combine
+import ObjectiveC
 import SwiftUI
 import VLCKit
+
+/// The bundled VLCKit includes VLC's patched text-renderer API, but its Swift
+/// module map only exposes the Objective-C headers. These are the C functions
+/// from `vlc/libvlc_media_player.h` in that same framework.
+@_silgen_name("libvlc_video_set_textrenderer_int")
+private func libvlc_video_set_textrenderer_int(
+    _ player: UnsafeMutableRawPointer?, _ option: UInt32, _ value: Int32
+)
 
 /// Which engine is driving playback.
 ///
@@ -44,16 +53,18 @@ struct SubtitleTrack: Identifiable, Hashable {
     let name: String
 }
 
-/// Text-renderer settings for libVLC. These are media options, not player
-/// properties, so a change has to restart the input to take effect.
+/// Text-renderer settings for libVLC, applied live through VLCKit's
+/// `libvlc_video_set_textrenderer_int` API.
 struct SubtitleStyle: Equatable {
-    /// Value for `freetype-rel-fontsize`: 0 Smaller … 4 Larger.
+    /// VLC's `freetype-rel-fontsize` values, smallest text to largest. The
+    /// renderer divides the video height by this number, so bigger = smaller.
     var fontSize: Int
     /// `freetype-color` takes an 0xRRGGBB integer.
     var colorHex: Int
 
-    static let `default` = SubtitleStyle(fontSize: 2, colorHex: 0xFFFFFF)
+    static let sizes = [20, 18, 16, 12, 6]
     static let sizeLabels = ["Smaller", "Small", "Normal", "Large", "Larger"]
+    static let `default` = SubtitleStyle(fontSize: 12, colorHex: 0xFFFFFF)
     static let palette: [(name: String, hex: Int)] = [
         ("White", 0xFFFFFF), ("Yellow", 0xFFFF00), ("Cyan", 0x00FFFF),
         ("Green", 0x00FF00), ("Orange", 0xFFA500)
@@ -66,10 +77,15 @@ struct SubtitleStyle: Equatable {
 
     static func load() -> SubtitleStyle {
         let defaults = UserDefaults.standard
-        let size = defaults.object(forKey: Key.fontSize) as? Int ?? Self.default.fontSize
+        let savedSize = defaults.object(forKey: Key.fontSize) as? Int ?? Self.default.fontSize
+        // Earlier builds saved a 0…4 picker index, not VLC's actual value.
+        let legacy = [20, 18, 12, 12, 6]
+        let size = Self.sizes.contains(savedSize)
+            ? savedSize
+            : ((0..<legacy.count).contains(savedSize) ? legacy[savedSize] : Self.default.fontSize)
         let color = defaults.object(forKey: Key.colorHex) as? Int ?? Self.default.colorHex
         return SubtitleStyle(
-            fontSize: (0...4).contains(size) ? size : Self.default.fontSize,
+            fontSize: size,
             colorHex: (0...0xFFFFFF).contains(color) ? color : Self.default.colorHex
         )
     }
@@ -79,11 +95,40 @@ struct SubtitleStyle: Equatable {
         UserDefaults.standard.set(colorHex, forKey: Key.colorHex)
     }
 
-    var sizeLabel: String { Self.sizeLabels[min(max(fontSize, 0), 4)] }
-    var colorName: String { Self.palette.first { $0.hex == colorHex }?.name ?? "Custom" }
+    var sizeLabel: String {
+        let index = Self.sizes.firstIndex(of: fontSize) ?? 2
+        return Self.sizeLabels[index]
+    }
 
     var mediaOptions: [String] {
         [":freetype-rel-fontsize=\(fontSize)", ":freetype-color=\(colorHex)"]
+    }
+    var colorName: String { Self.palette.first { $0.hex == colorHex }?.name ?? "Custom" }
+
+    /// VLCKit's text-renderer option IDs, from `libvlc_media_player.h`.
+    private enum RendererOption {
+        static let fontSize: UInt32 = 1 // libvlc_textrender_fontsize
+        static let fontColor: UInt32 = 2 // libvlc_textrender_fontcolor
+    }
+
+    /// Applies directly to a running player — no media restart required.
+    func apply(to player: VLCMediaPlayer) {
+        guard let instance = SubtitleStyle.playerHandle(for: player) else { return }
+        libvlc_video_set_textrenderer_int(instance, RendererOption.fontSize, Int32(fontSize))
+        libvlc_video_set_textrenderer_int(instance, RendererOption.fontColor, Int32(colorHex))
+    }
+
+    /// VLCKit does not expose the `libvlc_media_player_t *` publicly, but the
+    /// bundled build includes VLC's text-renderer API which needs it. Read the
+    /// private `_playerInstance` ivar by offset rather than calling a private
+    /// Objective-C setter that could change between VLCKit releases.
+    private static func playerHandle(for player: VLCMediaPlayer) -> UnsafeMutableRawPointer? {
+        guard let ivar = class_getInstanceVariable(VLCMediaPlayer.self, "_playerInstance") else {
+            return nil
+        }
+        let base = Unmanaged.passUnretained(player).toOpaque()
+        let slot = base.advanced(by: ivar_getOffset(ivar))
+        return slot.assumingMemoryBound(to: UnsafeMutableRawPointer.self).pointee
     }
 }
 
@@ -153,7 +198,8 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     init(url: URL, startAt: Double?, preferredEngine: PlaybackEngine? = nil) {
         self.url = url
-        self.subtitleStyle = SubtitleStyle.load()
+        let initialStyle = SubtitleStyle.load()
+        self.subtitleStyle = initialStyle
         self.pendingResume = (startAt ?? 0) > 20 ? startAt : nil
 
         if (preferredEngine ?? PlayerEnginePicker.engine(for: url)) == .vlc {
@@ -174,6 +220,9 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         case .av:
             configureAV()
         case .vlc:
+            if let player = vlcPlayer {
+                initialStyle.apply(to: player)
+            }
             configureVLC()
         }
     }
@@ -256,8 +305,8 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         player.audio?.volume = Int32((volume * 100).rounded())
     }
 
-    /// Caching keeps network streams alive on slow starts; the text-renderer
-    /// options are what make subtitle size and colour changes stick.
+    /// Caching keeps network streams alive on slow starts. Renderer options
+    /// give each new input the saved style before its first subtitle frame.
     private func applyMediaOptions(to media: VLCMedia) {
         media.addOption(":network-caching=1500")
         media.addOption(":live-caching=1500")
@@ -395,55 +444,13 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     func adjustSubtitleDelay(by delta: Double) { setSubtitleDelay(subtitleDelay + delta) }
     func resetSubtitleDelay() { setSubtitleDelay(0) }
 
-    /// Text-renderer settings are read when an input starts, so a change has to
-    /// rebuild the current media. Position, sync, imported files and the chosen
-    /// track are restored immediately afterwards.
+    /// Applies size and colour directly to the running text renderer. No
+    /// restart, seek, or subtitle reattachment needed.
     func applySubtitleStyle(_ style: SubtitleStyle) {
         guard engine == .vlc, let player = vlcPlayer, style != subtitleStyle else { return }
-        let target = max(0, lastPosition)
-        let wasPlaying = player.isPlaying
-        let slaves = importedSubtitleURLs
-        let delay = subtitleDelay
-        let selected = selectedSubtitleTrackID
-
         subtitleStyle = style
         style.save()
-
-        pendingSubtitleURL = nil
-        player.stop()
-        let media = VLCMedia(url: url)
-        applyMediaOptions(to: media)
-        player.media = media
-        player.audio?.isMuted = isMuted
-        player.audio?.volume = Int32((volume * 100).rounded())
-        player.currentVideoSubTitleDelay = Int(delay * 1_000_000)
-
-        // Deferred refreshes from the old input must not touch this one.
-        subtitleGeneration += 1
-        subtitleTracks = []
-        selectedSubtitleTrackID = nil
-        trackRefreshAttempts = 0
-        lastTrackRefresh = .distantPast
-
-        if wasPlaying { player.play() }
-        pendingResume = target
-        resumeAttempts = 0
-        subtitleDelay = delay
-        for slave in slaves { attachSubtitle(at: slave) }
-
-        let generation = subtitleGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            guard let self, let player = self.vlcPlayer else { return }
-            guard self.subtitleGeneration == generation else { return }
-            self.refreshSubtitleTracks()
-            // An external slave enforces its own selection; only restore an
-            // embedded track when no slave is in play.
-            if slaves.isEmpty, let selected,
-               self.subtitleTracks.contains(where: { $0.id == selected }) {
-                self.selectSubtitleTrack(selected)
-            }
-            player.currentVideoSubTitleDelay = Int(self.subtitleDelay * 1_000_000)
-        }
+        style.apply(to: player)
     }
 
     /// Copies an imported file into our temp directory so security-scoped URLs

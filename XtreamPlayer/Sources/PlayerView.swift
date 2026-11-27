@@ -1467,8 +1467,8 @@ struct PlayerView: View {
                                 flashSubtitleToast("Size: \(style.sizeLabel)")
                             }
                         )) {
-                            ForEach(0..<SubtitleStyle.sizeLabels.count, id: \.self) { index in
-                                Text(SubtitleStyle.sizeLabels[index]).tag(index)
+                            ForEach(Array(SubtitleStyle.sizes.enumerated()), id: \.offset) { index, size in
+                                Text(SubtitleStyle.sizeLabels[index]).tag(size)
                             }
                         }
                         .pickerStyle(.menu)
@@ -1508,7 +1508,7 @@ struct PlayerView: View {
                             .accessibilityLabel(option.name)
                         }
                     }
-                    Text("Size and color restart the stream briefly to take effect.")
+                    Text("Size and color apply immediately; the next stream uses them too.")
                         .font(.system(size: Theme.TextSize.caption))
                         .foregroundStyle(.white.opacity(0.4))
 
