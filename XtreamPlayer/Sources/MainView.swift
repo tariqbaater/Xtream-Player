@@ -906,14 +906,12 @@ private struct TopBarView: View {
 
 private enum JumpToTopScroll {
     static let topAnchorID = "catalog-top"
-    static let coordinateSpace = "catalog-scroll"
 }
 
 /// Vertical scroll container for the catalogue panes. The floating button is
 /// deliberately outside the scroll view so it stays pinned while artwork
-/// moves underneath it.
+/// moves underneath it. It stays visible so it is easy to discover.
 private struct JumpToTopScrollView<Content: View>: View {
-    @State private var showsJumpToTop = false
     private let content: () -> Content
 
     init(@ViewBuilder content: @escaping () -> Content) {
@@ -924,32 +922,18 @@ private struct JumpToTopScrollView<Content: View>: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    GeometryReader { geometry in
-                        Color.clear
-                            .preference(
-                                key: ScrollOffsetPreferenceKey.self,
-                                value: -geometry.frame(in: .named(JumpToTopScroll.coordinateSpace)).minY
-                            )
-                    }
-                    .frame(height: Theme.Space.hairline)
-                    .id(JumpToTopScroll.topAnchorID)
+                    Color.clear
+                        .frame(height: Theme.Space.hairline)
+                        .id(JumpToTopScroll.topAnchorID)
 
                     content()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .coordinateSpace(name: JumpToTopScroll.coordinateSpace)
-            .onPreferenceChange(ScrollOffsetPreferenceKey.self) { offset in
-                let shouldShow = offset > 180
-                guard shouldShow != showsJumpToTop else { return }
-                withAnimation(.easeInOut(duration: 0.16)) { showsJumpToTop = shouldShow }
-            }
             .overlay(alignment: .bottomTrailing) {
-                if showsJumpToTop {
-                    jumpToTopButton {
-                        withAnimation(.easeOut(duration: 0.24)) {
-                            proxy.scrollTo(JumpToTopScroll.topAnchorID, anchor: .top)
-                        }
+                jumpToTopButton {
+                    withAnimation(.easeOut(duration: 0.24)) {
+                        proxy.scrollTo(JumpToTopScroll.topAnchorID, anchor: .top)
                     }
                 }
             }
@@ -961,8 +945,8 @@ private struct JumpToTopScrollView<Content: View>: View {
             Image(systemName: "arrow.up")
                 .font(.system(size: Theme.TextSize.control, weight: .bold))
                 .foregroundStyle(Theme.textPrimary)
-                .frame(width: 34, height: 34)
-                .background(Theme.surfaceRaised.opacity(0.95), in: Circle())
+                .frame(width: 38, height: 38)
+                .background(Theme.surfaceRaised.opacity(0.92), in: Circle())
                 .overlay(
                     Circle()
                         .stroke(Theme.overlayEmphasis, lineWidth: 1)
@@ -974,15 +958,6 @@ private struct JumpToTopScrollView<Content: View>: View {
         .padding(.trailing, Theme.Space.xxlPlus)
         .padding(.bottom, Theme.Space.xxlPlus)
         .themeShadow(.floating)
-        .transition(.opacity)
-    }
-}
-
-private struct ScrollOffsetPreferenceKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
     }
 }
 
