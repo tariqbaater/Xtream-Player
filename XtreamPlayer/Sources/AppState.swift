@@ -1543,6 +1543,14 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Only the drilled-down movie grid shows release-year badges and keeps
+    /// TMDb's chronological order; the collection list has its own ordering.
+    var isViewingCollectionDetail: Bool {
+        guard section == .movies else { return false }
+        if case .collection = categorySelection[.movies] { return true }
+        return false
+    }
+
     func categoryCount(for id: String, in section: Section) -> Int {
         categoryCounts[section]?[id] ?? 0
     }
@@ -2521,14 +2529,22 @@ final class AppState: ObservableObject {
     }
 
     /// Turns cached movie matches into collections with at least two provider
-    /// movies. TMDb part order is preserved so sequels appear in sequence.
+    /// movies. Movies are ordered by TMDb release year, then collection part
+    /// order, so the grid can be played as a chronological series.
     private func rebuildCollections() {
+        struct CollectionEntry {
+            let order: Int
+            let item: CatalogItem
+            let tmdbID: Int
+            let year: Int?
+        }
+
         let account = catalogAccount
         let itemsByID = Dictionary(
             (catalog[.movies] ?? []).map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        var grouped: [String: [(order: Int, item: CatalogItem, tmdbID: Int)]] = [:]
+        var grouped: [String: [CollectionEntry]] = [:]
         var seenTMDbIDs = Set<Int>()
 
         for record in tmdbCache.movies.values {
@@ -2541,8 +2557,23 @@ final class AppState: ObservableObject {
                   seenTMDbIDs.insert(tmdbID).inserted else { continue }
             let key = String(collectionID)
             let parts = tmdbCache.collections[key]?.details.parts ?? []
-            let order = parts.firstIndex { $0.id == tmdbID } ?? Int.max
-            grouped[key, default: []].append((order, item, tmdbID))
+            let partIndex = parts.firstIndex { $0.id == tmdbID }
+            let part = partIndex.map { parts[$0] }
+            var releaseYear: Int?
+            if let date = part?.releaseDate,
+               let parsed = TMDbText.year(from: date), parsed > 0 {
+                releaseYear = parsed
+            } else if let providerYear = item.year, providerYear > 0 {
+                releaseYear = providerYear
+            }
+            grouped[key, default: []].append(
+                CollectionEntry(
+                    order: partIndex ?? Int.max,
+                    item: item,
+                    tmdbID: tmdbID,
+                    year: releaseYear
+                )
+            )
         }
 
         var rebuilt: [MovieCollection] = []
@@ -2550,9 +2581,16 @@ final class AppState: ObservableObject {
         for (id, entries) in grouped where entries.count >= 2 {
             guard let details = tmdbCache.collections[id]?.details else { continue }
             let ordered = entries.sorted { left, right in
+                let leftYear = left.year ?? Int.max
+                let rightYear = right.year ?? Int.max
+                if leftYear != rightYear { return leftYear < rightYear }
                 if left.order != right.order { return left.order < right.order }
                 return left.item.title.localizedStandardCompare(right.item.title) == .orderedAscending
-            }.map(\.item)
+            }.map { entry -> CatalogItem in
+                var item = entry.item
+                if let year = entry.year { item.year = year }
+                return item
+            }
             rebuilt.append(
                 MovieCollection(
                     id: id,

@@ -1169,6 +1169,7 @@ private struct CatalogContentView: View {
                             // buttons inside a Button label never receive clicks.
                             PosterCard(
                                 item: item,
+                                yearBadge: state.isViewingCollectionDetail ? item.year : nil,
                                 onRemoveFromResume: canRemove ? { removeFromResume(item) } : nil,
                                 onShowInfo: { state.showInfo(for: item) },
                                 onOpen: { state.activate(item) }
@@ -1360,6 +1361,9 @@ private struct RecommendationRow: View {
 
 private struct PosterCard: View {
     let item: CatalogItem
+    /// Collection cards show the TMDb release year instead of the provider
+    /// rating, so a series can be read in playback order at a glance.
+    var yearBadge: Int? = nil
     /// Set only on Continue Watching cards: shows a ✕ to drop the entry.
     var onRemoveFromResume: (() -> Void)? = nil
     /// Opens the details sheet so the metadata can be read before playing.
@@ -1369,6 +1373,12 @@ private struct PosterCard: View {
     var onOpen: (() -> Void)? = nil
     @EnvironmentObject private var library: LibraryStore
     @State private var hover = false
+
+    private var badgeText: String? {
+        if let yearBadge { return String(yearBadge) }
+        guard let subtitle = item.subtitle, !subtitle.isEmpty, subtitle != "0" else { return nil }
+        return subtitle
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.smPlus) {
@@ -1390,7 +1400,7 @@ private struct PosterCard: View {
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.15)) { hover = hovering }
         }
-        .help(item.title)
+        .help(yearBadge.map { "\(item.title) (\($0))" } ?? item.title)
     }
 
     private var poster: some View {
@@ -1402,10 +1412,11 @@ private struct PosterCard: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .overlay(alignment: .topLeading) {
-                    if let subtitle = item.subtitle, !subtitle.isEmpty, subtitle != "0" {
-                        Text(subtitle)
+                    if let badgeText {
+                        Text(badgeText)
                             .font(.system(size: Theme.TextSize.caption, weight: .bold))
                             .foregroundStyle(.white)
+                            .monospacedDigit()
                             .padding(.horizontal, Theme.Space.xsPlus)
                             .padding(.vertical, Theme.Space.tiny)
                             .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: Theme.Radius.xs))
