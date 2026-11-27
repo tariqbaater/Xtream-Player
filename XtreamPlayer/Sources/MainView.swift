@@ -624,6 +624,29 @@ private struct TopBarView: View {
                 .help("Matching your movies against TMDb. Cached matches are reused, so this only runs once per title.")
             }
 
+            if state.isViewingCollectionDetail,
+               let collectionID = state.viewedCollectionID,
+               !state.collectionQueue(for: collectionID).isEmpty {
+                Button {
+                    state.playCollection(collectionID)
+                } label: {
+                    HStack(spacing: Theme.Space.sm) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: Theme.TextSize.caption, weight: .bold))
+                        Text("Play All")
+                            .font(.system(size: Theme.TextSize.body, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, Theme.Space.lg)
+                    .padding(.vertical, Theme.Space.xsPlus)
+                    .background(Theme.accentGradient, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Play every movie in this collection, in release order")
+                .accessibilityLabel("Play all movies in this collection")
+            }
+
             if canSort {
                 sortMenu
             }

@@ -55,10 +55,11 @@ struct ResumeEntry: Codable, Identifiable, Hashable {
         duration > 1 && position / duration >= 0.95
     }
 
-    /// The shelf badge is "Up Next · ...", but the player should show the
-    /// ordinary series label once that successor is actually playing.
+    /// The shelf badge is "Up Next · ...", but once that successor is playing
+    /// the player should show its ordinary label. Applies to both episodes and
+    /// the next movie in a collection.
     var playerSubtitle: String? {
-        guard kind == .series, let subtitle else { return nil }
+        guard let subtitle else { return nil }
         let prefix = "Up Next · "
         return subtitle.hasPrefix(prefix) ? String(subtitle.dropFirst(prefix.count)) : subtitle
     }
@@ -283,8 +284,8 @@ final class LibraryStore: ObservableObject {
         episodeNum: Int?,
         position: Double,
         duration: Double,
-        /// When an episode finishes, its resume slot is replaced by this entry
-        /// so the shelf still knows which episode comes next.
+        /// When an episode or collection movie finishes, its resume slot is
+        /// replaced by this entry so the shelf still knows what comes next.
         next: ResumeEntry? = nil
     ) {
         guard position.isFinite, position >= 0 else { return }

@@ -445,6 +445,10 @@ struct PlayerItem: Identifiable {
     let season: Int?
     let episodeNum: Int?
     let startAt: Double?
+    /// Set for movies opened from a TMDb collection. It lets the player offer
+    /// the next film and list sequels without leaving playback.
+    var collectionID: String? = nil
+    var collectionTitle: String? = nil
 }
 
 extension String {

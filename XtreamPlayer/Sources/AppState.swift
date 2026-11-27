@@ -1557,6 +1557,13 @@ final class AppState: ObservableObject {
         return false
     }
 
+    var viewedCollectionID: String? {
+        guard section == .movies, case .collection(let id) = categorySelection[.movies] else {
+            return nil
+        }
+        return id
+    }
+
     func categoryCount(for id: String, in section: Section) -> Int {
         categoryCounts[section]?[id] ?? 0
     }
@@ -3108,6 +3115,14 @@ final class AppState: ObservableObject {
     // MARK: Playback
 
     func activate(_ item: CatalogItem) {
+        // A movie opened while browsing a collection keeps that context, so a
+        // single title can still roll into the rest of the series.
+        if item.kind == .movie,
+           let collectionID = viewedCollectionID,
+           collectionQueue(for: collectionID).contains(where: { $0.id == item.id }) {
+            playCollectionItem(collectionID: collectionID, itemID: item.id)
+            return
+        }
         switch item.kind {
         case .live:
             playLive(item)
@@ -3219,6 +3234,42 @@ final class AppState: ObservableObject {
             season: episode.season,
             episodeNum: episode.episodeNum,
             startAt: resume?.position
+        )
+    }
+
+    /// Provider movies in this TMDb collection, already ordered by release year.
+    /// Used both by the browser's Play All button and by the player's sequel list.
+    func collectionQueue(for id: String) -> [CatalogItem] {
+        collectionMovies[id] ?? []
+    }
+
+    func playCollection(_ id: String) {
+        guard let first = collectionQueue(for: id).first else { return }
+        playCollectionItem(collectionID: id, itemID: first.id)
+    }
+
+    func playCollectionItem(collectionID: String, itemID: String) {
+        guard let item = collectionQueue(for: collectionID).first(where: { $0.id == itemID }),
+              let url = streamURL(for: item) else { return }
+        seriesTarget = nil
+        infoTarget = nil
+        let resume = LibraryStore.shared.resumeEntry(kind: .movie, itemID: item.id)
+        let collectionTitle = collections.first { $0.id == collectionID }?.name
+        playerItem = PlayerItem(
+            kind: .movie,
+            itemID: item.id,
+            title: item.title,
+            subtitle: collectionTitle ?? item.subtitle,
+            url: url,
+            artwork: item.image,
+            ext: item.ext,
+            seriesID: nil,
+            seriesTitle: nil,
+            season: nil,
+            episodeNum: nil,
+            startAt: resume?.position ?? item.startAt,
+            collectionID: collectionID,
+            collectionTitle: collectionTitle
         )
     }
 

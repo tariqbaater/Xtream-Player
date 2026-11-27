@@ -166,8 +166,11 @@ python3 -m http.server 8100 --directory mock
   a set; ambiguous titles are skipped rather than guessed. Provider rows that
   append a bare release year, such as `The Bourne Identity 2002`, are matched to
   TMDb's year-free title. Each movie shows its TMDb release year and the grid is
-  ordered by year, so a series can be played chronologically. Search matches
-  collection names, movie titles and years.
+  ordered by year, so a series can be played chronologically. Star individual
+  movies from the card or details sheet, or use **Play All** in a collection to
+  play the whole set in order. The player autoplays the next movie at the end,
+  just like an episode, and its collection button lets you jump to any sequel.
+  Search matches collection names, movie titles and years.
   The key is kept in the Keychain, and confirmed matches are
   cached on disk, so repeat visits reuse them without requests. Uncertain or
   failed titles are retried only after a long interval. Removing the key hides

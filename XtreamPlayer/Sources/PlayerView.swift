@@ -12,12 +12,16 @@ struct PlayerView: View {
     @StateObject private var model: PlayerModel
     @State private var showInfo = false
     @State private var showEpisodes = false
+    @State private var showCollection = false
     @State private var series: SeriesDetail?
     /// Flattened once when the detail response arrives. The player body is
     /// re-evaluated at the engine's tick rate, so re-sorting every season there
     /// would build hundreds of episode arrays per second.
     @State private var orderedEpisodes: [Episode] = []
     @State private var currentEpisodeIndex: Int?
+    /// Snapshot of the TMDb collection queue. The player body re-evaluates at
+    /// the engine's tick rate, so the list is read once instead of per frame.
+    @State private var collectionItems: [CatalogItem] = []
     @State private var seriesError: String?
     @State private var seriesLoading = false
     @State private var season: Int?
@@ -66,6 +70,7 @@ struct PlayerView: View {
     }
 
     private var isSeriesEpisode: Bool { item.seriesID != nil }
+    private var isCollectionMovie: Bool { item.collectionID != nil }
 
     var body: some View {
         ZStack {
@@ -96,8 +101,12 @@ struct PlayerView: View {
                 liveChannelPanel
             }
 
-            if shouldOfferUpNext, let next = nextEpisode {
-                upNextOverlay(next)
+            if shouldOfferUpNext {
+                if isCollectionMovie, let next = nextCollectionItem {
+                    upNextOverlay(next)
+                } else if let next = nextEpisode {
+                    upNextOverlay(next)
+                }
             }
 
             if volumeHUDVisible {
@@ -114,6 +123,9 @@ struct PlayerView: View {
             model.setVolume(savedVolume)
             model.start()
             if isSeriesEpisode { Task { await loadSeries() } }
+            if let collectionID = item.collectionID {
+                collectionItems = state.collectionQueue(for: collectionID)
+            }
             if item.kind == .movie { Task { await loadMovieInfo() } }
             startChromeTracking()
         }
@@ -124,8 +136,12 @@ struct PlayerView: View {
             volumeHUDTask?.cancel()
         }
         .onChange(of: model.didFinish) { _, finished in
-            guard finished, !upNextDismissed, let next = nextEpisode else { return }
-            playNext(next)
+            guard finished, !upNextDismissed else { return }
+            if isCollectionMovie, let next = nextCollectionItem {
+                playNext(next)
+            } else if let next = nextEpisode {
+                playNext(next)
+            }
         }
         .onChange(of: showChannels) { _, open in
             if !open { channelSearch = "" }
@@ -138,6 +154,7 @@ struct PlayerView: View {
             AirPlayCastView(url: item.url, title: item.title)
         }
         .animation(.easeInOut(duration: 0.2), value: showEpisodes)
+        .animation(.easeInOut(duration: 0.2), value: showCollection)
         .animation(.easeInOut(duration: 0.2), value: showChannels)
         .animation(.easeInOut(duration: 0.16), value: showInfo)
         .animation(.easeInOut(duration: 0.22), value: shouldOfferUpNext)
@@ -176,7 +193,7 @@ struct PlayerView: View {
         model.error == nil
             && model.isPlaying
             && !pointerInChrome
-            && !showInfo && !showEpisodes
+            && !showInfo && !showEpisodes && !showCollection
     }
 
     private func startChromeTracking() {
@@ -550,6 +567,13 @@ struct PlayerView: View {
                         }
                     }
 
+                    if isCollectionMovie {
+                        transportButton("backward.end.fill", help: "Previous movie",
+                                        enabled: previousCollectionItem != nil) {
+                            if let movie = previousCollectionItem { play(movie) }
+                        }
+                    }
+
                     if !isLiveItem {
                         transportButton("gobackward.10", help: "Back 10 seconds (←)") {
                             model.skip(by: -10)
@@ -587,6 +611,13 @@ struct PlayerView: View {
                         transportButton("forward.end.fill", help: "Next episode",
                                         enabled: nextEpisode != nil) {
                             if let episode = nextEpisode { play(episode) }
+                        }
+                    }
+
+                    if isCollectionMovie {
+                        transportButton("forward.end.fill", help: "Next movie",
+                                        enabled: nextCollectionItem != nil) {
+                            if let movie = nextCollectionItem { play(movie) }
                         }
                     }
                 }
@@ -651,6 +682,33 @@ struct PlayerView: View {
                                  attachmentAnchor: .point(.top),
                                  arrowEdge: .bottom) {
                             episodePanel
+                                .frame(width: 380, height: 520)
+                                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)
+                                        .stroke(Theme.overlayStrong)
+                                )
+                        }
+                    }
+
+                    if isCollectionMovie {
+                        Button {
+                            showCollection.toggle()
+                        } label: {
+                            Image(systemName: "rectangle.stack")
+                                .font(.system(size: Theme.TextSize.control, weight: .semibold))
+                                .foregroundStyle(Theme.textHover)
+                                .frame(width: 26, height: 26)
+                                .background(.white.opacity(showCollection ? 0.28 : 0.14), in: Circle())
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Movies in this collection")
+                        .accessibilityLabel(showCollection ? "Hide collection movies" : "Show collection movies")
+                        .popover(isPresented: $showCollection,
+                                 attachmentAnchor: .point(.top),
+                                 arrowEdge: .bottom) {
+                            collectionPanel
                                 .frame(width: 380, height: 520)
                                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
                                 .overlay(
@@ -872,9 +930,38 @@ struct PlayerView: View {
         return orderedEpisodes[index + 1]
     }
 
-    /// A finished episode's slot is replaced by its successor, so Continue
-    /// Watching still points at the right place when the viewer comes back.
+    private var currentCollectionIndex: Int? {
+        collectionItems.firstIndex { $0.id == item.itemID }
+    }
+
+    private var previousCollectionItem: CatalogItem? {
+        guard let index = currentCollectionIndex, index > 0 else { return nil }
+        return collectionItems[index - 1]
+    }
+
+    private var nextCollectionItem: CatalogItem? {
+        guard let index = currentCollectionIndex, index + 1 < collectionItems.count else { return nil }
+        return collectionItems[index + 1]
+    }
+
+    /// A finished episode's or movie's slot is replaced by its successor, so
+    /// Continue Watching still points at the right place on return.
     private var nextUpEntry: ResumeEntry? {
+        if isCollectionMovie, let next = nextCollectionItem {
+            return ResumeEntry(
+                kind: .movie,
+                itemID: next.id,
+                title: next.title,
+                subtitle: "Up Next · \(next.title)",
+                image: next.image?.absoluteString,
+                ext: next.ext,
+                seriesID: nil,
+                season: nil,
+                episodeNum: nil,
+                position: 0,
+                duration: 1
+            )
+        }
         guard let next = nextEpisode else { return nil }
         let series = item.seriesTitle ?? ""
         let label = "S\(next.season) · E\(next.episodeNum)"
@@ -915,6 +1002,17 @@ struct PlayerView: View {
         play(episode)
     }
 
+    private func play(_ movie: CatalogItem) {
+        guard let collectionID = item.collectionID else { return }
+        state.playCollectionItem(collectionID: collectionID, itemID: movie.id)
+    }
+
+    private func playNext(_ movie: CatalogItem) {
+        guard !advancedToNext else { return }
+        advancedToNext = true
+        play(movie)
+    }
+
     // MARK: Up next
 
     /// Seconds left in the current stream, or infinity while its length is
@@ -928,11 +1026,11 @@ struct PlayerView: View {
         Int(ceil(remainingTime))
     }
 
-    /// Offered for the final 25 seconds of an episode. Cancelling hides it and
-    /// disables the automatic switch for this episode only.
+    /// Offered for the final 25 seconds of an episode or collection movie.
+    /// Cancelling hides it and disables the automatic switch for this title only.
     private var shouldOfferUpNext: Bool {
-        isSeriesEpisode
-            && nextEpisode != nil
+        (isSeriesEpisode || isCollectionMovie)
+            && (isCollectionMovie ? nextCollectionItem != nil : nextEpisode != nil)
             && !upNextDismissed
             && model.error == nil
             && model.duration > 1
@@ -1020,6 +1118,95 @@ struct PlayerView: View {
         .themeShadow(.floating)
     }
 
+    private func upNextOverlay(_ movie: CatalogItem) -> some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                upNextCard(movie)
+            }
+        }
+        .padding(.leading, 22 + sidePanelWidth)
+        .padding(.trailing, Theme.Space.jumbo)
+        .padding(.bottom, Theme.Space.massive)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func upNextCard(_ movie: CatalogItem) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.mdPlus) {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: "forward.end.fill")
+                    .font(.system(size: Theme.TextSize.microPlus, weight: .bold))
+                    .foregroundStyle(Theme.accentSoft)
+                Text("UP NEXT")
+                    .font(.system(size: Theme.TextSize.caption, weight: .heavy))
+                    .tracking(0.8)
+                    .foregroundStyle(Theme.accentSoft)
+                Spacer()
+                Text(upNextCountdown > 0 ? "Playing in \(upNextCountdown)s" : "Starting…")
+                    .font(.system(size: Theme.TextSize.meta, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+
+            VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                Text(movie.title)
+                    .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(collectionPositionLabel(for: movie))
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+
+            HStack(spacing: Theme.Space.md) {
+                Button {
+                    playNext(movie)
+                } label: {
+                    Text("Play Now")
+                        .font(.system(size: Theme.TextSize.body, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, Theme.Space.xxl)
+                        .padding(.vertical, Theme.Space.sm)
+                        .background(Theme.accentGradient, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Play the next movie now")
+
+                Button {
+                    upNextDismissed = true
+                } label: {
+                    Text("Cancel")
+                        .font(.system(size: Theme.TextSize.body, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .padding(.horizontal, Theme.Space.xl)
+                        .padding(.vertical, Theme.Space.sm)
+                        .background(Theme.overlayStrong, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Stay on this movie")
+            }
+        }
+        .padding(Theme.Space.xxl)
+        .frame(width: 300, alignment: .leading)
+        .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
+                .stroke(Theme.overlayStrong)
+        )
+        .themeShadow(.floating)
+    }
+
+    private func collectionPositionLabel(for movie: CatalogItem) -> String {
+        var parts: [String] = []
+        if let index = collectionItems.firstIndex(where: { $0.id == movie.id }) {
+            parts.append("\(index + 1) of \(collectionItems.count)")
+        }
+        if let year = movie.year { parts.append(String(year)) }
+        return parts.isEmpty ? (item.collectionTitle ?? "Collection") : parts.joined(separator: " · ")
+    }
+
     // MARK: Details
 
     private var infoOverlay: some View {
@@ -1077,6 +1264,112 @@ struct PlayerView: View {
             .themeShadow(.modal)
         }
         .transition(.opacity)
+    }
+
+    // MARK: Collection movies
+
+    @ViewBuilder
+    private var collectionPanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                    Text(item.collectionTitle ?? "Collection")
+                        .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("\(collectionItems.count) movies · release order")
+                        .font(.system(size: Theme.TextSize.meta))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+                Spacer()
+                Button { showCollection = false } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: Theme.TextSize.meta, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .frame(width: 22, height: 22)
+                        .background(Theme.overlayStrong, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled(true)
+            }
+            .padding(Theme.Space.xxl)
+
+            Divider().overlay(.white.opacity(0.1))
+
+            if collectionItems.isEmpty {
+                StateView(
+                    icon: "tray",
+                    title: "No movies in this collection",
+                    message: "The collection queue was rebuilt while this player was open."
+                )
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: Theme.Space.tiny) {
+                        ForEach(Array(collectionItems.enumerated()), id: \.element.id) { index, movie in
+                            collectionRow(index: index + 1, movie: movie)
+                        }
+                    }
+                    .padding(.vertical, Theme.Space.sm)
+                }
+            }
+        }
+        .background(Theme.background.opacity(0.96))
+    }
+
+    private func collectionRow(index: Int, movie: CatalogItem) -> some View {
+        let active = movie.id == item.itemID
+        let resume = library.resumeEntry(kind: .movie, itemID: movie.id)
+        return Button {
+            play(movie)
+            showCollection = false
+        } label: {
+            HStack(alignment: .top, spacing: Theme.Space.lg) {
+                Text(String(format: "%02d", index))
+                    .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(active ? Theme.accentSoft : .white.opacity(0.4))
+                    .frame(width: 22, alignment: .trailing)
+
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                    Text(movie.title)
+                        .font(.system(size: Theme.TextSize.row, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? .white : Theme.textHover)
+                        .lineLimit(1)
+                    HStack(spacing: Theme.Space.xsPlus) {
+                        if let year = movie.year {
+                            Text(String(year))
+                        }
+                        if active {
+                            Text("Playing").foregroundStyle(Theme.accentSoft)
+                        } else if let resume, !resume.isFinished, resume.position > 0 {
+                            Text("Resume \(timeLabel(resume.position))").foregroundStyle(.white.opacity(0.45))
+                        } else if library.isFavorite(movie) {
+                            Text("Favorite").foregroundStyle(Theme.favorite)
+                        }
+                    }
+                    .font(.system(size: Theme.TextSize.captionPlus))
+                    .foregroundStyle(.white.opacity(0.5))
+                }
+
+                Spacer(minLength: 0)
+
+                if active {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: Theme.TextSize.micro))
+                        .foregroundStyle(Theme.accentSoft)
+                        .padding(.top, Theme.Space.tinyPlus)
+                }
+            }
+            .padding(.horizontal, Theme.Space.xxl)
+            .padding(.vertical, Theme.Space.smPlus)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                    .fill(active ? Theme.fillHover : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, Theme.Space.sm)
     }
 
     // MARK: Episodes

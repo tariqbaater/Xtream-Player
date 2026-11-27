@@ -303,6 +303,7 @@ struct MediaInfoSheet: View {
                         .lineLimit(1)
                 }
                 Spacer()
+                FavoriteButton(item: catalogItem, revealed: true)
                 Button("Close") { state.infoTarget = nil }
                     .buttonStyle(.plain)
                     .font(.system(size: Theme.TextSize.body, weight: .medium))
