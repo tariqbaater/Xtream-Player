@@ -165,7 +165,8 @@ python3 -m http.server 8100 --directory mock
   movies by TMDb `belongs_to_collection`, so sequels and trilogies are browsed as
   a set; ambiguous titles are skipped rather than guessed. Each movie shows its
   TMDb release year and the grid is ordered by year, so a series can be played
-  chronologically. The key is kept in the Keychain, and confirmed matches are
+  chronologically. Search matches collection names, movie titles and years.
+  The key is kept in the Keychain, and confirmed matches are
   cached on disk, so repeat visits reuse them without requests. Uncertain or
   failed titles are retried only after a long interval. Removing the key hides
   the feature without touching your library.

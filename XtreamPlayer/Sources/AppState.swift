@@ -349,6 +349,12 @@ final class AppState: ObservableObject {
         searchText = text
     }
 
+    /// Clear the query from an empty-state action without leaving a stale
+    /// debounce task behind.
+    func clearSearch() {
+        resetSearch()
+    }
+
     /// Source changes must drop the current query immediately, without waiting
     /// for the debounce timer to fire.
     private func resetSearch() {
@@ -2135,7 +2141,9 @@ final class AppState: ObservableObject {
         case .collections:
             result = []
         case .collection(let id):
-            result = collectionItems(for: id).filter(matchesQuery)
+            // `collectionItems` already applied the query, including year
+            // matches. The generic title-only filter would discard those.
+            result = collectionItems(for: id)
         default:
             let all = catalog[section] ?? []
             switch categorySelection[section] {
@@ -2358,11 +2366,31 @@ final class AppState: ObservableObject {
         return "\(title)|\(year)|\(providerID)"
     }
 
+    /// Collections search matches the collection name and every contained
+    /// movie's title or release year, so a franchise can be found by a sequel
+    /// or by the year shown on its card.
+    func filteredCollections(for query: String? = nil) -> [MovieCollection] {
+        let text = (query ?? activeSearchQuery)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !text.isEmpty else { return collections }
+        return collections.filter { collection in
+            collection.name.lowercased().contains(text)
+                || collection.movies.contains { matchesCollectionQuery(text, in: $0) }
+        }
+    }
+
+    private func matchesCollectionQuery(_ query: String, in item: CatalogItem) -> Bool {
+        if item.title.lowercased().contains(query) { return true }
+        guard let year = item.year else { return false }
+        return String(year).hasPrefix(query)
+    }
+
     private func collectionItems(for id: String) -> [CatalogItem] {
         let query = activeSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let items = collectionMovies[id] ?? []
         guard !query.isEmpty else { return items }
-        return items.filter { $0.title.lowercased().contains(query) }
+        return items.filter { matchesCollectionQuery(query, in: $0) }
     }
 
     private func prepareCollections(trigger: String) async {

@@ -9,9 +9,13 @@ struct CollectionsView: View {
         [GridItem(.adaptive(minimum: 170, maximum: 260), spacing: Theme.Space.xxlPlus)]
     }
 
+    private var visibleCollections: [MovieCollection] {
+        state.filteredCollections()
+    }
+
     var body: some View {
         Group {
-            if state.collections.isEmpty {
+            if visibleCollections.isEmpty {
                 emptyState
             } else {
                 JumpToTopScrollView {
@@ -20,7 +24,7 @@ struct CollectionsView: View {
                             collectionWarning(error)
                         }
                         LazyVGrid(columns: columns, alignment: .leading, spacing: Theme.Space.xxlPlus) {
-                            ForEach(state.collections) { collection in
+                            ForEach(visibleCollections) { collection in
                                 CollectionCard(collection: collection) {
                                     state.openCollection(collection.id)
                                 }
@@ -65,7 +69,16 @@ struct CollectionsView: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if let error = state.collectionError {
+        if !state.activeSearchQuery.isEmpty && !state.collections.isEmpty {
+            StateView(
+                icon: "magnifyingglass",
+                title: "No matching collections",
+                message: "No collection name, movie title or release year matches “\(state.activeSearchQuery)”.",
+                actionTitle: "Clear Search"
+            ) {
+                state.clearSearch()
+            }
+        } else if let error = state.collectionError {
             StateView(
                 icon: "exclamationmark.triangle",
                 title: "Couldn't check TMDb",

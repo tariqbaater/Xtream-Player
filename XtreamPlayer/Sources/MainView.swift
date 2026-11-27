@@ -761,7 +761,10 @@ private struct TopBarView: View {
         }
 
         if state.section == .movies, case .collections = state.selection(for: .movies) {
-            let count = state.collections.count
+            let count = state.filteredCollections().count
+            if !state.activeSearchQuery.isEmpty {
+                return "\(count) collection result\(count == 1 ? "" : "s")"
+            }
             return "\(count) collection\(count == 1 ? "" : "s") · sequels and trilogies"
         }
 
@@ -796,13 +799,20 @@ private struct TopBarView: View {
         return text
     }
 
+    private var searchPlaceholder: String {
+        if state.section == .movies, case .collections = state.selection(for: .movies) {
+            return "Search collections"
+        }
+        return "Search \(state.section.shortTitle.lowercased())"
+    }
+
     private var searchField: some View {
         HStack(spacing: Theme.Space.smPlus) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: Theme.TextSize.body, weight: .semibold))
                 .foregroundStyle(Theme.textTertiary)
 
-            TextField("Search \(state.section.shortTitle.lowercased())", text: $searchDraft)
+            TextField(searchPlaceholder, text: $searchDraft)
                 .textFieldStyle(.plain)
                 .font(.system(size: Theme.TextSize.control))
                 .foregroundStyle(Theme.textPrimary)
