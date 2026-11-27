@@ -904,6 +904,88 @@ private struct TopBarView: View {
 
 // MARK: - Content
 
+private enum JumpToTopScroll {
+    static let topAnchorID = "catalog-top"
+    static let coordinateSpace = "catalog-scroll"
+}
+
+/// Vertical scroll container for the catalogue panes. The floating button is
+/// deliberately outside the scroll view so it stays pinned while artwork
+/// moves underneath it.
+private struct JumpToTopScrollView<Content: View>: View {
+    @State private var showsJumpToTop = false
+    private let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    GeometryReader { geometry in
+                        Color.clear
+                            .preference(
+                                key: ScrollOffsetPreferenceKey.self,
+                                value: -geometry.frame(in: .named(JumpToTopScroll.coordinateSpace)).minY
+                            )
+                    }
+                    .frame(height: Theme.Space.hairline)
+                    .id(JumpToTopScroll.topAnchorID)
+
+                    content()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .coordinateSpace(name: JumpToTopScroll.coordinateSpace)
+            .onPreferenceChange(ScrollOffsetPreferenceKey.self) { offset in
+                let shouldShow = offset > 180
+                guard shouldShow != showsJumpToTop else { return }
+                withAnimation(.easeInOut(duration: 0.16)) { showsJumpToTop = shouldShow }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if showsJumpToTop {
+                    jumpToTopButton {
+                        withAnimation(.easeOut(duration: 0.24)) {
+                            proxy.scrollTo(JumpToTopScroll.topAnchorID, anchor: .top)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func jumpToTopButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "arrow.up")
+                .font(.system(size: Theme.TextSize.control, weight: .bold))
+                .foregroundStyle(Theme.textPrimary)
+                .frame(width: 34, height: 34)
+                .background(Theme.surfaceRaised.opacity(0.95), in: Circle())
+                .overlay(
+                    Circle()
+                        .stroke(Theme.overlayEmphasis, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .help("Scroll to top")
+        .accessibilityLabel("Scroll to top")
+        .padding(.trailing, Theme.Space.xxlPlus)
+        .padding(.bottom, Theme.Space.xxlPlus)
+        .themeShadow(.floating)
+        .transition(.opacity)
+    }
+}
+
+private struct ScrollOffsetPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
 private struct CatalogContentView: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var library: LibraryStore
@@ -1038,7 +1120,7 @@ private struct CatalogContentView: View {
                 }
             }
         } else {
-            ScrollView {
+            JumpToTopScrollView {
                 LazyVGrid(columns: columns, alignment: .leading, spacing: Theme.Space.xxlPlus) {
                     ForEach(items) { item in
                         let canRemove = state.selection(for: state.section) == .continueWatching
@@ -1095,7 +1177,7 @@ private struct RecommendationFeed: View {
         let resume = resumeItems
         let recommended = picks
         let categories = state.categoryList(for: state.section)
-        ScrollView {
+        JumpToTopScrollView {
             if resume.isEmpty && recommended.isEmpty && categories.isEmpty {
                 StateView(
                     icon: "line.3.horizontal.decrease.circle",
