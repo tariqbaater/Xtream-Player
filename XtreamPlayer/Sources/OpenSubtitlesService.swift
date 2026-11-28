@@ -302,6 +302,25 @@ struct OSSubtitleResult: Identifiable, Hashable, Sendable {
         if let wanted = query.imdbID, featureIMDbID == wanted { return true }
         return false
     }
+
+    /// Ranking behind the "Top matches" list and the auto-pick. Verified ID or
+    /// hash hits always outrank title-only hits; within each group we blend
+    /// trust, user rating, popularity and the viewer's language order.
+    func rankScore(for query: OSSearchQuery) -> Double {
+        var score = 0.0
+        if isExactMatch(for: query) { score += 1_000 }
+        if moviehashMatch { score += 500 }
+        if trusted { score += 200 }
+        score += (rating ?? 0) * 20
+        score += log10(Double(max(downloadCount, 0) + 1)) * 12
+        let language = self.language.lowercased()
+        if let index = query.languages.firstIndex(of: language) {
+            score += Double(max(0, 60 - index * 12))
+        }
+        if hearingImpaired && !query.includeHearingImpaired { score -= 40 }
+        if aiTranslated && !query.includeAI { score -= 40 }
+        return score
+    }
 }
 
 struct OSDownloadedSubtitle: Sendable {
