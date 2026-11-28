@@ -390,6 +390,13 @@ struct SourcesView: View {
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
+                Text(state.subtitlePreferences.autoFetch
+                     ? "Auto-load is on — the top match is applied when a stream starts."
+                     : "Auto-load is off — starting a stream leaves the choice to you.")
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(state.subtitlePreferences.autoFetch ? Theme.success : Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 if let osStatus {
                     Text(osStatus)
                         .font(.system(size: Theme.TextSize.meta))
@@ -398,6 +405,13 @@ struct SourcesView: View {
                 }
             }
             .padding(Theme.Space.xxl)
+            // Preferences take effect as soon as they change; only the API key
+            // needs the Save button, which validates it against the service.
+            .onChange(of: osLanguagesDraft) { _, _ in persistSubtitleDrafts() }
+            .onChange(of: osIncludeHI) { _, _ in persistSubtitleDrafts() }
+            .onChange(of: osIncludeAI) { _, _ in persistSubtitleDrafts() }
+            .onChange(of: osTrustedOnly) { _, _ in persistSubtitleDrafts() }
+            .onChange(of: osAutoFetch) { _, _ in persistSubtitleDrafts() }
         }
     }
 
@@ -459,6 +473,21 @@ struct SourcesView: View {
         osAutoFetch = preferences.autoFetch
     }
 
+    /// Non-secret subtitle settings are saved the moment they change. The
+    /// player reads them when a stream starts, so no Save step is needed here.
+    private func persistSubtitleDrafts() {
+        var preferences = state.subtitlePreferences
+        preferences.languages = osLanguagesDraft.split(separator: ",").map {
+            String($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }.filter { !$0.isEmpty }
+        if preferences.languages.isEmpty { preferences.languages = ["en"] }
+        preferences.includeHearingImpaired = osIncludeHI
+        preferences.includeAI = osIncludeAI
+        preferences.trustedOnly = osTrustedOnly
+        preferences.autoFetch = osAutoFetch
+        state.updateSubtitlePreferences(preferences)
+    }
+
     private func saveSubtitles() {
         let key = osKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty, !osBusy else { return }
@@ -471,16 +500,7 @@ struct SourcesView: View {
             osStatusIsError = true
             return
         }
-        var preferences = state.subtitlePreferences
-        preferences.languages = osLanguagesDraft.split(separator: ",").map {
-            String($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        }.filter { !$0.isEmpty }
-        if preferences.languages.isEmpty { preferences.languages = ["en"] }
-        preferences.includeHearingImpaired = osIncludeHI
-        preferences.includeAI = osIncludeAI
-        preferences.trustedOnly = osTrustedOnly
-        preferences.autoFetch = osAutoFetch
-        state.updateSubtitlePreferences(preferences)
+        persistSubtitleDrafts()
 
         osBusy = true
         osStatus = nil
