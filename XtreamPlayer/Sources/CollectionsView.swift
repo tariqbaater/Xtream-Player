@@ -5,6 +5,10 @@ import SwiftUI
 struct CollectionsView: View {
     @EnvironmentObject private var state: AppState
     @FocusState private var focusedCollectionID: String?
+    /// The restored card keeps keyboard focus without drawing SwiftUI's blue
+    /// ring. The ring comes back on the first focus change the user makes.
+    @State private var suppressFocusRing = true
+    @State private var awaitingRestore = true
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 170, maximum: 260), spacing: Theme.Space.xxlPlus)]
@@ -31,6 +35,7 @@ struct CollectionsView: View {
                                 }
                                 .id(collection.id)
                                 .focused($focusedCollectionID, equals: collection.id)
+                                .focusEffectDisabled(suppressFocusRing)
                             }
                         }
                     }
@@ -38,8 +43,18 @@ struct CollectionsView: View {
                 }
             }
         }
-        .onAppear { focusedCollectionID = state.lastFocusedCollectionID }
+        .onAppear {
+            let restoredID = state.lastFocusedCollectionID
+            suppressFocusRing = restoredID != nil
+            awaitingRestore = restoredID != nil
+            focusedCollectionID = restoredID
+        }
         .onChange(of: focusedCollectionID) { _, id in
+            if awaitingRestore {
+                awaitingRestore = false
+            } else {
+                suppressFocusRing = false
+            }
             state.rememberCollectionFocus(id)
         }
     }
