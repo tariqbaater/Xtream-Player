@@ -147,7 +147,9 @@ struct PlayerView: View {
             model.setVolume(savedVolume)
             onlineLanguage = state.subtitlePreferences.languages.first ?? "en"
             model.start()
-            if state.hasOpenSubtitlesKey {
+            // Live channels have no fixed media identity or meaningful timing,
+            // so online subtitles are never searched or attached for them.
+            if !isLiveItem, state.hasOpenSubtitlesKey {
                 refreshOnlineSubtitles(autoAttach: state.subtitlePreferences.autoFetch)
             }
             if isSeriesEpisode { Task { await loadSeries() } }
@@ -1716,6 +1718,11 @@ struct PlayerView: View {
     /// chosen or auto-picked subtitle is downloaded, so listing options never
     /// spends the user's daily allowance.
     private func refreshOnlineSubtitles(languageOverride: String? = nil, autoAttach: Bool) {
+        guard !isLiveItem else {
+            onlineStatus = "Live channels don't use online subtitles."
+            onlineStatusIsError = false
+            return
+        }
         guard let credential = state.openSubtitlesCredential else {
             onlineStatus = "Add an OpenSubtitles API key in Settings first."
             onlineStatusIsError = true
