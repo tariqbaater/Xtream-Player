@@ -1736,7 +1736,7 @@ struct PlayerView: View {
         onlineSearchTask = Task {
             await MainActor.run {
                 onlineSearching = true
-                onlineStatus = nil
+                onlineStatus = autoAttach ? "Auto-load: finding the best match…" : nil
                 onlineStatusIsError = false
                 onlineResults = []
             }
@@ -1747,9 +1747,15 @@ struct PlayerView: View {
                 await MainActor.run {
                     onlineResults = Array(ranked.prefix(5))
                     onlineSearching = false
+                    if autoAttach, ranked.isEmpty {
+                        onlineStatus = "Auto-load: no matches found for this title."
+                    }
                 }
                 guard autoAttach, let best = ranked.first else { return }
-                await MainActor.run { downloadingSubtitleID = best.id }
+                await MainActor.run {
+                    downloadingSubtitleID = best.id
+                    onlineStatus = "Auto-load: downloading \(best.language.uppercased()) subtitles…"
+                }
                 try await attachOnlineSubtitle(best, credential: credential, isAuto: true)
             } catch is CancellationError {
                 // A newer search or a stream switch owns the panel now.
@@ -1758,8 +1764,9 @@ struct PlayerView: View {
                 await MainActor.run {
                     downloadingSubtitleID = nil
                     onlineSearching = false
-                    onlineStatus = error.localizedDescription
+                    onlineStatus = "Auto-load failed: \(error.localizedDescription)"
                     onlineStatusIsError = true
+                    flashSubtitleToast("Auto-load failed — see Subtitles panel")
                 }
             }
         }
@@ -1787,15 +1794,15 @@ struct PlayerView: View {
         await MainActor.run {
             downloadingSubtitleID = nil
             guard model.importSubtitle(data: data, fileName: result.srtFileName) else {
-                onlineStatus = model.subtitleError ?? "VLC couldn't load that subtitle."
+                let message = model.subtitleError ?? "VLC couldn't load that subtitle."
+                onlineStatus = isAuto ? "Auto-load failed: \(message)" : message
                 onlineStatusIsError = true
+                if isAuto { flashSubtitleToast("Auto-load failed — see Subtitles panel") }
                 return
             }
             activeSubtitleID = result.id
             let code = result.language.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-            if isAuto {
-                flashSubtitleToast("\(code.isEmpty ? "ONLINE" : code) Subtitles Loaded")
-            }
+            flashSubtitleToast("\(code.isEmpty ? "ONLINE" : code) Subtitles Loaded")
             let source = fromCache ? "from cache" : "downloaded"
             let prefix = isAuto ? "Auto-loaded" : "Loaded"
             onlineStatus = "\(prefix) \(result.fileName) (\(source)). Use Timing to adjust if needed."

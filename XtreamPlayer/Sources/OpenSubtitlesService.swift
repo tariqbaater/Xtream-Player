@@ -773,7 +773,8 @@ enum OpenSubtitlesService {
         method: String = "GET",
         body: Data? = nil,
         includeToken: Bool = true,
-        acceptJSON: Bool = true
+        acceptJSON: Bool = true,
+        allowsRetry: Bool = true
     ) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -795,6 +796,22 @@ enum OpenSubtitlesService {
         }
         guard let http = response as? HTTPURLResponse else {
             throw OpenSubtitlesError.transport("Unexpected response")
+        }
+        // 520 is Cloudflare's "origin returned nothing" error. OpenSubtitles
+        // intermittently emits it on login/download; one short retry recovers
+        // most cases without touching the viewer's daily allowance.
+        if allowsRetry, (500..<600).contains(http.statusCode),
+           http.statusCode != 501, http.statusCode != 505 {
+            try await Task.sleep(nanoseconds: 400_000_000)
+            return try await perform(
+                url: url,
+                credential: credential,
+                method: method,
+                body: body,
+                includeToken: includeToken,
+                acceptJSON: acceptJSON,
+                allowsRetry: false
+            )
         }
         guard (200..<300).contains(http.statusCode) else {
             throw statusError(http.statusCode, data: data)
