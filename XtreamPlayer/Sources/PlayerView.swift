@@ -816,7 +816,7 @@ struct PlayerView: View {
                         }
                     }
 
-                    if model.engine == .vlc {
+                    if !isLiveItem, model.engine == .vlc {
                         Button {
                             showSubtitles.toggle()
                         } label: {
