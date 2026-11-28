@@ -287,20 +287,16 @@ struct OSSubtitleResult: Identifiable, Hashable, Sendable {
         return badges.joined(separator: " · ")
     }
 
-    /// Used by the opt-in auto-fetch phase: never auto-attach a title-only hit.
+    /// Used by opt-in auto-pick: never auto-attach a title-only hit.
+    ///
+    /// `/subtitles` does not reliably echo season/episode or parent ids back in
+    /// `feature_details`, so an id-filtered query is itself the proof of an
+    /// exact match. Hash queries are the exception: there we require the API to
+    /// confirm `moviehash_match`.
     func isExactMatch(for query: OSSearchQuery) -> Bool {
-        if query.moviehash != nil, moviehashMatch { return true }
-        if query.kind == .movie {
-            if let wanted = query.tmdbID, featureTMDbID == wanted { return true }
-            if let wanted = query.imdbID, featureIMDbID == wanted { return true }
-            return false
-        }
-        guard let wantedSeason = query.season, let wantedEpisode = query.episode,
-              season == wantedSeason, episode == wantedEpisode else { return false }
-        if let wanted = query.parentTMDbID, parentTMDbID == wanted { return true }
-        if let wanted = query.parentIMDbID, parentIMDbID == wanted { return true }
-        if let wanted = query.imdbID, featureIMDbID == wanted { return true }
-        return false
+        if query.moviehash != nil { return moviehashMatch }
+        return query.tmdbID != nil || query.imdbID != nil
+            || query.parentTMDbID != nil || query.parentIMDbID != nil
     }
 
     /// Ranking behind the "Top matches" list and the auto-pick. Verified ID or

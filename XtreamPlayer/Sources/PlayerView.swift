@@ -382,8 +382,11 @@ struct PlayerView: View {
     /// wheels (non-precise deltas) keep their normal behaviour.
     private func handleVolumeSwipe(_ event: NSEvent) -> Bool {
         guard playerHasKeyboardFocus, event.hasPreciseScrollingDeltas else { return false }
-        // Panels and the details overlay have their own scroll views.
-        guard !showInfo, !showEpisodes, !(isLiveItem && showChannels) else { return false }
+        // Every overlay has its own scroll view. The local monitor runs before
+        // SwiftUI hit-testing, so returning true here would swallow the gesture
+        // and turn a scroll in the panel into a volume change instead.
+        guard !showInfo, !showEpisodes, !showCollection, !showSubtitles,
+              !(isLiveItem && showChannels) else { return false }
         // Let momentum coast to a stop instead of running the volume away.
         guard event.momentumPhase.isEmpty else { return false }
 
@@ -1731,11 +1734,9 @@ struct PlayerView: View {
 
         // Auto-pick stays exact-only; a title-only hit can never be attached
         // without the viewer choosing it.
-        let canAutoAttach = autoAttach && (
-            query.tmdbID != nil || query.imdbID != nil
+        let hasExactIdentifier = query.tmdbID != nil || query.imdbID != nil
             || query.parentTMDbID != nil || query.parentIMDbID != nil
             || query.moviehash != nil
-        )
 
         onlineSearchTask?.cancel()
         onlineSearchTask = Task {
@@ -1753,13 +1754,29 @@ struct PlayerView: View {
                     onlineResults = Array(ranked.prefix(5))
                     onlineSearching = false
                 }
-                guard canAutoAttach,
-                      let best = ranked.first(where: { $0.isExactMatch(for: query) }) else { return }
+                guard autoAttach else { return }
+                guard hasExactIdentifier else {
+                    await MainActor.run {
+                        onlineStatus = "Auto-pick skipped: this title has no provider ID. Choose a match below."
+                        onlineStatusIsError = false
+                    }
+                    return
+                }
+                guard let best = ranked.first(where: { $0.isExactMatch(for: query) }) else {
+                    await MainActor.run {
+                        onlineStatus = "No verified exact match; choose one of the matches below."
+                        onlineStatusIsError = false
+                    }
+                    return
+                }
+                await MainActor.run { downloadingSubtitleID = best.id }
                 try await attachOnlineSubtitle(best, credential: credential, isAuto: true)
             } catch is CancellationError {
                 // A newer search or a stream switch owns the panel now.
+                await MainActor.run { downloadingSubtitleID = nil }
             } catch {
                 await MainActor.run {
+                    downloadingSubtitleID = nil
                     onlineSearching = false
                     onlineStatus = error.localizedDescription
                     onlineStatusIsError = true
@@ -1790,7 +1807,6 @@ struct PlayerView: View {
         await MainActor.run {
             downloadingSubtitleID = nil
             guard model.importSubtitle(data: data, fileName: result.srtFileName) else {
-                guard !isAuto else { return }
                 onlineStatus = model.subtitleError ?? "VLC couldn't load that subtitle."
                 onlineStatusIsError = true
                 return
