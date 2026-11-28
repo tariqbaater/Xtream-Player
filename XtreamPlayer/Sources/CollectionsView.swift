@@ -4,6 +4,7 @@ import SwiftUI
 /// the provider's movies are hidden: a single movie is not a sequel set.
 struct CollectionsView: View {
     @EnvironmentObject private var state: AppState
+    @FocusState private var focusedCollectionID: String?
 
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: 170, maximum: 260), spacing: Theme.Space.xxlPlus)]
@@ -18,7 +19,7 @@ struct CollectionsView: View {
             if visibleCollections.isEmpty {
                 emptyState
             } else {
-                JumpToTopScrollView {
+                JumpToTopScrollView(restoreAnchorID: state.lastFocusedCollectionID) {
                     VStack(alignment: .leading, spacing: Theme.Space.lgPlus) {
                         if let error = state.collectionError {
                             collectionWarning(error)
@@ -28,12 +29,18 @@ struct CollectionsView: View {
                                 CollectionCard(collection: collection) {
                                     state.openCollection(collection.id)
                                 }
+                                .id(collection.id)
+                                .focused($focusedCollectionID, equals: collection.id)
                             }
                         }
                     }
                     .padding(Theme.Space.xxxlPlus)
                 }
             }
+        }
+        .onAppear { focusedCollectionID = state.lastFocusedCollectionID }
+        .onChange(of: focusedCollectionID) { _, id in
+            state.rememberCollectionFocus(id)
         }
     }
 

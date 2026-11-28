@@ -262,6 +262,9 @@ final class AppState: ObservableObject {
     @Published private(set) var collectionMovies: [String: [CatalogItem]] = [:]
     @Published private(set) var collectionBuild: CollectionBuildProgress?
     @Published private(set) var collectionError: String?
+    /// Collection card the user last opened or focused. In-memory only: it
+    /// lets the list restore its scroll position and focus after a drill-down.
+    private(set) var lastFocusedCollectionID: String?
 
     // Presentation
     @Published var playerItem: PlayerItem?
@@ -1316,6 +1319,7 @@ final class AppState: ObservableObject {
         genreRows = [:]
         genreItemsCache.removeAll()
         cancelCollectionWork()
+        lastFocusedCollectionID = nil
 
         hiddenCategories = Self.loadHiddenCategories(for: catalogAccount)
         genresFileURL = Self.metadataFileURL(
@@ -1353,6 +1357,7 @@ final class AppState: ObservableObject {
         genreRows = [:]
         genreItemsCache.removeAll()
         cancelCollectionWork()
+        lastFocusedCollectionID = nil
         loading = []
         errors = [:]
         itemsCache.removeAll()
@@ -1457,6 +1462,13 @@ final class AppState: ObservableObject {
         searchText = ""
     }
 
+    /// Remember the collection the user was on so returning from its detail
+    /// view can put both focus and scroll back where they left off.
+    func rememberCollectionFocus(_ id: String?) {
+        guard let id else { return }
+        lastFocusedCollectionID = id
+    }
+
     /// Movies-only collection view. Without a key it opens the TMDb settings
     /// tab instead of showing an empty feature.
     func showCollections() {
@@ -1465,6 +1477,9 @@ final class AppState: ObservableObject {
             openSources(tab: .tmdb)
             return
         }
+        // Coming back from a detail view reuses the remembered card; entering
+        // Collections from elsewhere starts at the top as before.
+        if !isViewingCollectionDetail { lastFocusedCollectionID = nil }
         // `select` already schedules the first movie load. Doing it here as
         // well could issue two panel requests before either sets `loading`.
         if section != .movies { select(.movies) }
@@ -1475,6 +1490,7 @@ final class AppState: ObservableObject {
 
     func openCollection(_ id: String) {
         guard section == .movies else { return }
+        lastFocusedCollectionID = id
         categorySelection[.movies] = .collection(id)
         itemsCache.removeAll()
         searchText = ""
@@ -2307,6 +2323,7 @@ final class AppState: ObservableObject {
         guard KeychainStore.deleteTMDbCredential() else { return false }
         tmdbCredential = nil
         cancelCollectionWork()
+        lastFocusedCollectionID = nil
         if case .collections = categorySelection[.movies] {
             categorySelection.removeValue(forKey: .movies)
         }

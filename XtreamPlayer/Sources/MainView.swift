@@ -987,8 +987,13 @@ private enum JumpToTopScroll {
 /// moves underneath it. It stays visible so it is easy to discover.
 struct JumpToTopScrollView<Content: View>: View {
     private let content: () -> Content
+    /// Card to bring back into view when this pane is rebuilt (for example
+    /// after returning from a collection detail). A nil anchor scrolls only
+    /// when the card is off screen, so an already-visible position is kept.
+    private let restoreAnchorID: String?
 
-    init(@ViewBuilder content: @escaping () -> Content) {
+    init(restoreAnchorID: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.restoreAnchorID = restoreAnchorID
         self.content = content
     }
 
@@ -1003,6 +1008,13 @@ struct JumpToTopScrollView<Content: View>: View {
                     content()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onAppear {
+                guard let id = restoreAnchorID else { return }
+                Task { @MainActor in
+                    await Task.yield()
+                    proxy.scrollTo(id, anchor: nil)
+                }
             }
             .overlay(alignment: .bottomTrailing) {
                 jumpToTopButton {
