@@ -1792,6 +1792,10 @@ struct PlayerView: View {
                 return
             }
             activeSubtitleID = result.id
+            let code = result.language.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            if isAuto {
+                flashSubtitleToast("\(code.isEmpty ? "ONLINE" : code) Subtitles Loaded")
+            }
             let source = fromCache ? "from cache" : "downloaded"
             let prefix = isAuto ? "Auto-loaded" : "Loaded"
             onlineStatus = "\(prefix) \(result.fileName) (\(source)). Use Timing to adjust if needed."
