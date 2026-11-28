@@ -36,6 +36,8 @@ struct CatalogItem: Identifiable, Hashable, Codable, Sendable {
     /// TMDb id some panels ship in their movie listing. Used by the optional
     /// Collections view so exact matches need no title search.
     var tmdbID: String? = nil
+    /// IMDb id when the panel ships one (`tt…` or bare digits).
+    var imdbID: String? = nil
 }
 
 // MARK: - Sorting
@@ -258,6 +260,11 @@ final class AppState: ObservableObject {
     /// Loaded from the Keychain. Non-nil is the single switch that exposes the
     /// Collections entry and starts the matching pass.
     @Published private(set) var tmdbCredential: TMDbCredential?
+    /// Optional OpenSubtitles access. The API key and account token never
+    /// leave the Keychain; only their presence is published to the UI.
+    @Published private(set) var openSubtitlesCredential: OpenSubtitlesCredential?
+    /// Non-secret subtitle defaults (languages and result filters).
+    @Published private(set) var subtitlePreferences: SubtitlePreferences = .load()
     @Published private(set) var collections: [MovieCollection] = []
     @Published private(set) var collectionMovies: [String: [CatalogItem]] = [:]
     @Published private(set) var collectionBuild: CollectionBuildProgress?
@@ -947,10 +954,13 @@ final class AppState: ObservableObject {
         }
 
         tmdbCredential = KeychainStore.loadTMDbCredential()
+        openSubtitlesCredential = KeychainStore.loadOpenSubtitlesCredential()
+        SubtitleCache.prune()
         tmdbCache = TMDbCacheStore.load()
     }
 
     var hasTMDbKey: Bool { tmdbCredential != nil }
+    var hasOpenSubtitlesKey: Bool { openSubtitlesCredential != nil }
 
     // MARK: Login
 
@@ -2333,6 +2343,61 @@ final class AppState: ObservableObject {
         return true
     }
 
+    // MARK: OpenSubtitles subtitles
+
+    /// Validates the key (and signs in when an account is supplied), then
+    /// stores the credential in the Keychain. Nothing is written to settings.
+    func saveOpenSubtitlesCredential(
+        apiKey rawKey: String,
+        username rawUsername: String?,
+        password: String?
+    ) async throws {
+        let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw OpenSubtitlesError.emptyKey }
+        let name = rawUsername?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let secret = password ?? ""
+        let credential: OpenSubtitlesCredential
+        if !name.isEmpty && !secret.isEmpty {
+            credential = try await OpenSubtitlesService.login(
+                apiKey: key, username: name, password: secret
+            )
+        } else {
+            try await OpenSubtitlesService.validateAPIKey(key)
+            credential = OpenSubtitlesCredential(apiKey: key)
+        }
+        guard KeychainStore.saveOpenSubtitlesCredential(credential) else {
+            throw OpenSubtitlesError.keychain
+        }
+        openSubtitlesCredential = credential
+    }
+
+    /// Refreshes the user token when it has expired. The service also retries
+    /// internally; published state is updated here so settings can show status.
+    func refreshOpenSubtitlesLogin() async throws {
+        guard let current = openSubtitlesCredential, current.hasAccount else { return }
+        let refreshed = try await OpenSubtitlesService.login(
+            apiKey: current.apiKey,
+            username: current.username ?? "",
+            password: current.password ?? ""
+        )
+        guard KeychainStore.saveOpenSubtitlesCredential(refreshed) else {
+            throw OpenSubtitlesError.keychain
+        }
+        openSubtitlesCredential = refreshed
+    }
+
+    @discardableResult
+    func removeOpenSubtitlesCredential() -> Bool {
+        guard KeychainStore.deleteOpenSubtitlesCredential() else { return false }
+        openSubtitlesCredential = nil
+        return true
+    }
+
+    func updateSubtitlePreferences(_ preferences: SubtitlePreferences) {
+        subtitlePreferences = preferences
+        preferences.save()
+    }
+
     private func cancelCollectionWork() {
         collectionTask?.cancel()
         collectionTask = nil
@@ -2963,7 +3028,8 @@ final class AppState: ObservableObject {
                     rating: ratingValue(stream.rating),
                     year: year(in: stream.name),
                     addedAt: timestamp(stream.added),
-                    tmdbID: stream.tmdbID
+                    tmdbID: stream.tmdbID,
+                    imdbID: stream.imdbID
                 )
             )
         }
@@ -2986,7 +3052,9 @@ final class AppState: ObservableObject {
                     rating: ratingValue(series.rating),
                     year: year(in: series.releaseDate),
                     addedAt: timestamp(series.lastModified),
-                    trailerID: Trailer.videoID(from: series.youtubeTrailer)
+                    trailerID: Trailer.videoID(from: series.youtubeTrailer),
+                    tmdbID: series.tmdbID,
+                    imdbID: series.imdbID
                 )
             )
         }
@@ -3255,11 +3323,33 @@ final class AppState: ObservableObject {
         return nil
     }
 
+    /// Catalog metadata captured when playback starts. OpenSubtitles matching
+    /// is far more reliable with an external id than with a title alone.
+    private func subtitleMetadata(
+        for itemID: String,
+        kind: CatalogItem.Kind
+    ) -> (year: Int?, tmdbID: String?, imdbID: String?) {
+        let section: Section = kind == .series ? .series : .movies
+        guard let item = catalog[section]?.first(where: { $0.id == itemID }) else {
+            return (nil, nil, nil)
+        }
+        return (item.year, item.tmdbID, item.imdbID)
+    }
+
+    private func seriesSubtitleIDs(for seriesID: String?) -> (tmdbID: String?, imdbID: String?) {
+        guard let seriesID, let item = catalog[.series]?.first(where: { $0.id == seriesID }) else {
+            return (nil, nil)
+        }
+        return (item.tmdbID, item.imdbID)
+    }
+
     private func playResume(_ entry: ResumeEntry) {
         guard let api = session?.api else { return }
         let resolved = resolvedResumeEntry(entry)
         let kind: XtreamAPI.StreamKind = resolved.kind == .series ? .series : .movie
         guard let url = api.streamURL(kind, id: resolved.itemID, ext: resolved.ext) else { return }
+        let metadata = subtitleMetadata(for: resolved.itemID, kind: resolved.kind)
+        let seriesIDs = seriesSubtitleIDs(for: resolved.seriesID)
         playerItem = PlayerItem(
             kind: resolved.kind,
             itemID: resolved.itemID,
@@ -3273,6 +3363,11 @@ final class AppState: ObservableObject {
             season: resolved.season,
             episodeNum: resolved.episodeNum,
             startAt: resolved.position,
+            year: metadata.year,
+            tmdbID: metadata.tmdbID,
+            imdbID: metadata.imdbID,
+            seriesTMDBID: seriesIDs.tmdbID,
+            seriesIMDbID: seriesIDs.imdbID,
             collectionID: resolved.collectionID,
             collectionTitle: resolved.collectionTitle
         )
@@ -3285,6 +3380,7 @@ final class AppState: ObservableObject {
         infoTarget = nil
         let resume = LibraryStore.shared.resumeEntry(kind: .series, itemID: episode.id)
         let label = "S\(episode.season) · E\(episode.episodeNum)"
+        let seriesIDs = seriesSubtitleIDs(for: seriesID)
         playerItem = PlayerItem(
             kind: .series,
             itemID: episode.id,
@@ -3297,7 +3393,9 @@ final class AppState: ObservableObject {
             seriesTitle: seriesTitle,
             season: episode.season,
             episodeNum: episode.episodeNum,
-            startAt: resume?.position
+            startAt: resume?.position,
+            seriesTMDBID: seriesIDs.tmdbID,
+            seriesIMDbID: seriesIDs.imdbID
         )
     }
 
@@ -3335,6 +3433,9 @@ final class AppState: ObservableObject {
             season: nil,
             episodeNum: nil,
             startAt: resume?.position ?? item.startAt,
+            year: item.year,
+            tmdbID: item.tmdbID,
+            imdbID: item.imdbID,
             collectionID: collectionID,
             collectionTitle: collectionTitle
         )
@@ -3359,7 +3460,10 @@ final class AppState: ObservableObject {
             seriesTitle: nil,
             season: nil,
             episodeNum: nil,
-            startAt: item.startAt
+            startAt: item.startAt,
+            year: item.year,
+            tmdbID: item.tmdbID,
+            imdbID: item.imdbID
         )
     }
 

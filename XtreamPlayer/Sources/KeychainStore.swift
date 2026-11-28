@@ -29,6 +29,9 @@ enum KeychainStore {
     /// under a separate service means "Sign Out" never deletes it by accident.
     private static let tmdbService = "com.tariq.XtreamPlayer.tmdb"
     private static let tmdbAccount = "api-key"
+    /// Subtitles are another optional user setting, not a source credential.
+    private static let openSubtitlesService = "com.tariq.XtreamPlayer.opensubtitles"
+    private static let openSubtitlesAccount = "credential"
 
     /// Returns the item reference and its payload together, so modify/delete
     /// can act on the exact item that was found.
@@ -108,6 +111,36 @@ enum KeychainStore {
     @discardableResult
     static func deleteTMDbCredential() -> Bool {
         guard let found = find(tmdbAccount, service: tmdbService) else { return true }
+        return SecKeychainItemDelete(found.item) == errSecSuccess
+    }
+
+    // MARK: OpenSubtitles credential
+
+    static func loadOpenSubtitlesCredential() -> OpenSubtitlesCredential? {
+        guard let found = find(openSubtitlesAccount, service: openSubtitlesService) else { return nil }
+        return try? JSONDecoder().decode(OpenSubtitlesCredential.self, from: found.data)
+    }
+
+    @discardableResult
+    static func saveOpenSubtitlesCredential(_ credential: OpenSubtitlesCredential) -> Bool {
+        guard let data = try? JSONEncoder().encode(credential) else { return false }
+        let bytes = Array(data)
+        if let found = find(openSubtitlesAccount, service: openSubtitlesService) {
+            return SecKeychainItemModifyAttributesAndData(
+                found.item, nil, UInt32(bytes.count), bytes
+            ) == errSecSuccess
+        }
+        return SecKeychainAddGenericPassword(
+            nil,
+            UInt32(openSubtitlesService.utf8.count), openSubtitlesService,
+            UInt32(openSubtitlesAccount.utf8.count), openSubtitlesAccount,
+            UInt32(bytes.count), bytes, nil
+        ) == errSecSuccess
+    }
+
+    @discardableResult
+    static func deleteOpenSubtitlesCredential() -> Bool {
+        guard let found = find(openSubtitlesAccount, service: openSubtitlesService) else { return true }
         return SecKeychainItemDelete(found.item) == errSecSuccess
     }
 

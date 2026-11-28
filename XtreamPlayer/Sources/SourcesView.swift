@@ -4,6 +4,7 @@ enum SourcesTab: String, CaseIterable, Identifiable {
     case sources = "Sources"
     case epg = "EPG"
     case tmdb = "TMDb"
+    case subtitles = "Subtitles"
 
     var id: String { rawValue }
 }
@@ -25,6 +26,18 @@ struct SourcesView: View {
     @State private var tmdbStatus: String?
     @State private var tmdbStatusIsError = false
     @State private var tmdbBusy = false
+
+    @State private var osKeyDraft = ""
+    @State private var osUsernameDraft = ""
+    @State private var osPasswordDraft = ""
+    @State private var osLanguagesDraft = "en"
+    @State private var osIncludeHI = true
+    @State private var osIncludeAI = true
+    @State private var osTrustedOnly = false
+    @State private var osAutoFetch = false
+    @State private var osStatus: String?
+    @State private var osStatusIsError = false
+    @State private var osBusy = false
 
     init(initialTab: SourcesTab = .sources) {
         _tab = State(initialValue: initialTab)
@@ -49,6 +62,10 @@ struct SourcesView: View {
                 tmdbContent
                 Divider().overlay(Theme.stroke)
                 tmdbFooter
+            case .subtitles:
+                subtitlesContent
+                Divider().overlay(Theme.stroke)
+                subtitlesFooter
             }
         }
         .frame(width: 480, height: 540)
@@ -91,9 +108,15 @@ struct SourcesView: View {
         } message: {
             Text(removeMessage)
         }
-        .onAppear { tmdbKeyDraft = state.tmdbCredential?.value ?? "" }
+        .onAppear {
+            tmdbKeyDraft = state.tmdbCredential?.value ?? ""
+            loadSubtitleDrafts()
+        }
         .onChange(of: state.tmdbCredential?.value) { _, newValue in
             tmdbKeyDraft = newValue ?? ""
+        }
+        .onChange(of: state.openSubtitlesCredential?.apiKey) { _, newValue in
+            if let newValue { osKeyDraft = newValue }
         }
     }
 
@@ -293,6 +316,209 @@ struct SourcesView: View {
         tmdbKeyDraft = ""
         tmdbStatus = "Key removed from the Keychain."
         tmdbStatusIsError = false
+    }
+
+    // MARK: Subtitles
+
+    private var subtitlesContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Space.lgPlus) {
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    Text("OpenSubtitles API key")
+                        .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                        .foregroundStyle(Theme.textTertiary)
+                    SecureField("API key", text: $osKeyDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: Theme.TextSize.control, design: .monospaced))
+                        .disableAutocorrection(true)
+                        .accessibilityLabel("OpenSubtitles API key")
+                        .onSubmit(saveSubtitles)
+                }
+
+                Text("Create an API consumer key in your OpenSubtitles account. It is stored in the Keychain, never in a settings file or log. You need your own key — the app does not ship a shared one.")
+                    .font(.system(size: Theme.TextSize.metaPlus))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    Text("Account (optional)")
+                        .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                        .foregroundStyle(Theme.textTertiary)
+                    TextField("OpenSubtitles username", text: $osUsernameDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: Theme.TextSize.control))
+                        .disableAutocorrection(true)
+                        .accessibilityLabel("OpenSubtitles username")
+                    SecureField("Password", text: $osPasswordDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: Theme.TextSize.control))
+                        .accessibilityLabel("OpenSubtitles password")
+                        .onSubmit(saveSubtitles)
+                }
+
+                Text("Signing in raises the daily download allowance and may be required to download. Leave both fields empty to use anonymous downloads.")
+                    .font(.system(size: Theme.TextSize.metaPlus))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    Text("Preferred languages")
+                        .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                        .foregroundStyle(Theme.textTertiary)
+                    TextField("en,es,fr", text: $osLanguagesDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: Theme.TextSize.control, design: .monospaced))
+                        .disableAutocorrection(true)
+                        .accessibilityLabel("Preferred subtitle languages")
+                    Text("Comma-separated language codes, e.g. en,pt-BR,zh-Hans. The player's Online subtitles panel can override the first language for one search.")
+                        .font(.system(size: Theme.TextSize.meta))
+                        .foregroundStyle(Theme.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(alignment: .leading, spacing: Theme.Space.xsPlus) {
+                    Toggle("Include hearing-impaired subtitles", isOn: $osIncludeHI)
+                    Toggle("Include AI-translated subtitles", isOn: $osIncludeAI)
+                    Toggle("Trusted sources only", isOn: $osTrustedOnly)
+                    Toggle("Auto-load exact filename matches", isOn: $osAutoFetch)
+                }
+                .font(.system(size: Theme.TextSize.row))
+                .foregroundStyle(Theme.textHover)
+
+                Text("Auto-load only attaches a verified file-hash or provider-ID match. A title-only match is always left to the manual search in the player. Downloads are cached locally, so replaying a title does not spend another from your daily allowance.")
+                    .font(.system(size: Theme.TextSize.metaPlus))
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let osStatus {
+                    Text(osStatus)
+                        .font(.system(size: Theme.TextSize.meta))
+                        .foregroundStyle(osStatusIsError ? Theme.danger : Theme.success)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(Theme.Space.xxl)
+        }
+    }
+
+    private var subtitlesFooter: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                Text(state.hasOpenSubtitlesKey ? "Subtitles enabled" : "Subtitles disabled")
+                    .font(.system(size: Theme.TextSize.metaPlus))
+                    .foregroundStyle(state.hasOpenSubtitlesKey ? Theme.success : Theme.textTertiary)
+                Text(state.hasOpenSubtitlesKey
+                     ? "Stored in Keychain · not shown here"
+                     : "Add a key to search OpenSubtitles in the player")
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if state.hasOpenSubtitlesKey {
+                Button("Remove") { removeSubtitles() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: Theme.TextSize.row, weight: .semibold))
+                    .foregroundStyle(Theme.textSecondary)
+                    .padding(.trailing, Theme.Space.md)
+                    .disabled(osBusy)
+                    .opacity(osBusy ? 0.45 : 1)
+            }
+            Button { saveSubtitles() } label: {
+                HStack(spacing: Theme.Space.xsPlus) {
+                    if osBusy { ProgressView().controlSize(.small) }
+                    Text(osBusy ? "Checking…" : "Save")
+                        .font(.system(size: Theme.TextSize.row, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, Theme.Space.lgPlus)
+                .padding(.vertical, Theme.Space.sm)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                        .fill(Theme.accentGradient)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(osBusy || osKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .opacity(osBusy || osKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
+        }
+        .padding(.horizontal, Theme.Space.xxxl)
+        .padding(.vertical, Theme.Space.xl)
+    }
+
+    private func loadSubtitleDrafts() {
+        osKeyDraft = state.openSubtitlesCredential?.apiKey ?? ""
+        osUsernameDraft = state.openSubtitlesCredential?.username ?? ""
+        osPasswordDraft = state.openSubtitlesCredential?.password ?? ""
+        let preferences = state.subtitlePreferences
+        osLanguagesDraft = preferences.languages.joined(separator: ",")
+        osIncludeHI = preferences.includeHearingImpaired
+        osIncludeAI = preferences.includeAI
+        osTrustedOnly = preferences.trustedOnly
+        osAutoFetch = preferences.autoFetch
+    }
+
+    private func saveSubtitles() {
+        let key = osKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, !osBusy else { return }
+        let name = osUsernameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let password = osPasswordDraft
+        let hasName = !name.isEmpty
+        let hasPassword = !password.isEmpty
+        guard hasName == hasPassword else {
+            osStatus = "Enter both an OpenSubtitles username and password, or leave both empty."
+            osStatusIsError = true
+            return
+        }
+        var preferences = state.subtitlePreferences
+        preferences.languages = osLanguagesDraft.split(separator: ",").map {
+            String($0).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }.filter { !$0.isEmpty }
+        if preferences.languages.isEmpty { preferences.languages = ["en"] }
+        preferences.includeHearingImpaired = osIncludeHI
+        preferences.includeAI = osIncludeAI
+        preferences.trustedOnly = osTrustedOnly
+        preferences.autoFetch = osAutoFetch
+        state.updateSubtitlePreferences(preferences)
+
+        osBusy = true
+        osStatus = nil
+        Task {
+            do {
+                try await state.saveOpenSubtitlesCredential(
+                    apiKey: key,
+                    username: hasName ? name : nil,
+                    password: hasPassword ? password : nil
+                )
+                await MainActor.run {
+                    osStatus = hasName
+                        ? "API key saved and signed in. Online subtitles are available in the player."
+                        : "API key saved. Online subtitles are available in the player."
+                    osStatusIsError = false
+                    osBusy = false
+                }
+            } catch {
+                await MainActor.run {
+                    osStatus = error.localizedDescription
+                    osStatusIsError = true
+                    osBusy = false
+                }
+            }
+        }
+    }
+
+    private func removeSubtitles() {
+        guard state.removeOpenSubtitlesCredential() else {
+            osStatus = "The credential could not be removed from the Keychain. Try again."
+            osStatusIsError = true
+            return
+        }
+        osKeyDraft = ""
+        osUsernameDraft = ""
+        osPasswordDraft = ""
+        osStatus = "Credential removed from the Keychain."
+        osStatusIsError = false
     }
 
     private func epgFeedRow(index: Int, url: String) -> some View {

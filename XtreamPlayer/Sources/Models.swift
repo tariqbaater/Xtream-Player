@@ -197,9 +197,10 @@ struct VODStream: Decodable, Identifiable, Hashable {
     let rating: String?
     let added: String?
     let containerExtension: String
-    /// Some panels ship TMDb ids in the listing. Used only by the optional
-    /// Collections feature, and ignored when blank or invalid.
+    /// Some panels ship external ids in the listing. Used by Collections and
+    /// by OpenSubtitles matching; ignored when blank or invalid.
     let tmdbID: String?
+    let imdbID: String?
 
     enum CodingKeys: String, CodingKey {
         case id = "stream_id"
@@ -210,6 +211,7 @@ struct VODStream: Decodable, Identifiable, Hashable {
         case added
         case containerExtension = "container_extension"
         case tmdbID = "tmdb_id"
+        case imdbID = "imdb_id"
     }
 
     init(from decoder: Decoder) throws {
@@ -222,6 +224,7 @@ struct VODStream: Decodable, Identifiable, Hashable {
         added = c.flexString(.added)
         containerExtension = c.flexString(.containerExtension) ?? "mp4"
         tmdbID = c.flexString(.tmdbID)
+        imdbID = c.flexString(.imdbID)
     }
 }
 
@@ -239,6 +242,9 @@ struct SeriesItem: Decodable, Identifiable, Hashable {
     let lastModified: String?
     /// YouTube id, often with a search-result tail the tidy-up strips.
     let youtubeTrailer: String?
+    /// Optional external ids shipped by some panels, used for subtitle matching.
+    let tmdbID: String?
+    let imdbID: String?
 
     enum CodingKeys: String, CodingKey {
         case id = "series_id"
@@ -249,6 +255,8 @@ struct SeriesItem: Decodable, Identifiable, Hashable {
         case releaseDate
         case lastModified = "last_modified"
         case youtubeTrailer = "youtube_trailer"
+        case tmdbID = "tmdb_id"
+        case imdbID = "imdb_id"
     }
 
     init(from decoder: Decoder) throws {
@@ -265,6 +273,8 @@ struct SeriesItem: Decodable, Identifiable, Hashable {
         releaseDate = c.flexString(.releaseDate)
         lastModified = c.flexString(.lastModified)
         youtubeTrailer = c.flexString(.youtubeTrailer)
+        tmdbID = c.flexString(.tmdbID)
+        imdbID = c.flexString(.imdbID)
     }
 }
 
@@ -280,12 +290,16 @@ struct SeriesMeta: Decodable {
     let rating: String?
     let backdropPath: String?
     let youtubeTrailer: String?
+    let tmdbID: String?
+    let imdbID: String?
 
     enum CodingKeys: String, CodingKey {
         case name, cover, plot, cast, genre, rating
         case releaseDate = "releaseDate"
         case backdropPath = "backdrop_path"
         case youtubeTrailer = "youtube_trailer"
+        case tmdbID = "tmdb_id"
+        case imdbID = "imdb_id"
     }
 
     init(from decoder: Decoder) throws {
@@ -299,6 +313,8 @@ struct SeriesMeta: Decodable {
         rating = c.flexString(.rating)
         backdropPath = c.flexString(.backdropPath)
         youtubeTrailer = c.flexString(.youtubeTrailer)
+        tmdbID = c.flexString(.tmdbID)
+        imdbID = c.flexString(.imdbID)
     }
 }
 
@@ -385,6 +401,8 @@ struct MovieMeta: Decodable {
     let duration: String?
     let poster: String?
     let youtubeTrailer: String?
+    let tmdbID: String?
+    let imdbID: String?
 
     enum CodingKeys: String, CodingKey {
         case name, plot, cast, director, genre, year, rating, duration
@@ -394,6 +412,8 @@ struct MovieMeta: Decodable {
         case releaseDateCamel = "releaseDate"
         case backdrop = "backdrop_path"
         case youtubeTrailer = "youtube_trailer"
+        case tmdbID = "tmdb_id"
+        case imdbID = "imdb_id"
     }
 
     init(from decoder: Decoder) throws {
@@ -407,6 +427,8 @@ struct MovieMeta: Decodable {
         rating = c.flexString(.rating)
         duration = c.flexString(.duration)
         youtubeTrailer = c.flexString(.youtubeTrailer)
+        tmdbID = c.flexString(.tmdbID)
+        imdbID = c.flexString(.imdbID)
         let primaryPoster = c.flexString(.poster) ?? c.flexString(.coverBig)
         releaseDate = c.flexString(.released) ?? c.flexString(.releaseDateCamel)
         // `backdrop_path` is a string on some panels and an array on others.
@@ -445,6 +467,14 @@ struct PlayerItem: Identifiable {
     let season: Int?
     let episodeNum: Int?
     let startAt: Double?
+    /// Optional external ids used by OpenSubtitles matching. Defaults keep
+    /// every existing PlayerItem call site unchanged.
+    var year: Int? = nil
+    var tmdbID: String? = nil
+    var imdbID: String? = nil
+    /// Series parent ids for episodes (the series, not the individual episode).
+    var seriesTMDBID: String? = nil
+    var seriesIMDbID: String? = nil
     /// Set for movies opened from a TMDb collection. It lets the player offer
     /// the next film and list sequels without leaving playback.
     var collectionID: String? = nil

@@ -482,6 +482,39 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         return true
     }
 
+    /// Attaches a subtitle downloaded from a service. The bytes are copied to
+    /// the same temp directory as imported files, so they are cleaned up with
+    /// the player and never need a security scope.
+    @discardableResult
+    func importSubtitle(data: Data, fileName: String) -> Bool {
+        subtitleError = nil
+        let name = (fileName as NSString).lastPathComponent
+        let ext = (name as NSString).pathExtension.lowercased()
+        guard ["srt", "vtt", "ass", "ssa", "sub"].contains(ext) else {
+            subtitleError = "OpenSubtitles returned an unsupported subtitle format."
+            return false
+        }
+        guard !data.isEmpty else {
+            subtitleError = "OpenSubtitles returned an empty subtitle file."
+            return false
+        }
+        let local = FileManager.default.temporaryDirectory
+            .appendingPathComponent("xtream-subtitle-\(UUID().uuidString).\(ext)")
+        do {
+            try data.write(to: local, options: .atomic)
+        } catch {
+            subtitleError = "Couldn't save the downloaded subtitle."
+            return false
+        }
+        guard attachSubtitle(at: local) else {
+            try? FileManager.default.removeItem(at: local)
+            return false
+        }
+        importedSubtitleURLs.append(local)
+        externalSubtitleName = name
+        return true
+    }
+
     /// libVLC only accepts an input slave once a media item exists. Returns
     /// false only for a real load failure; a missing media item is queued.
     @discardableResult

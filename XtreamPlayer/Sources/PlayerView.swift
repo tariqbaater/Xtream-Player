@@ -16,6 +16,16 @@ struct PlayerView: View {
     @State private var showCollection = false
     @State private var showSubtitles = false
     @State private var showSubtitleImporter = false
+    /// Online subtitle search is scoped to this player item; the panel's text
+    /// field overrides the first preferred language for a single search.
+    @State private var onlineLanguage = "en"
+    @State private var onlineResults: [OSSubtitleResult] = []
+    @State private var onlineSearching = false
+    @State private var onlineStatus: String?
+    @State private var onlineStatusIsError = false
+    @State private var downloadingSubtitleID: String?
+    @State private var onlineSearchTask: Task<Void, Never>?
+    @State private var autoFetchTask: Task<Void, Never>?
     @State private var series: SeriesDetail?
     /// Flattened once when the detail response arrives. The player body is
     /// re-evaluated at the engine's tick rate, so re-sorting every season there
@@ -133,7 +143,9 @@ struct PlayerView: View {
         .onAppear {
             model.onProgress = recordProgress
             model.setVolume(savedVolume)
+            onlineLanguage = state.subtitlePreferences.languages.first ?? "en"
             model.start()
+            startAutoFetchIfEnabled()
             if isSeriesEpisode { Task { await loadSeries() } }
             if let collectionID = item.collectionID {
                 collectionItems = state.collectionQueue(for: collectionID)
@@ -147,6 +159,8 @@ struct PlayerView: View {
             stopChromeTracking()
             volumeHUDTask?.cancel()
             subtitleToastTask?.cancel()
+            onlineSearchTask?.cancel()
+            autoFetchTask?.cancel()
         }
         .onChange(of: model.didFinish) { _, finished in
             guard finished, !upNextDismissed else { return }
@@ -1532,6 +1546,11 @@ struct PlayerView: View {
                         .font(.system(size: Theme.TextSize.caption))
                         .foregroundStyle(.white.opacity(0.4))
 
+                    Divider().overlay(.white.opacity(0.1))
+
+                    subtitleSectionLabel("Online subtitles")
+                    onlineSubtitleSection
+
                     if let message = model.subtitleError {
                         Text(message)
                             .font(.system(size: Theme.TextSize.caption))
@@ -1544,6 +1563,243 @@ struct PlayerView: View {
             .frame(maxHeight: 420)
         }
         .background(Theme.background.opacity(0.96))
+    }
+
+    @ViewBuilder
+    private var onlineSubtitleSection: some View {
+        if !state.hasOpenSubtitlesKey {
+            Text("Add an OpenSubtitles API key in Settings → Sources → Subtitles to search online.")
+                .font(.system(size: Theme.TextSize.meta))
+                .foregroundStyle(.white.opacity(0.5))
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            HStack(spacing: Theme.Space.sm) {
+                TextField("Language", text: $onlineLanguage)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: Theme.TextSize.control, design: .monospaced))
+                    .frame(width: 96)
+                    .accessibilityLabel("Subtitle language code")
+                    .onSubmit(searchOnlineSubtitles)
+                Button { searchOnlineSubtitles() } label: {
+                    HStack(spacing: Theme.Space.xsPlus) {
+                        if onlineSearching { ProgressView().controlSize(.small) }
+                        Text(onlineSearching ? "Searching…" : "Search")
+                    }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: Theme.TextSize.row, weight: .semibold))
+                .foregroundStyle(Theme.accentSoft)
+                .disabled(onlineSearching)
+                .opacity(onlineSearching ? 0.6 : 1)
+                Spacer()
+            }
+
+            if let onlineStatus {
+                Text(onlineStatus)
+                    .font(.system(size: Theme.TextSize.caption))
+                    .foregroundStyle(onlineStatusIsError ? .orange : Theme.success)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !onlineSearching && onlineResults.isEmpty {
+                Text("Search for subtitles matching this \(item.kind == .series ? "episode" : "movie"). Results are downloaded only when you choose one.")
+                    .font(.system(size: Theme.TextSize.caption))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            ForEach(onlineResults) { result in
+                onlineSubtitleRow(result)
+            }
+        }
+    }
+
+    private func onlineSubtitleRow(_ result: OSSubtitleResult) -> some View {
+        let busy = downloadingSubtitleID == result.id
+        return VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.sm) {
+                Text(result.release)
+                    .font(.system(size: Theme.TextSize.row, weight: .medium))
+                    .foregroundStyle(Theme.textHover)
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                Button {
+                    Task { await useOnlineSubtitle(result) }
+                } label: {
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Use")
+                            .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
+                            .foregroundStyle(Theme.accentSoft)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+                .accessibilityLabel("Use subtitle \(result.release)")
+            }
+
+            HStack(spacing: Theme.Space.sm) {
+                Text(result.language.uppercased())
+                    .font(.system(size: Theme.TextSize.caption, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.7))
+                Text("\(result.downloadCount.formatted()) downloads")
+                    .font(.system(size: Theme.TextSize.caption))
+                    .foregroundStyle(.white.opacity(0.45))
+                if let rating = result.rating, rating > 0 {
+                    Text(String(format: "%.1f", rating))
+                        .font(.system(size: Theme.TextSize.caption))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+            }
+
+            if !result.badgeText.isEmpty {
+                Text(result.badgeText)
+                    .font(.system(size: Theme.TextSize.caption))
+                    .foregroundStyle(Theme.accentSoft.opacity(0.85))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, Theme.Space.smPlus)
+        .padding(.vertical, Theme.Space.sm)
+        .background(Theme.fillHover.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    /// Opt-in, best-effort auto-load. The gate is deliberately strict: without
+    /// a provider id (or a file hash) we do not attach anything, so a title-only
+    /// hit can never silently pick the wrong subtitles.
+    private func startAutoFetchIfEnabled() {
+        guard state.subtitlePreferences.autoFetch,
+              let credential = state.openSubtitlesCredential else { return }
+        var query = item.subtitleSearchQuery
+        query.apply(state.subtitlePreferences)
+        let hasExactIdentifier = query.tmdbID != nil || query.imdbID != nil
+            || query.parentTMDbID != nil || query.parentIMDbID != nil
+            || query.moviehash != nil
+        guard hasExactIdentifier else { return }
+
+        autoFetchTask?.cancel()
+        autoFetchTask = Task {
+            do {
+                let results = try await OpenSubtitlesService.search(query: query, credential: credential)
+                try Task.checkCancellation()
+                guard let best = results.filter({ $0.isExactMatch(for: query) })
+                        .max(by: { $0.downloadCount < $1.downloadCount }) else { return }
+                let data: Data
+                if let cached = SubtitleCache.data(for: best, fingerprint: credential.fingerprint) {
+                    data = cached
+                } else {
+                    let downloaded = try await OpenSubtitlesService.download(best, credential: credential)
+                    SubtitleCache.store(downloaded.data, for: best, fingerprint: credential.fingerprint)
+                    data = downloaded.data
+                }
+                try Task.checkCancellation()
+                await MainActor.run {
+                    guard model.importSubtitle(data: data, fileName: best.srtFileName) else { return }
+                    onlineStatus = "Auto-loaded \(best.fileName). Use Timing to adjust if needed."
+                    onlineStatusIsError = false
+                }
+            } catch is CancellationError {
+                // A newer stream or an explicit search owns the panel now.
+            } catch {
+                await MainActor.run {
+                    onlineStatus = "Auto-load unavailable: \(error.localizedDescription)"
+                    onlineStatusIsError = true
+                }
+            }
+        }
+    }
+
+    private func searchOnlineSubtitles() {
+        guard let credential = state.openSubtitlesCredential else {
+            onlineStatus = "Add an OpenSubtitles API key in Settings first."
+            onlineStatusIsError = true
+            return
+        }
+        let code = onlineLanguage.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !code.isEmpty else {
+            onlineStatus = "Enter a language code such as en or pt-BR."
+            onlineStatusIsError = true
+            return
+        }
+
+        // Taking manual control supersedes any in-flight auto-load.
+        autoFetchTask?.cancel()
+        onlineSearchTask?.cancel()
+        onlineSearchTask = Task {
+            await MainActor.run {
+                onlineSearching = true
+                onlineStatus = nil
+                onlineStatusIsError = false
+                onlineResults = []
+            }
+            var query = item.subtitleSearchQuery
+            query.apply(state.subtitlePreferences)
+            query.languages = [code]
+            do {
+                let results = try await OpenSubtitlesService.search(query: query, credential: credential)
+                try Task.checkCancellation()
+                await MainActor.run {
+                    onlineResults = results
+                    onlineSearching = false
+                    if results.isEmpty {
+                        onlineStatus = "No subtitles found for this title and language."
+                        onlineStatusIsError = false
+                    }
+                }
+            } catch is CancellationError {
+                // A newer search or a stream switch owns the panel now.
+            } catch {
+                await MainActor.run {
+                    onlineSearching = false
+                    onlineStatus = error.localizedDescription
+                    onlineStatusIsError = true
+                }
+            }
+        }
+    }
+
+    private func useOnlineSubtitle(_ result: OSSubtitleResult) async {
+        guard let credential = state.openSubtitlesCredential else { return }
+        autoFetchTask?.cancel()
+        await MainActor.run {
+            downloadingSubtitleID = result.id
+            onlineStatus = nil
+            onlineStatusIsError = false
+        }
+        do {
+            let data: Data
+            let fromCache: Bool
+            if let cached = SubtitleCache.data(for: result, fingerprint: credential.fingerprint) {
+                data = cached
+                fromCache = true
+            } else {
+                let downloaded = try await OpenSubtitlesService.download(result, credential: credential)
+                SubtitleCache.store(downloaded.data, for: result, fingerprint: credential.fingerprint)
+                data = downloaded.data
+                fromCache = false
+            }
+            try Task.checkCancellation()
+            await MainActor.run {
+                downloadingSubtitleID = nil
+                if model.importSubtitle(data: data, fileName: result.srtFileName) {
+                    let source = fromCache ? "from cache" : "downloaded"
+                    onlineStatus = "Loaded \(result.fileName) (\(source)). Use Timing to adjust if needed."
+                } else {
+                    onlineStatus = model.subtitleError ?? "VLC couldn't load that subtitle."
+                    onlineStatusIsError = true
+                }
+            }
+        } catch is CancellationError {
+            await MainActor.run { downloadingSubtitleID = nil }
+        } catch {
+            await MainActor.run {
+                downloadingSubtitleID = nil
+                onlineStatus = error.localizedDescription
+                onlineStatusIsError = true
+            }
+        }
     }
 
     private func subtitleColor(_ hex: Int) -> Color {
