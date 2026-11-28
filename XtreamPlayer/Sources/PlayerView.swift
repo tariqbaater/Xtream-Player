@@ -1638,7 +1638,7 @@ struct PlayerView: View {
                     onlineSubtitleRow(result, rank: index + 1)
                 }
 
-                Text("Only the best verified match is downloaded automatically. The others are listed from search metadata and download when you choose one.")
+                Text("With auto-load on, the first match is downloaded and attached automatically. The rest are listed from search metadata and only download when you choose one.")
                     .font(.system(size: Theme.TextSize.caption))
                     .foregroundStyle(.white.opacity(0.35))
                     .fixedSize(horizontal: false, vertical: true)
@@ -1732,12 +1732,6 @@ struct PlayerView: View {
         query.apply(state.subtitlePreferences)
         if let override { query.languages = [override] }
 
-        // Auto-pick stays exact-only; a title-only hit can never be attached
-        // without the viewer choosing it.
-        let hasExactIdentifier = query.tmdbID != nil || query.imdbID != nil
-            || query.parentTMDbID != nil || query.parentIMDbID != nil
-            || query.moviehash != nil
-
         onlineSearchTask?.cancel()
         onlineSearchTask = Task {
             await MainActor.run {
@@ -1754,21 +1748,7 @@ struct PlayerView: View {
                     onlineResults = Array(ranked.prefix(5))
                     onlineSearching = false
                 }
-                guard autoAttach else { return }
-                guard hasExactIdentifier else {
-                    await MainActor.run {
-                        onlineStatus = "Auto-pick skipped: this title has no provider ID. Choose a match below."
-                        onlineStatusIsError = false
-                    }
-                    return
-                }
-                guard let best = ranked.first(where: { $0.isExactMatch(for: query) }) else {
-                    await MainActor.run {
-                        onlineStatus = "No verified exact match; choose one of the matches below."
-                        onlineStatusIsError = false
-                    }
-                    return
-                }
+                guard autoAttach, let best = ranked.first else { return }
                 await MainActor.run { downloadingSubtitleID = best.id }
                 try await attachOnlineSubtitle(best, credential: credential, isAuto: true)
             } catch is CancellationError {

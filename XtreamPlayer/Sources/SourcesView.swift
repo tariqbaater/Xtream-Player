@@ -380,12 +380,12 @@ struct SourcesView: View {
                     Toggle("Include hearing-impaired subtitles", isOn: $osIncludeHI)
                     Toggle("Include AI-translated subtitles", isOn: $osIncludeAI)
                     Toggle("Trusted sources only", isOn: $osTrustedOnly)
-                    Toggle("Auto-load exact filename matches", isOn: $osAutoFetch)
+                    Toggle("Auto-load the best match", isOn: $osAutoFetch)
                 }
                 .font(.system(size: Theme.TextSize.row))
                 .foregroundStyle(Theme.textHover)
 
-                Text("Auto-load only attaches a verified file-hash or provider-ID match. A title-only match is always left to the manual search in the player. Downloads are cached locally, so replaying a title does not spend another from your daily allowance.")
+                Text("With auto-load on, the top ranked result for each movie or episode is downloaded and attached automatically. Verified ID and file-hash matches rank ahead of title-only matches. Downloads are cached locally, so replaying a title does not spend another from your daily allowance.")
                     .font(.system(size: Theme.TextSize.metaPlus))
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -287,7 +287,8 @@ struct OSSubtitleResult: Identifiable, Hashable, Sendable {
         return badges.joined(separator: " · ")
     }
 
-    /// Used by opt-in auto-pick: never auto-attach a title-only hit.
+    /// Ranking signal: a verified ID or hash match sorts ahead of a title-only
+    /// hit, but both are eligible for the opt-in auto-load.
     ///
     /// `/subtitles` does not reliably echo season/episode or parent ids back in
     /// `feature_details`, so an id-filtered query is itself the proof of an
