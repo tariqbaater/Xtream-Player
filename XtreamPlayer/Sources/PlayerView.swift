@@ -766,7 +766,7 @@ struct PlayerView: View {
                         Button {
                             showEpisodes.toggle()
                         } label: {
-                            Image(systemName: "list.bullet")
+                            Image(systemName: "rectangle.stack")
                                 .font(.system(size: Theme.TextSize.control, weight: .semibold))
                                 .foregroundStyle(Theme.textHover)
                                 .frame(width: 26, height: 26)
