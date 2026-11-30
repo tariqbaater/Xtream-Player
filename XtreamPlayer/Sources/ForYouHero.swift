@@ -114,15 +114,15 @@ struct ForYouHero: View {
     private func backdrop(for item: CatalogItem, details: HeroDetails) -> some View {
         ZStack {
             if let backdrop = details.backdrop {
-                RemoteImage(url: backdrop, contentMode: .fill, showsProgress: false)
+                RemoteImage(url: backdrop, contentMode: .fill, showsProgress: false, cacheScope: state.artworkCacheScope)
             } else if let poster = item.image {
                 // Panels without a landscape still deserve a full-bleed hero.
                 // A blurred cover fills the frame; a quiet copy on the right
                 // keeps the title recognisable without fighting the metadata.
-                RemoteImage(url: poster, contentMode: .fill, showsProgress: false)
+                RemoteImage(url: poster, contentMode: .fill, showsProgress: false, cacheScope: state.artworkCacheScope)
                     .blur(radius: 30)
                     .scaleEffect(1.14)
-                RemoteImage(url: poster, contentMode: .fit, showsProgress: false)
+                RemoteImage(url: poster, contentMode: .fit, showsProgress: false, cacheScope: state.artworkCacheScope)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.trailing, 72)
                     .opacity(0.32)
@@ -230,7 +230,7 @@ struct ForYouHero: View {
                 .focused($focusedControl, equals: .info)
                 .accessibilityLabel("More information about \(item.title)")
 
-                FavoriteButton(item: item, revealed: true)
+                FavoriteButton(item: item, isFavorite: LibraryStore.shared.isFavorite(item), revealed: true)
             }
         }
         .padding(.leading, 56)

@@ -232,7 +232,7 @@ struct LiveBrowserView: View {
     /// in for the stream, and a click starts it.
     private func idlePreview(_ channel: CatalogItem) -> some View {
         VStack(spacing: Theme.Space.lg) {
-            RemoteImage(url: channel.image, contentMode: .fit, showsProgress: false)
+            RemoteImage(url: channel.image, contentMode: .fit, showsProgress: false, cacheScope: state.artworkCacheScope)
                 .frame(maxWidth: 150, maxHeight: 110)
                 .opacity(0.9)
 
@@ -998,12 +998,13 @@ struct LiveChannelRow: View {
     var onSelect: () -> Void
     var onPlay: () -> Void
 
+    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var library: LibraryStore
     @State private var hover = false
 
     var body: some View {
         HStack(spacing: Theme.Space.mdPlus) {
-            RemoteImage(url: channel.image, contentMode: .fit)
+            RemoteImage(url: channel.image, contentMode: .fit, cacheScope: state.artworkCacheScope)
                 .padding(Theme.Space.tinyPlus)
                 .frame(width: 52, height: 34)
                 .background(Theme.scrim, in: RoundedRectangle(cornerRadius: Theme.Radius.xsPlus, style: .continuous))
@@ -1037,7 +1038,7 @@ struct LiveChannelRow: View {
                 .focusEffectDisabled(true)
             }
 
-            FavoriteButton(item: channel, revealed: hover || library.isFavorite(channel))
+            FavoriteButton(item: channel, isFavorite: library.isFavorite(channel), revealed: hover)
         }
         .padding(.horizontal, Theme.Space.smPlus)
         .padding(.vertical, Theme.Space.xsPlus)

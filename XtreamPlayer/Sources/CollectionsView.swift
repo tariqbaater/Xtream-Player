@@ -146,6 +146,7 @@ struct CollectionsView: View {
 }
 
 private struct CollectionCard: View {
+    @EnvironmentObject private var state: AppState
     let collection: MovieCollection
     let action: () -> Void
     @State private var hover = false
@@ -158,7 +159,7 @@ private struct CollectionCard: View {
                         .fill(Theme.Cinematic.tile)
                         .aspectRatio(2.0 / 3.0, contentMode: .fit)
                         .overlay {
-                            RemoteImage(url: collection.posterURL ?? collection.backdropURL, contentMode: .fill)
+                            RemoteImage(url: collection.posterURL ?? collection.backdropURL, contentMode: .fill, cacheScope: state.artworkCacheScope)
                         }
                         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                         .themeArtworkScrim(.card)

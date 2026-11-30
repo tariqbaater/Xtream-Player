@@ -1178,7 +1178,7 @@ private struct CatalogContentView: View {
                             Button {
                                 state.activate(item)
                             } label: {
-                                LiveCard(item: item)
+                                LiveCard(item: item, cacheScope: state.artworkCacheScope)
                             }
                             .buttonStyle(.plain)
                         } else {
@@ -1188,6 +1188,7 @@ private struct CatalogContentView: View {
                             PosterCard(
                                 item: item,
                                 yearBadge: state.isViewingCollectionDetail ? item.year : nil,
+                                cacheScope: state.artworkCacheScope,
                                 onRemoveFromResume: canRemove ? { removeFromResume(item) } : nil,
                                 onShowInfo: { state.showInfo(for: item) },
                                 onOpen: { state.activate(item) }
@@ -1356,6 +1357,7 @@ private struct RecommendationRow: View {
                         ForEach(items) { item in
                             PosterCard(
                                 item: item,
+                                cacheScope: state.artworkCacheScope,
                                 onShowInfo: { state.showInfo(for: item) },
                                 onOpen: { state.activate(item) }
                             )
@@ -1380,6 +1382,8 @@ private struct PosterCard: View {
     /// Collection cards show the TMDb release year instead of the provider
     /// rating, so a series can be read in playback order at a glance.
     var yearBadge: Int? = nil
+    /// Passed explicitly so a grid of cards does not observe all of AppState.
+    var cacheScope: String = ""
     /// Set only on Continue Watching cards: shows a ✕ to drop the entry.
     var onRemoveFromResume: (() -> Void)? = nil
     /// Opens the details sheet so the metadata can be read before playing.
@@ -1413,9 +1417,7 @@ private struct PosterCard: View {
                 .contentShape(Rectangle())
                 .onTapGesture { onShowInfo?() }
         }
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.15)) { hover = hovering }
-        }
+        .onHover { hover = $0 }
         .help(yearBadge.map { "\(item.title) (\($0))" } ?? item.title)
     }
 
@@ -1424,7 +1426,7 @@ private struct PosterCard: View {
                 .fill(Theme.Cinematic.tile)
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay {
-                    RemoteImage(url: item.image, contentMode: .fill)
+                    RemoteImage(url: item.image, contentMode: .fill, cacheScope: cacheScope)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .themeArtworkScrim(.card)
@@ -1465,10 +1467,15 @@ private struct PosterCard: View {
                         .stroke(hover ? Theme.Cinematic.focusStroke : Theme.stroke,
                                 lineWidth: hover ? 2 : 1)
                 )
-                .themeShadow(hover ? .focus : .cardRest)
+                .shadow(
+                    color: hover ? Theme.Shadow.focus.color : Theme.Shadow.cardRest.color,
+                    radius: hover ? Theme.Shadow.focus.radius : Theme.Shadow.cardRest.radius,
+                    y: hover ? Theme.Shadow.focus.y : Theme.Shadow.cardRest.y
+                )
                 .scaleEffect(hover ? Theme.Cinematic.focusScale : 1)
-                .contentShape(Rectangle())
-                .onTapGesture { onShowInfo?() }
+        .animation(.easeOut(duration: 0.15), value: hover)
+        .contentShape(Rectangle())
+        .onTapGesture { onShowInfo?() }
     }
 
     private var controls: some View {
@@ -1479,7 +1486,7 @@ private struct PosterCard: View {
                         .font(.system(size: Theme.TextSize.caption, weight: .bold))
                         .foregroundStyle(Theme.Cinematic.textOnArtwork)
                         .frame(width: 22, height: 22)
-                        .themeGlass(.control, shape: Circle())
+                        .background(Theme.Cinematic.scrimControl, in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1492,20 +1499,21 @@ private struct PosterCard: View {
                         .font(.system(size: Theme.TextSize.meta, weight: .bold))
                         .foregroundStyle(Theme.Cinematic.textOnArtwork)
                         .frame(width: 22, height: 22)
-                        .themeGlass(.control, shape: Circle())
+                        .background(Theme.Cinematic.scrimControl, in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .help("Details")
                 .accessibilityLabel("Details for \(item.title)")
             }
-            FavoriteButton(item: item, revealed: hover || library.isFavorite(item))
+            FavoriteButton(item: item, isFavorite: library.isFavorite(item), revealed: hover)
         }
     }
 }
 
 private struct LiveCard: View {
     let item: CatalogItem
+    var cacheScope: String = ""
     @EnvironmentObject private var library: LibraryStore
     @State private var hover = false
 
@@ -1515,7 +1523,7 @@ private struct LiveCard: View {
                 .fill(Theme.Cinematic.tileDeep)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .overlay {
-                    RemoteImage(url: item.image, contentMode: .fit)
+                    RemoteImage(url: item.image, contentMode: .fit, cacheScope: cacheScope)
                         .padding(Theme.Space.xxxl)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
@@ -1535,7 +1543,7 @@ private struct LiveCard: View {
                     .padding(Theme.Space.smPlus)
                 }
                 .overlay(alignment: .topTrailing) {
-                    FavoriteButton(item: item, revealed: hover || library.isFavorite(item))
+                    FavoriteButton(item: item, isFavorite: library.isFavorite(item), revealed: hover)
                         .padding(Theme.Space.smPlus)
                 }
                 .overlay(alignment: .center) {
@@ -1552,8 +1560,13 @@ private struct LiveCard: View {
                         .stroke(hover ? Theme.Cinematic.focusStroke : Theme.stroke,
                                 lineWidth: hover ? 2 : 1)
                 )
-                .themeShadow(hover ? .focus : .cardRest)
+                .shadow(
+                    color: hover ? Theme.Shadow.focus.color : Theme.Shadow.cardRest.color,
+                    radius: hover ? Theme.Shadow.focus.radius : Theme.Shadow.cardRest.radius,
+                    y: hover ? Theme.Shadow.focus.y : Theme.Shadow.cardRest.y
+                )
                 .scaleEffect(hover ? Theme.Cinematic.focusScale : 1)
+                .animation(.easeOut(duration: 0.15), value: hover)
 
             Text(item.title)
                 .font(.system(size: Theme.TextSize.row, weight: .medium))
@@ -1561,9 +1574,7 @@ private struct LiveCard: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.15)) { hover = hovering }
-        }
+        .onHover { hover = $0 }
         .help(item.title)
     }
 }
@@ -1572,12 +1583,15 @@ private struct LiveCard: View {
 
 struct FavoriteButton: View {
     let item: CatalogItem
+    /// Pass the known state from a view that already observes the store to
+    /// avoid a second `@EnvironmentObject` observation per card.
+    var isFavorite: Bool? = nil
     let revealed: Bool
 
     @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
-        let active = library.isFavorite(item)
+        let active = isFavorite ?? library.isFavorite(item)
         Button {
             library.toggleFavorite(item)
         } label: {
@@ -1585,14 +1599,11 @@ struct FavoriteButton: View {
                 .font(.system(size: Theme.TextSize.meta, weight: .bold))
                 .foregroundStyle(active ? Theme.favorite : Theme.Cinematic.textOnArtwork)
                 .frame(width: 21, height: 21)
-                .themeGlass(.control, shape: Circle())
+                .background(Theme.Cinematic.scrimControl, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        // Always faintly visible: an invisible but focusable star cannot be
-        // discovered with the keyboard or VoiceOver.
-        .opacity(revealed ? 1 : 0.45)
-        .animation(.easeOut(duration: 0.12), value: revealed)
+        .opacity(revealed || active ? 1 : 0.45)
         .help(active ? "Remove from favorites" : "Add to favorites")
         .accessibilityLabel(active ? "Remove \(item.title) from favorites" : "Add \(item.title) to favorites")
     }

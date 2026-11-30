@@ -318,18 +318,24 @@ actor ArtworkLoader {
 
 /// Cached remote image with a calm placeholder. Unlike `AsyncImage` this keeps
 /// the decoded bitmap around, so scrolling a large catalog doesn't re-download.
+///
+/// `cacheScope` defaults to the app's current artwork scope, but callers in
+/// fast-scrolling grids pass it explicitly so each cell does not observe the
+/// entire `AppState` (56 @Published properties) just to read one string.
 struct RemoteImage: View {
-    @EnvironmentObject private var state: AppState
-
     let url: URL?
     var contentMode: ContentMode = .fill
     var showsProgress = true
+    var cacheScope: String? = nil
+
+    @EnvironmentObject private var state: AppState
 
     @State private var image: NSImage?
     @State private var failed = false
+    @State private var loadTask: Task<Void, Never>?
 
-    private var cacheScope: String { state.artworkCacheScope }
-    private var taskID: String { "\(cacheScope)|\(url?.absoluteString ?? "")" }
+    private var resolvedScope: String { cacheScope ?? state.artworkCacheScope }
+    private var taskID: String { "\(resolvedScope)|\(url?.absoluteString ?? "")" }
 
     var body: some View {
         ZStack {
@@ -337,14 +343,17 @@ struct RemoteImage: View {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
-                    .transition(.opacity)
             } else {
                 placeholder
             }
         }
         .clipped()
-        .task(id: taskID) { await load() }
-        .animation(.easeOut(duration: 0.2), value: image != nil)
+        // `.task` fires as soon as the lazy cell is created — with a LazyVGrid
+        // that can be many screens ahead. `.onAppear` only runs once the cell is
+        // actually on screen, so fast scrolling loads what the user sees.
+        .onAppear { startLoad() }
+        .onChange(of: taskID) { _, _ in startLoad() }
+        .onDisappear { loadTask?.cancel(); loadTask = nil }
     }
 
     private var placeholder: some View {
@@ -366,17 +375,23 @@ struct RemoteImage: View {
         }
     }
 
-    private func load() async {
+    private func startLoad() {
+        loadTask?.cancel()
         guard let url else {
             image = nil
             failed = true
             return
         }
+        let scope = resolvedScope
+        loadTask = Task { await load(url: url, scope: scope) }
+    }
 
+    private func load(url: URL, scope: String) async {
         // Check memory and the app-owned disk cache before clearing the cell.
         // A recycled card then keeps showing its artwork instead of flashing a
         // placeholder while an already-downloaded image is read back.
-        if let cached = await ArtworkLoader.shared.cachedImage(for: url, scope: cacheScope) {
+        if let cached = await ArtworkLoader.shared.cachedImage(for: url, scope: scope) {
+            guard !Task.isCancelled else { return }
             self.image = cached
             self.failed = false
             return
@@ -385,7 +400,7 @@ struct RemoteImage: View {
         image = nil
         failed = false
 
-        let loaded = await ArtworkLoader.shared.image(for: url, scope: cacheScope)
+        let loaded = await ArtworkLoader.shared.image(for: url, scope: scope)
         guard !Task.isCancelled else { return }
         self.image = loaded
         self.failed = loaded == nil
