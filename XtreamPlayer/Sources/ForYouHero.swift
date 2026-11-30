@@ -37,51 +37,57 @@ struct ForYouHero: View {
             if let item = current {
                 let details = state.heroDetails(for: item)
 
-                ZStack(alignment: .bottomLeading) {
-                    backdrop(for: item, details: details)
-                    scrims
+                // Explicit, measured frames matter here. A portrait series
+                // poster has a tall intrinsic size; with `maxHeight: .infinity`
+                // it grew the ZStack and pushed the copy below the clipped
+                // hero frame, so the title and buttons vanished. Pin every
+                // layer to the size the frame actually proposes.
+                GeometryReader { geo in
+                    ZStack {
+                        backdrop(for: item, details: details)
+                            .frame(width: geo.size.width, height: geo.size.height)
 
-                    metadata(for: item, details: details)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        scrims
+                            .frame(width: geo.size.width, height: geo.size.height)
 
-                    if items.count > 1 {
-                        // Spacers keep the hit area to the buttons themselves;
-                        // the rest of the hero still opens the details sheet.
-                        HStack {
-                            VStack {
-                                Spacer(minLength: 0)
+                        metadata(for: item, details: details)
+                            .frame(
+                                width: geo.size.width,
+                                height: geo.size.height,
+                                alignment: .bottomLeading
+                            )
+
+                        if items.count > 1 {
+                            // Spacers keep the hit area to the buttons
+                            // themselves; the rest opens the details sheet.
+                            HStack {
                                 chevron(
                                     systemName: "chevron.left",
                                     label: "Previous title",
                                     control: .previous
                                 ) { pager.move(by: -1) }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.leading, Theme.Space.sm)
 
-                            Spacer()
+                                Spacer()
 
-                            VStack {
-                                Spacer(minLength: 0)
                                 chevron(
                                     systemName: "chevron.right",
                                     label: "Next title",
                                     control: .next
                                 ) { pager.move(by: 1) }
-                                Spacer(minLength: 0)
                             }
-                            .padding(.trailing, Theme.Space.sm)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .padding(.horizontal, 24)
+                            .frame(width: geo.size.width, height: geo.size.height)
 
-                        VStack {
-                            Spacer(minLength: 0)
                             controls
+                                .frame(
+                                    width: geo.size.width,
+                                    height: geo.size.height,
+                                    alignment: .bottom
+                                )
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                .frame(height: 520)
+                .frame(height: 600)
                 .clipped()
                 .accessibilityElement(children: .contain)
                 .onHover { pager.setPause(.hover, active: $0) }
@@ -128,7 +134,8 @@ struct ForYouHero: View {
                 )
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The caller pins this layer to the hero's measured size; an
+        // unbounded frame here would let a tall poster grow the ZStack again.
         .contentShape(Rectangle())
         .onTapGesture { state.showInfo(for: item) }
         .transition(.opacity)
@@ -181,7 +188,7 @@ struct ForYouHero: View {
                 .font(.system(size: Theme.TextSize.row))
                 .foregroundStyle(Theme.Cinematic.textOnArtwork.opacity(0.88))
                 .lineLimit(4)
-                .frame(maxWidth: 560, alignment: .leading)
+                .frame(maxWidth: 620, alignment: .leading)
 
             HStack(spacing: Theme.Space.md) {
                 Button {
@@ -227,7 +234,10 @@ struct ForYouHero: View {
             }
         }
         .padding(.leading, 56)
-        .padding(.bottom, 56)
+        // Leave room for the dots and pause control at the very bottom, and
+        // for the row spacing below the hero, so the Play/Info buttons are
+        // never clipped or overlaid.
+        .padding(.bottom, 104)
         .transition(.opacity)
         .id("copy:\(item.id)")
     }
