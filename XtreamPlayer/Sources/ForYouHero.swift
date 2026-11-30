@@ -81,7 +81,7 @@ struct ForYouHero: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                .frame(height: 420)
+                .frame(height: 520)
                 .clipped()
                 .accessibilityElement(children: .contain)
                 .onHover { pager.setPause(.hover, active: $0) }
@@ -175,13 +175,13 @@ struct ForYouHero: View {
             Text(metaLine(for: item, details: details))
                 .font(.system(size: Theme.TextSize.controlPlus, weight: .medium))
                 .foregroundStyle(Theme.textSecondary)
-                .lineLimit(1)
+                .lineLimit(2)
 
             Text(details.plot?.nonEmpty ?? item.heroPlot?.nonEmpty ?? item.subtitle ?? "")
                 .font(.system(size: Theme.TextSize.row))
                 .foregroundStyle(Theme.Cinematic.textOnArtwork.opacity(0.88))
-                .lineLimit(3)
-                .frame(maxWidth: 520, alignment: .leading)
+                .lineLimit(4)
+                .frame(maxWidth: 560, alignment: .leading)
 
             HStack(spacing: Theme.Space.md) {
                 Button {
@@ -227,7 +227,7 @@ struct ForYouHero: View {
             }
         }
         .padding(.leading, 56)
-        .padding(.bottom, 70)
+        .padding(.bottom, 56)
         .transition(.opacity)
         .id("copy:\(item.id)")
     }
