@@ -320,8 +320,8 @@ struct PlayerView: View {
     }
 
     /// SwiftUI's TextField is an NSTextField on macOS. While one is editing,
-    /// every plain key — including Space, arrows, M and F — belongs to the text
-    /// field, not to the player's global shortcuts.
+    /// every plain key — including Space, arrows, M, F and C — belongs to the
+    /// text field, not to the player's global shortcuts.
     private var textInputHasFocus: Bool {
         guard let responder = NSApp.keyWindow?.firstResponder else { return false }
         return responder is NSTextField || responder is NSTextView || responder is NSSearchField
@@ -335,8 +335,20 @@ struct PlayerView: View {
         }
 
         let code = event.keyCode
-        // Space, M and F are toggles; holding them down shouldn't flap.
-        if event.isARepeat, code == 49 || code == 46 || code == 3 {
+        let typed = event.characters?.first?.lowercased()
+        // Space, M, F and C are toggles; holding them down shouldn't flap.
+        if event.isARepeat, code == 49 || code == 46 || code == 3 || typed == "c" {
+            return true
+        }
+
+        // Match C by character so it works on non-US keyboard layouts.
+        if typed == "c" {
+            guard !isLiveItem, model.engine == .vlc else { return false }
+            if let enabled = model.toggleSubtitleTrack() {
+                flashSubtitleToast(enabled ? "Subtitles on" : "Subtitles off")
+            } else {
+                flashSubtitleToast("No subtitle tracks available")
+            }
             return true
         }
 
@@ -824,7 +836,7 @@ struct PlayerView: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
-                        .help("Subtitles and timing")
+                        .help("Subtitles and timing (C)")
                         .accessibilityLabel(showSubtitles ? "Hide subtitles" : "Show subtitles")
                         .popover(isPresented: $showSubtitles,
                                  attachmentAnchor: .point(.top),
@@ -1459,7 +1471,7 @@ struct PlayerView: View {
                             .foregroundStyle(Theme.accentSoft)
                             .buttonStyle(.plain)
                     }
-                    Text("Positive delay holds captions longer. Shortcuts: [ and ].")
+                    Text("Positive delay holds captions longer. Shortcuts: C toggles captions, [ and ] shift timing.")
                         .font(.system(size: Theme.TextSize.caption))
                         .foregroundStyle(.white.opacity(0.4))
 

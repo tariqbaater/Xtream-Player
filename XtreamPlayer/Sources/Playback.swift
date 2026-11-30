@@ -155,6 +155,9 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// parsed the stream, and again after `load(url:)` swaps the stream.
     @Published private(set) var subtitleTracks: [SubtitleTrack] = []
     @Published private(set) var selectedSubtitleTrackID: Int32? = nil
+    /// Last caption track the viewer chose. The C shortcut turns captions off
+    /// and back on without losing that choice.
+    private var lastEnabledSubtitleTrackID: Int32? = nil
     /// Seconds. libVLC stores the offset in microseconds; positive values show
     /// captions later, which is what viewers normally need to fix A/V sync.
     @Published private(set) var subtitleDelay: Double = 0
@@ -430,8 +433,25 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     func selectSubtitleTrack(_ id: Int32?) {
+        if let id { lastEnabledSubtitleTrackID = id }
         selectedSubtitleTrackID = id
         vlcPlayer?.currentVideoSubTitleIndex = id ?? -1
+    }
+
+    /// Toggles captions with the C shortcut. `nil` means there was no track to
+    /// turn on, so the caller can explain why nothing happened.
+    @discardableResult
+    func toggleSubtitleTrack() -> Bool? {
+        if selectedSubtitleTrackID != nil {
+            selectSubtitleTrack(nil)
+            return false
+        }
+        refreshSubtitleTracks()
+        let trackID = subtitleTracks.first(where: { $0.id == lastEnabledSubtitleTrackID })?.id
+            ?? subtitleTracks.first?.id
+        guard let trackID else { return nil }
+        selectSubtitleTrack(trackID)
+        return true
     }
 
     /// libVLC's offset is in microseconds; positive shows captions later.
@@ -551,6 +571,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         pendingSubtitleURL = nil
         subtitleTracks = []
         selectedSubtitleTrackID = nil
+        lastEnabledSubtitleTrackID = nil
         subtitleDelay = 0
         externalSubtitleName = nil
         subtitleError = nil
