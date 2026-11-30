@@ -444,7 +444,7 @@ struct PlayerView: View {
         }
         .padding(.horizontal, Theme.Space.xl)
         .padding(.vertical, Theme.Space.lg)
-        .background(Theme.Cinematic.scrimPanel, in: Capsule())
+        .themeGlass(.control, shape: Capsule())
         .overlay(Capsule().stroke(Theme.overlayStrong))
         .themeShadow(.card)
     }
@@ -479,7 +479,7 @@ struct PlayerView: View {
         }
         .padding(.horizontal, Theme.Space.xxlPlus)
         .padding(.vertical, Theme.Space.lg)
-        .background(Theme.Cinematic.scrimPanel, in: Capsule())
+        .themeGlass(.control, shape: Capsule())
         .overlay(Capsule().stroke(Theme.overlayStrong))
         .themeShadow(.card)
     }
@@ -493,7 +493,7 @@ struct PlayerView: View {
                     .font(.system(size: Theme.TextSize.body, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(width: 26, height: 26)
-                    .background(Theme.overlayStronger, in: Circle())
+                    .themeGlass(.control, shape: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -538,7 +538,7 @@ struct PlayerView: View {
                         .font(.system(size: Theme.TextSize.control, weight: .semibold))
                         .foregroundStyle(isFavorite ? Theme.favorite : Theme.textHover)
                         .frame(width: 26, height: 26)
-                        .background(Theme.overlayStronger, in: Circle())
+                        .themeGlass(.control, shape: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -554,7 +554,7 @@ struct PlayerView: View {
                         .font(.system(size: Theme.TextSize.control, weight: .semibold))
                         .foregroundStyle(Theme.textHover)
                         .frame(width: 26, height: 26)
-                        .background(showChannels ? Theme.overlayEmphasis : Theme.overlayStronger, in: Circle())
+                        .themeGlass(.control, shape: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -569,7 +569,7 @@ struct PlayerView: View {
                     .font(.system(size: Theme.TextSize.control, weight: .semibold))
                     .foregroundStyle(Theme.textHover)
                     .frame(width: 26, height: 26)
-                    .background(showInfo ? Theme.overlayEmphasis : Theme.overlayStronger, in: Circle())
+                    .themeGlass(.control, shape: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -580,6 +580,7 @@ struct PlayerView: View {
         .padding(.top, Theme.Space.xl)
         .padding(.bottom, Theme.Space.jumboPlus)
         .background(Theme.Cinematic.Scrim.playerTop.gradient)
+        .themeGlass(.subtle, shape: Rectangle())
     }
 
     private var isLiveItem: Bool { item.kind == .live }
@@ -628,7 +629,7 @@ struct PlayerView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, Theme.Space.sm)
                                 .padding(.vertical, Theme.Space.tiny)
-                                .background(Theme.Cinematic.scrimPanel, in: Capsule())
+                                .themeGlass(.control, shape: Capsule())
                                 .overlay(Capsule().stroke(Theme.overlayStrong))
                                 .fixedSize()
                                 .offset(x: centerX - geo.size.width / 2, y: -20)
@@ -678,7 +679,7 @@ struct PlayerView: View {
                             .font(.system(size: Theme.TextSize.subhead, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 30, height: 30)
-                            .background(Theme.overlayStronger, in: Circle())
+                            .themeGlass(.control, shape: Circle())
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -763,7 +764,7 @@ struct PlayerView: View {
                                 .font(.system(size: Theme.TextSize.control, weight: .semibold))
                                 .foregroundStyle(Theme.textHover)
                                 .frame(width: 26, height: 26)
-                                .background(.white.opacity(showEpisodes ? 0.28 : 0.14), in: Circle())
+                                .themeGlass(.control, shape: Circle())
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
@@ -790,7 +791,7 @@ struct PlayerView: View {
                                 .font(.system(size: Theme.TextSize.control, weight: .semibold))
                                 .foregroundStyle(Theme.textHover)
                                 .frame(width: 26, height: 26)
-                                .background(.white.opacity(showCollection ? 0.28 : 0.14), in: Circle())
+                                .themeGlass(.control, shape: Circle())
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
@@ -819,7 +820,7 @@ struct PlayerView: View {
                                 .font(.system(size: Theme.TextSize.control, weight: .semibold))
                                 .foregroundStyle(Theme.textHover)
                                 .frame(width: 26, height: 26)
-                                .background(.white.opacity(showSubtitles ? 0.28 : 0.14), in: Circle())
+                                .themeGlass(.control, shape: Circle())
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
@@ -869,6 +870,7 @@ struct PlayerView: View {
         .padding(.top, Theme.Space.xxxl)
         .padding(.bottom, Theme.Space.xxl)
         .background(Theme.Cinematic.Scrim.playerBottom.gradient)
+        .themeGlass(.subtle, shape: Rectangle())
     }
 
     private func transportButton(
@@ -918,7 +920,7 @@ struct PlayerView: View {
                             .font(.system(size: Theme.TextSize.meta, weight: .bold))
                             .foregroundStyle(.white.opacity(0.8))
                             .frame(width: 22, height: 22)
-                            .background(Theme.overlayStrong, in: Circle())
+                            .themeGlass(.control, shape: Circle())
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -957,7 +959,7 @@ struct PlayerView: View {
                 }
             }
             .frame(width: 340)
-            .background(Theme.Cinematic.scrimPanel)
+            .themeGlass(.panel, shape: Rectangle())
             .overlay(alignment: .trailing) { Divider().overlay(.white.opacity(0.1)) }
             .transition(.move(edge: .leading))
             Spacer()
@@ -1004,7 +1006,7 @@ struct PlayerView: View {
         .padding(.horizontal, Theme.Space.smPlus)
         .padding(.vertical, Theme.Space.xsPlus)
         .frame(width: 150)
-        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+        .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                 .stroke(Theme.stroke)
@@ -1226,7 +1228,7 @@ struct PlayerView: View {
         }
         .padding(Theme.Space.xxl)
         .frame(width: 300, alignment: .leading)
-        .background(Theme.Cinematic.scrimPanel, in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+        .themeGlass(.panel, shape: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
                 .stroke(Theme.overlayStronger)
@@ -1306,7 +1308,7 @@ struct PlayerView: View {
         }
         .padding(Theme.Space.xxl)
         .frame(width: 300, alignment: .leading)
-        .background(Theme.Cinematic.scrimPanel, in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+        .themeGlass(.panel, shape: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
                 .stroke(Theme.overlayStrong)
@@ -1343,7 +1345,7 @@ struct PlayerView: View {
                             .font(.system(size: Theme.TextSize.meta, weight: .bold))
                             .foregroundStyle(.white.opacity(0.8))
                             .frame(width: 22, height: 22)
-                            .background(Theme.overlayStrong, in: Circle())
+                            .themeGlass(.control, shape: Circle())
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -1372,7 +1374,7 @@ struct PlayerView: View {
                 }
             }
             .frame(width: 600, height: 520)
-            .background(Theme.background.opacity(0.98), in: RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
+            .themeGlass(.panel, shape: RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)
                     .stroke(Theme.overlayStrong)
@@ -1412,7 +1414,7 @@ struct PlayerView: View {
                         .font(.system(size: Theme.TextSize.meta, weight: .bold))
                         .foregroundStyle(.white.opacity(0.8))
                         .frame(width: 22, height: 22)
-                        .background(Theme.overlayStrong, in: Circle())
+                        .themeGlass(.control, shape: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1561,7 +1563,7 @@ struct PlayerView: View {
             }
             .frame(maxHeight: 420)
         }
-        .background(Theme.background.opacity(0.96))
+        .themeGlass(.panel, shape: Rectangle())
     }
 
     @ViewBuilder
@@ -1915,7 +1917,7 @@ struct PlayerView: View {
                         .font(.system(size: Theme.TextSize.meta, weight: .bold))
                         .foregroundStyle(.white.opacity(0.8))
                         .frame(width: 22, height: 22)
-                        .background(Theme.overlayStrong, in: Circle())
+                        .themeGlass(.control, shape: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1942,7 +1944,7 @@ struct PlayerView: View {
                 }
             }
         }
-        .background(Theme.background.opacity(0.96))
+        .themeGlass(.panel, shape: Rectangle())
     }
 
     private func collectionRow(index: Int, movie: CatalogItem) -> some View {
@@ -2023,7 +2025,7 @@ struct PlayerView: View {
                         .font(.system(size: Theme.TextSize.meta, weight: .bold))
                         .foregroundStyle(.white.opacity(0.8))
                         .frame(width: 22, height: 22)
-                        .background(Theme.overlayStrong, in: Circle())
+                        .themeGlass(.control, shape: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -2068,7 +2070,7 @@ struct PlayerView: View {
                 )
             }
         }
-        .background(Theme.background.opacity(0.96))
+        .themeGlass(.panel, shape: Rectangle())
     }
 
     private func currentSeason(_ series: SeriesDetail) -> Int {
@@ -2262,7 +2264,7 @@ struct PlayerView: View {
                 .frame(maxWidth: 460)
         }
         .padding(Theme.Space.jumbo)
-        .background(Theme.Cinematic.scrimPanel, in: RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
+        .themeGlass(.panel, shape: RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)
                 .stroke(Theme.overlayStrong)

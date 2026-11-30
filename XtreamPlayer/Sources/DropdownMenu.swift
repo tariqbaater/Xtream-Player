@@ -87,14 +87,7 @@ struct DropdownMenu<Label: View, Content: View>: View {
                     content { close() }
                 }
                 .padding(Theme.Space.xsPlus)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                        .fill(Theme.surfaceRaised)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                        .stroke(Theme.stroke)
-                )
+                .themeGlass(.panel, shape: RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .themeShadow(.dropdown)
                 .fixedSize()
                 .padding(.top, panelTopOffset)

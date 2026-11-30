@@ -240,13 +240,10 @@ private struct SidebarView: View {
         }
         .padding(Theme.Space.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
-                .fill(hovering || open ? Theme.fillHover : Theme.surfaceRaised)
-        )
+        .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
-                .stroke(Theme.stroke)
+                .fill(hovering || open ? Theme.fillHover : .clear)
         )
         .contentShape(Rectangle())
     }
@@ -563,7 +560,7 @@ private struct TopBarView: View {
                     .font(.system(size: Theme.TextSize.body, weight: .semibold))
                     .foregroundStyle(sidebarCollapsed ? Theme.textTertiary : Theme.textSecondary)
                     .frame(width: 28, height: 28)
-                    .background(Theme.surfaceRaised, in: Circle())
+                    .themeGlass(.control, shape: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -578,7 +575,7 @@ private struct TopBarView: View {
                         .font(.system(size: Theme.TextSize.body, weight: .bold))
                         .foregroundStyle(Theme.textSecondary)
                         .frame(width: 28, height: 28)
-                        .background(Theme.surfaceRaised, in: Circle())
+                        .themeGlass(.control, shape: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -660,14 +657,7 @@ private struct TopBarView: View {
                     .font(.system(size: Theme.TextSize.control, weight: .semibold))
                     .foregroundStyle(Theme.textSecondary)
                     .frame(width: 30, height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
-                            .fill(Theme.surfaceRaised)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
-                            .stroke(Theme.stroke)
-                    )
+                    .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -681,14 +671,7 @@ private struct TopBarView: View {
                     .font(.system(size: Theme.TextSize.control, weight: .semibold))
                     .foregroundStyle(Theme.textSecondary)
                     .frame(width: 30, height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
-                            .fill(Theme.surfaceRaised)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
-                            .stroke(Theme.stroke)
-                    )
+                    .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -699,7 +682,7 @@ private struct TopBarView: View {
         }
         .padding(.horizontal, Theme.Space.xxxlPlus)
         .padding(.vertical, Theme.Space.xlPlus)
-        .background(Theme.background)
+        .themeGlass(.subtle, shape: Rectangle())
         // ⌘F is now registered in the Playback menu. Both it and the command
         // palette request focus through `focusSearchRequest`. The async hop
         // lets the palette leave the hierarchy before search claims focus.
@@ -733,13 +716,10 @@ private struct TopBarView: View {
             )
             .padding(.horizontal, Theme.Space.mdPlus)
             .frame(height: 26)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
-                    .fill(Theme.surfaceRaised)
-            )
+            .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
-                    .stroke(hovering || open ? Theme.overlayEmphasis : Theme.stroke)
+                    .stroke(hovering || open ? Theme.Cinematic.focusStroke : .clear, lineWidth: 0.5)
             )
             .contentShape(Rectangle())
         } content: { close in
@@ -878,14 +858,7 @@ private struct TopBarView: View {
         .padding(.horizontal, Theme.Space.mdPlus)
         .padding(.vertical, Theme.Space.smPlus)
         .frame(width: 230)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .fill(Theme.surfaceRaised)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                .stroke(Theme.stroke)
-        )
+        .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
     }
 
     private var accountMenu: some View {
@@ -1465,7 +1438,7 @@ private struct PosterCard: View {
                             .monospacedDigit()
                             .padding(.horizontal, Theme.Space.xsPlus)
                             .padding(.vertical, Theme.Space.tiny)
-                            .background(Theme.Cinematic.scrimBadge, in: RoundedRectangle(cornerRadius: Theme.Radius.xs))
+                            .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.xs, style: .continuous))
                             .padding(Theme.Space.sm)
                     }
                 }
@@ -1478,7 +1451,7 @@ private struct PosterCard: View {
                             .font(.system(size: Theme.TextSize.displayCompact, weight: .bold))
                             .foregroundStyle(Theme.Cinematic.textOnArtwork)
                             .padding(Theme.Space.xl)
-                            .background(Theme.Cinematic.scrimControl, in: Circle())
+                            .themeGlass(.control, shape: Circle())
                     }
                     .buttonStyle(.plain)
                     .opacity(hover ? 1 : 0)
@@ -1508,7 +1481,7 @@ private struct PosterCard: View {
                         .font(.system(size: Theme.TextSize.caption, weight: .bold))
                         .foregroundStyle(Theme.Cinematic.textOnArtwork)
                         .frame(width: 22, height: 22)
-                        .background(Theme.Cinematic.scrimControl, in: Circle())
+                        .themeGlass(.control, shape: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1521,7 +1494,7 @@ private struct PosterCard: View {
                         .font(.system(size: Theme.TextSize.meta, weight: .bold))
                         .foregroundStyle(Theme.Cinematic.textOnArtwork)
                         .frame(width: 22, height: 22)
-                        .background(Theme.Cinematic.scrimControl, in: Circle())
+                        .themeGlass(.control, shape: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1560,7 +1533,7 @@ private struct LiveCard: View {
                     }
                     .padding(.horizontal, Theme.Space.sm)
                     .padding(.vertical, Theme.Space.tinyPlus)
-                    .background(Theme.Cinematic.scrimControl, in: Capsule())
+                    .themeGlass(.control, shape: Capsule())
                     .padding(Theme.Space.smPlus)
                 }
                 .overlay(alignment: .topTrailing) {
@@ -1572,7 +1545,7 @@ private struct LiveCard: View {
                         .font(.system(size: Theme.TextSize.titleLarge, weight: .bold))
                         .foregroundStyle(Theme.Cinematic.textOnArtwork)
                         .padding(Theme.Space.lgPlus)
-                        .background(Theme.Cinematic.scrimControl, in: Circle())
+                        .themeGlass(.control, shape: Circle())
                         .opacity(hover ? 1 : 0)
                         .scaleEffect(hover ? 1 : 0.8)
                 }
@@ -1614,7 +1587,7 @@ struct FavoriteButton: View {
                 .font(.system(size: Theme.TextSize.meta, weight: .bold))
                 .foregroundStyle(active ? Theme.favorite : Theme.Cinematic.textOnArtwork)
                 .frame(width: 21, height: 21)
-                .background(Theme.Cinematic.scrimControl, in: Circle())
+                .themeGlass(.control, shape: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

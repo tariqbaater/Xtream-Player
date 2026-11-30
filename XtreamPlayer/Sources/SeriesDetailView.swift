@@ -38,7 +38,7 @@ struct SeriesDetailView: View {
         }
         .frame(width: embedded ? nil : Theme.Dialog.width,
                height: embedded ? nil : Theme.Dialog.height)
-        .background(Theme.background)
+        .themeGlass(.panel, shape: Rectangle())
         .preferredColorScheme(.dark)
         .task { await load() }
     }

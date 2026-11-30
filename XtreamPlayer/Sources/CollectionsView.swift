@@ -168,7 +168,7 @@ private struct CollectionCard: View {
                                 .foregroundStyle(Theme.Cinematic.textOnArtwork)
                                 .padding(.horizontal, Theme.Space.smPlus)
                                 .padding(.vertical, Theme.Space.tiny)
-                                .background(Theme.Cinematic.scrimBadge, in: Capsule())
+                                .themeGlass(.control, shape: Capsule())
                                 .padding(Theme.Space.sm)
                         }
                         .overlay(

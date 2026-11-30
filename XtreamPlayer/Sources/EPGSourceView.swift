@@ -89,7 +89,7 @@ struct EPGSourceView: View {
         }
         .padding(Theme.Space.xxxlPlus)
         .frame(width: 520, alignment: .leading)
-        .background(Theme.background)
+        .themeGlass(.panel, shape: Rectangle())
         .preferredColorScheme(.dark)
         .onChange(of: urlText) { _, _ in addMessage = nil }
     }

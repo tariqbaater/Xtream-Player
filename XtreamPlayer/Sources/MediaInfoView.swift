@@ -284,7 +284,7 @@ struct MediaInfoSheet: View {
             }
         }
         .frame(width: Theme.Dialog.width, height: Theme.Dialog.height)
-        .background(Theme.background)
+        .themeGlass(.panel, shape: Rectangle())
         .preferredColorScheme(.dark)
         .task { await load() }
     }

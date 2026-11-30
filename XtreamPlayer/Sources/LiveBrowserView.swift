@@ -112,12 +112,16 @@ struct LiveBrowserView: View {
                 VStack(alignment: .leading, spacing: Theme.Space.xxl) {
                     previewStage
                     nowPlayingInfo
+                        .padding(Theme.Space.xl)
+                        .themeGlass(.subtle, shape: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
                 }
             } else {
                 HStack(alignment: .top, spacing: Theme.Space.xxxlPlus) {
                     previewStage
                         .frame(minWidth: 300, maxWidth: 520)
                     nowPlayingInfo
+                        .padding(Theme.Space.xl)
+                        .themeGlass(.subtle, shape: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
                         .frame(minWidth: 250, maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -184,7 +188,7 @@ struct LiveBrowserView: View {
                     }
                     .padding(.horizontal, Theme.Space.smPlus)
                     .padding(.vertical, Theme.Space.tinyPlus)
-                    .background(Theme.Cinematic.scrimControl, in: Capsule())
+                    .themeGlass(.control, shape: Capsule())
 
                     if let position = previewPosition {
                         Text("\(position.index) / \(position.count)")
@@ -324,6 +328,7 @@ struct LiveBrowserView: View {
                 .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
                 .foregroundStyle(active ? Theme.accentSoft : .white.opacity(0.9))
                 .frame(width: 26, height: 24)
+                .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

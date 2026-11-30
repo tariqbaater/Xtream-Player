@@ -213,7 +213,7 @@ struct TrailerSheet: View {
             TrailerWebView(videoID: videoID)
         }
         .frame(width: Theme.Dialog.width, height: Theme.Dialog.height)
-        .background(Theme.background)
+        .themeGlass(.panel, shape: Rectangle())
         .preferredColorScheme(.dark)
     }
 }

@@ -46,7 +46,7 @@ struct CategorySettingsView: View {
             footer
         }
         .frame(width: 560, height: 620)
-        .background(Theme.background)
+        .themeGlass(.panel, shape: Rectangle())
         .preferredColorScheme(.dark)
         .onChange(of: section) { _, _ in
             query = ""

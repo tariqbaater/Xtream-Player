@@ -98,6 +98,46 @@ enum Theme {
         static let tileRaised = Color(red: 0.165, green: 0.165, blue: 0.173)
         static let tileDeep = Color(red: 0.145, green: 0.145, blue: 0.153)
 
+        /// Apple TV-style translucent surfaces. The material supplies blur and
+        /// vibrancy; the tint keeps it cinematic over bright artwork and video.
+        enum Glass {
+            case subtle
+            case control
+            case panel
+
+            var material: Material {
+                switch self {
+                case .subtle: return .ultraThinMaterial
+                case .control: return .thinMaterial
+                case .panel: return .regularMaterial
+                }
+            }
+
+            var tint: Color {
+                switch self {
+                case .subtle: return Color.black.opacity(0.10)
+                case .control: return Color.black.opacity(0.22)
+                case .panel: return Color.black.opacity(0.42)
+                }
+            }
+
+            var stroke: Color {
+                switch self {
+                case .subtle: return Color.white.opacity(0.09)
+                case .control: return Color.white.opacity(0.15)
+                case .panel: return Color.white.opacity(0.18)
+                }
+            }
+
+            var highlight: LinearGradient {
+                LinearGradient(
+                    colors: [Color.white.opacity(0.10), .clear],
+                    startPoint: .top,
+                    endPoint: .center
+                )
+            }
+        }
+
         enum Scrim {
             case card
             case preview
@@ -293,6 +333,20 @@ extension View {
             style.gradient
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
+        }
+    }
+
+    /// Frosted, translucent surface with a quiet top-edge highlight. Use this
+    /// for controls and panels that need depth without competing with video.
+    @ViewBuilder
+    func themeGlass<S: Shape>(_ style: Theme.Cinematic.Glass, shape: S) -> some View {
+        background {
+            ZStack {
+                shape.fill(style.material)
+                shape.fill(style.tint)
+                shape.fill(style.highlight)
+                shape.stroke(style.stroke, lineWidth: 0.5)
+            }
         }
     }
 }

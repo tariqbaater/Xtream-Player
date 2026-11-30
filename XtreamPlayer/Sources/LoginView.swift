@@ -171,14 +171,7 @@ struct LoginView: View {
             }
         }
         .padding(Theme.Space.jumbo)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.xxxl, style: .continuous)
-                .fill(Theme.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.xxxl, style: .continuous)
-                .stroke(Theme.stroke)
-        )
+        .themeGlass(.panel, shape: RoundedRectangle(cornerRadius: Theme.Radius.xxxl, style: .continuous))
         .themeShadow(.panel)
     }
 

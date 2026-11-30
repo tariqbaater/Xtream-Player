@@ -69,7 +69,7 @@ struct SourcesView: View {
             }
         }
         .frame(width: 480, height: 540)
-        .background(Theme.background)
+        .themeGlass(.panel, shape: Rectangle())
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showingAddSheet) {
             LoginView {

@@ -174,11 +174,7 @@ struct CommandPaletteView: View {
                 footer
             }
             .frame(width: 620)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)
-                    .stroke(Theme.stroke)
-            )
+            .themeGlass(.panel, shape: RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
             .themeShadow(.modal)
             .accessibilityLabel("Commands")
             .focusable()
