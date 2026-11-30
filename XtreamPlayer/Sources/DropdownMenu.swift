@@ -189,7 +189,7 @@ struct DropdownRow: View {
 
     private var foreground: Color {
         if destructive {
-            return hovering || pressed ? Theme.accentPressed : Theme.accent
+            return hovering || pressed ? Theme.danger.opacity(0.90) : Theme.danger
         }
         if selected || hovering || focused {
             return Theme.textPrimary

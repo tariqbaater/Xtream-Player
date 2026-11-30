@@ -63,7 +63,7 @@ struct EPGSourceView: View {
             } else if isDuplicate {
                 Text("That feed is already in the list.")
                     .font(.system(size: Theme.TextSize.meta))
-                    .foregroundStyle(Theme.accentSoft)
+                    .foregroundStyle(Theme.warning)
             }
 
             status
@@ -76,7 +76,7 @@ struct EPGSourceView: View {
                 Button("Add Feed") { addFeed() }
                     .buttonStyle(.plain)
                     .font(.system(size: Theme.TextSize.row, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, Theme.Space.xlPlus)
                     .padding(.vertical, Theme.Space.sm)
                     .background(Theme.accentGradient, in: Capsule())
@@ -107,7 +107,7 @@ struct EPGSourceView: View {
         } else if let error = state.epgError {
             statusLine(error, icon: "exclamationmark.triangle", color: Theme.danger)
         } else if let warning = state.epgWarning {
-            statusLine(warning, icon: "exclamationmark.triangle", color: Theme.accentSoft)
+            statusLine(warning, icon: "exclamationmark.triangle", color: Theme.warning)
         } else if let guide = state.epgGuide {
             statusLine("\(guide.feedCount) \(guide.feedCount == 1 ? "feed" : "feeds") · \(guide.channels.count) channels · \(guide.programs.count) programmes · \(ageText(guide.fetchedAt))",
                        icon: "checkmark.circle.fill", color: Theme.success)

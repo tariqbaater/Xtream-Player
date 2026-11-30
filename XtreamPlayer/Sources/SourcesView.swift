@@ -191,7 +191,7 @@ struct SourcesView: View {
                     Text("Add Feed")
                         .font(.system(size: Theme.TextSize.row, weight: .semibold))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, Theme.Space.lgPlus)
                 .padding(.vertical, Theme.Space.sm)
                 .background(
@@ -267,7 +267,7 @@ struct SourcesView: View {
                     Text(tmdbBusy ? "Checking…" : "Save Key")
                         .font(.system(size: Theme.TextSize.row, weight: .semibold))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, Theme.Space.lgPlus)
                 .padding(.vertical, Theme.Space.sm)
                 .background(
@@ -444,7 +444,7 @@ struct SourcesView: View {
                     Text(osBusy ? "Checking…" : "Save")
                         .font(.system(size: Theme.TextSize.row, weight: .semibold))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, Theme.Space.lgPlus)
                 .padding(.vertical, Theme.Space.sm)
                 .background(
@@ -630,7 +630,7 @@ struct SourcesView: View {
 
     private var epgStatusColor: Color {
         if state.epgError != nil { return Theme.danger }
-        if state.epgWarning != nil { return Theme.accentSoft }
+        if state.epgWarning != nil { return Theme.warning }
         return Theme.textTertiary
     }
 
@@ -690,7 +690,7 @@ struct SourcesView: View {
                     Text("Add Source")
                         .font(.system(size: Theme.TextSize.row, weight: .semibold))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, Theme.Space.lgPlus)
                 .padding(.vertical, Theme.Space.sm)
                 .background(

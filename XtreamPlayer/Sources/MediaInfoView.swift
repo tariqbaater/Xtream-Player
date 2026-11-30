@@ -362,7 +362,7 @@ struct MediaInfoSheet: View {
                         Text(target.kind == .series ? "Choose Episode" : "Play")
                             .font(.system(size: Theme.TextSize.row, weight: .semibold))
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, Theme.Space.xxl)
                     .padding(.vertical, Theme.Space.smPlus)
                     .background(Theme.accentGradient, in: Capsule())

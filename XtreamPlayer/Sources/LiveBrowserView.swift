@@ -169,30 +169,27 @@ struct LiveBrowserView: View {
                     }
                 }
 
-            LinearGradient(
-                colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.65)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .allowsHitTesting(false)
+            Theme.Cinematic.Scrim.preview.gradient
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
 
             VStack {
                 HStack(spacing: Theme.Space.md) {
                     HStack(spacing: Theme.Space.xs) {
-                        Circle().fill(Theme.accent).frame(width: 5, height: 5)
+                        Circle().fill(Theme.live).frame(width: 5, height: 5)
                         Text("LIVE")
                             .font(.system(size: Theme.TextSize.microPlus, weight: .heavy))
                             .tracking(0.6)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.Cinematic.textOnArtwork)
                     }
                     .padding(.horizontal, Theme.Space.smPlus)
                     .padding(.vertical, Theme.Space.tinyPlus)
-                    .background(.black.opacity(0.55), in: Capsule())
+                    .background(Theme.Cinematic.scrimControl, in: Capsule())
 
                     if let position = previewPosition {
                         Text("\(position.index) / \(position.count)")
                             .font(.system(size: Theme.TextSize.caption, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Theme.Cinematic.textOnArtwork.opacity(0.75))
                     }
 
                     Spacer()
@@ -245,7 +242,7 @@ struct LiveBrowserView: View {
                 Text("Play preview")
                     .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.onAccent)
             .padding(.horizontal, Theme.Space.lgPlus)
             .padding(.vertical, Theme.Space.sm)
             .background(Theme.accentGradient, in: Capsule())
@@ -260,7 +257,7 @@ struct LiveBrowserView: View {
         VStack(alignment: .leading, spacing: Theme.Space.mdPlus) {
             HStack(spacing: Theme.Space.sm) {
                 Circle()
-                    .fill(liveProgram == nil ? Theme.textTertiary : Theme.accent)
+                    .fill(liveProgram == nil ? Theme.textTertiary : Theme.live)
                     .frame(width: 5, height: 5)
                 Text("ON NOW")
                     .font(.system(size: Theme.TextSize.microPlus, weight: .heavy))
@@ -274,7 +271,7 @@ struct LiveBrowserView: View {
             }
 
             Text(liveProgram?.title ?? "No information")
-                .font(.system(size: Theme.TextSize.displayLarge, weight: .bold))
+                .font(.system(size: Theme.TextSize.displayWide, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -773,7 +770,7 @@ private struct LiveGuideRow: View {
                     }
 
                     Rectangle()
-                        .fill(Theme.accent.opacity(0.55))
+                        .fill(Theme.live.opacity(0.55))
                         .frame(width: 1, height: GuideMetrics.rowHeight)
                         .offset(x: max(0, nowFraction * geo.size.width))
                         .allowsHitTesting(false)
@@ -891,11 +888,11 @@ private struct LiveGuideRow: View {
         .frame(width: max(2, width - 2), height: GuideMetrics.rowHeight - 6, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                .fill(live ? Theme.accent.opacity(0.16) : Theme.fillQuiet)
+                .fill(live ? Theme.live.opacity(0.14) : Theme.fillQuiet)
         )
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                .stroke(live ? Theme.accent.opacity(0.5) : Theme.stroke)
+                .stroke(live ? Theme.live.opacity(0.42) : Theme.stroke)
         )
         .clipped()
         .help(segment.program?.title ?? "No information")

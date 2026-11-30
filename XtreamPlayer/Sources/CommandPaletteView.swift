@@ -326,7 +326,7 @@ struct CommandPaletteView: View {
             .overlay(alignment: .leading) {
                 if isSelected {
                     RoundedRectangle(cornerRadius: 1)
-                        .fill(Theme.accent)
+                        .fill(Theme.Cinematic.focusStroke)
                         .frame(width: 2)
                         .padding(.vertical, Theme.Space.sm)
                 }

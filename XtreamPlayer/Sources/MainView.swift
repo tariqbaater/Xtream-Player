@@ -167,7 +167,7 @@ private struct SidebarView: View {
                     .frame(width: 30, height: 30)
                 Image(systemName: "play.tv.fill")
                     .font(.system(size: Theme.TextSize.subhead, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
             }
             Text("Xtream Player")
                 .font(.system(size: Theme.TextSize.headline, weight: .bold, design: .rounded))
@@ -636,7 +636,7 @@ private struct TopBarView: View {
                         Text("Play All")
                             .font(.system(size: Theme.TextSize.body, weight: .semibold))
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, Theme.Space.lg)
                     .padding(.vertical, Theme.Space.xsPlus)
                     .background(Theme.accentGradient, in: Capsule())
@@ -1348,13 +1348,13 @@ private struct RecommendationRow: View {
             VStack(alignment: .leading, spacing: Theme.Space.lg) {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Space.md) {
                     Text(title)
-                        .font(.system(size: Theme.TextSize.titleSmall, weight: .bold))
+                        .font(.system(size: Theme.TextSize.displayWide, weight: .semibold))
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
 
                     if let subtitle {
                         Text(subtitle)
-                            .font(.system(size: Theme.TextSize.metaPlus))
+                            .font(.system(size: Theme.TextSize.control))
                             .foregroundStyle(Theme.textTertiary)
                             .lineLimit(1)
                     }
@@ -1381,7 +1381,7 @@ private struct RecommendationRow: View {
                 .padding(.horizontal, Theme.Space.xxxlPlus)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: Theme.Space.xxl) {
+                    LazyHStack(alignment: .top, spacing: Theme.Space.jumbo) {
                         ForEach(items) { item in
                             PosterCard(
                                 item: item,
@@ -1450,21 +1450,22 @@ private struct PosterCard: View {
 
     private var poster: some View {
             RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                .fill(Theme.surfaceRaised)
+                .fill(Theme.Cinematic.tile)
                 .aspectRatio(2.0 / 3.0, contentMode: .fit)
                 .overlay {
                     RemoteImage(url: item.image, contentMode: .fill)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
+                .themeArtworkScrim(.card)
                 .overlay(alignment: .topLeading) {
                     if let badgeText {
                         Text(badgeText)
                             .font(.system(size: Theme.TextSize.caption, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.Cinematic.textOnArtwork)
                             .monospacedDigit()
                             .padding(.horizontal, Theme.Space.xsPlus)
                             .padding(.vertical, Theme.Space.tiny)
-                            .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: Theme.Radius.xs))
+                            .background(Theme.Cinematic.scrimBadge, in: RoundedRectangle(cornerRadius: Theme.Radius.xs))
                             .padding(Theme.Space.sm)
                     }
                 }
@@ -1475,9 +1476,9 @@ private struct PosterCard: View {
                     Button { onOpen?() } label: {
                         Image(systemName: "play.fill")
                             .font(.system(size: Theme.TextSize.displayCompact, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.Cinematic.textOnArtwork)
                             .padding(Theme.Space.xl)
-                            .background(.black.opacity(0.45), in: Circle())
+                            .background(Theme.Cinematic.scrimControl, in: Circle())
                     }
                     .buttonStyle(.plain)
                     .opacity(hover ? 1 : 0)
@@ -1490,11 +1491,11 @@ private struct PosterCard: View {
                 }
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                        .stroke(hover ? Theme.accent.opacity(0.85) : Theme.stroke,
-                                lineWidth: hover ? 1.5 : 1)
+                        .stroke(hover ? Theme.Cinematic.focusStroke : Theme.stroke,
+                                lineWidth: hover ? 2 : 1)
                 )
-                .themeShadow(hover ? .cardHover : .cardRest)
-                .scaleEffect(hover ? 1.015 : 1)
+                .themeShadow(hover ? .focus : .cardRest)
+                .scaleEffect(hover ? Theme.Cinematic.focusScale : 1)
                 .contentShape(Rectangle())
                 .onTapGesture { onShowInfo?() }
     }
@@ -1505,9 +1506,9 @@ private struct PosterCard: View {
                 Button(action: onRemoveFromResume) {
                     Image(systemName: "xmark")
                         .font(.system(size: Theme.TextSize.caption, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.Cinematic.textOnArtwork)
                         .frame(width: 22, height: 22)
-                        .background(.black.opacity(0.62), in: Circle())
+                        .background(Theme.Cinematic.scrimControl, in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1518,9 +1519,9 @@ private struct PosterCard: View {
                 Button(action: onShowInfo) {
                     Image(systemName: "info.circle.fill")
                         .font(.system(size: Theme.TextSize.meta, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.Cinematic.textOnArtwork)
                         .frame(width: 22, height: 22)
-                        .background(.black.opacity(0.62), in: Circle())
+                        .background(Theme.Cinematic.scrimControl, in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1540,7 +1541,7 @@ private struct LiveCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.smPlus) {
             RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                .fill(Theme.surfaceRaised)
+                .fill(Theme.Cinematic.tileDeep)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .overlay {
                     RemoteImage(url: item.image, contentMode: .fit)
@@ -1550,16 +1551,16 @@ private struct LiveCard: View {
                 .overlay(alignment: .topLeading) {
                     HStack(spacing: Theme.Space.xs) {
                         Circle()
-                            .fill(Theme.accent)
+                            .fill(Theme.live)
                             .frame(width: 5, height: 5)
                         Text("LIVE")
                             .font(.system(size: Theme.TextSize.microPlus, weight: .heavy))
                             .tracking(0.6)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.Cinematic.textOnArtwork)
                     }
                     .padding(.horizontal, Theme.Space.sm)
                     .padding(.vertical, Theme.Space.tinyPlus)
-                    .background(.black.opacity(0.6), in: Capsule())
+                    .background(Theme.Cinematic.scrimControl, in: Capsule())
                     .padding(Theme.Space.smPlus)
                 }
                 .overlay(alignment: .topTrailing) {
@@ -1569,19 +1570,19 @@ private struct LiveCard: View {
                 .overlay(alignment: .center) {
                     Image(systemName: "play.fill")
                         .font(.system(size: Theme.TextSize.titleLarge, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.Cinematic.textOnArtwork)
                         .padding(Theme.Space.lgPlus)
-                        .background(.black.opacity(0.45), in: Circle())
+                        .background(Theme.Cinematic.scrimControl, in: Circle())
                         .opacity(hover ? 1 : 0)
                         .scaleEffect(hover ? 1 : 0.8)
                 }
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                        .stroke(hover ? Theme.accent.opacity(0.85) : Theme.stroke,
-                                lineWidth: hover ? 1.5 : 1)
+                        .stroke(hover ? Theme.Cinematic.focusStroke : Theme.stroke,
+                                lineWidth: hover ? 2 : 1)
                 )
-                .themeShadow(hover ? .cardHover : .cardRest)
-                .scaleEffect(hover ? 1.015 : 1)
+                .themeShadow(hover ? .focus : .cardRest)
+                .scaleEffect(hover ? Theme.Cinematic.focusScale : 1)
 
             Text(item.title)
                 .font(.system(size: Theme.TextSize.row, weight: .medium))
@@ -1611,9 +1612,9 @@ struct FavoriteButton: View {
         } label: {
             Image(systemName: active ? "star.fill" : "star")
                 .font(.system(size: Theme.TextSize.meta, weight: .bold))
-                .foregroundStyle(active ? Theme.favorite : .white.opacity(0.95))
+                .foregroundStyle(active ? Theme.favorite : Theme.Cinematic.textOnArtwork)
                 .frame(width: 21, height: 21)
-                .background(.black.opacity(0.55), in: Circle())
+                .background(Theme.Cinematic.scrimControl, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -1633,7 +1634,7 @@ private struct ProgressBar: View {
         if let progress, progress > 0.01 {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.22))
+                    Capsule().fill(Theme.progressTrack)
                     Capsule().fill(Theme.accent)
                         .frame(width: max(2, geo.size.width * min(progress, 1)))
                 }

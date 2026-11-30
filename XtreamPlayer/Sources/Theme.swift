@@ -1,18 +1,25 @@
 import AppKit
 import SwiftUI
 
-/// Single source of truth for the app's visual language. Every value here is
-/// unchanged from the inline literal it replaces, so adopting these tokens is
-/// a structural refactor, not a visual redesign. Tune here; views should name
-/// roles rather than repeat raw numbers.
+/// Single source of truth for the app's visual language. The palette follows
+/// Apple's dark, screen-first language: one action blue, near-black surfaces,
+/// quiet separators, and scrims that exist only to keep text legible over
+/// artwork. Views should name roles here rather than repeat raw numbers.
 enum Theme {
     // MARK: Core palette
 
     static let background = Color(red: 0.043, green: 0.047, blue: 0.058)
     static let surface = Color(red: 0.070, green: 0.077, blue: 0.093)
     static let surfaceRaised = Color(red: 0.110, green: 0.120, blue: 0.145)
-    static let accent = Color(red: 0.93, green: 0.28, blue: 0.24)
-    static let accentSoft = Color(red: 0.98, green: 0.56, blue: 0.28)
+    /// Apple Action Blue. Used for focus, selection, progress and primary CTAs.
+    static let accent = Color(red: 0, green: 0.40, blue: 0.80)
+    /// Dark-mode lift of the same blue for text and outlines over artwork.
+    static let accentSoft = Color(red: 0.10, green: 0.51, blue: 0.95)
+    static let accentPressed = Color(red: 0, green: 0.31, blue: 0.64)
+    /// Semantic live/error red. Kept separate from the interaction colour.
+    static let live = Color(red: 0.95, green: 0.30, blue: 0.26)
+    /// Non-destructive warning amber (EPG staleness, sign-in retries).
+    static let warning = Color(red: 0.98, green: 0.62, blue: 0.20)
 
     // MARK: Text
 
@@ -23,6 +30,8 @@ enum Theme {
     static let textTertiary = Color.white.opacity(0.58)
     /// Text on a hovered row that has not been selected.
     static let textHover = Color.white.opacity(0.85)
+    /// Foreground on an accent-filled button.
+    static let onAccent = Color.white
 
     // MARK: Borders
 
@@ -45,6 +54,8 @@ enum Theme {
     static let fillSelected = Color.white.opacity(0.10)
     /// Hit-tested spacer that must remain invisible.
     static let fillInvisible = Color.black.opacity(0.001)
+    /// Track behind progress and playback fills.
+    static let progressTrack = Color.white.opacity(0.22)
 
     // MARK: Semantic
 
@@ -54,8 +65,6 @@ enum Theme {
     static let favorite = Color(red: 0.98, green: 0.82, blue: 0.31)
     /// Destructive actions and error emphasis.
     static let danger = Color(red: 0.95, green: 0.55, blue: 0.45)
-    /// Accent while pressed or hovered on a destructive target.
-    static let accentPressed = Color(red: 1.0, green: 0.48, blue: 0.42)
     /// Dark veil behind sheets and over artwork.
     static let scrim = Color.black.opacity(0.35)
     /// Stronger veil behind the command palette.
@@ -70,6 +79,63 @@ enum Theme {
     static let accentGradient = LinearGradient(
         colors: [accent, accentSoft], startPoint: .topLeading, endPoint: .bottomTrailing
     )
+
+    /// Cinematic browse tokens. Focus is expressed with gentle scale and a
+    /// restrained blue outline; scrims are functional overlays over artwork,
+    /// never decoration for their own sake.
+    enum Cinematic {
+        static let focusScale: CGFloat = 1.04
+        static let focusStroke = accentSoft.opacity(0.90)
+        static let focusGlow = accent.opacity(0.24)
+
+        static let scrimBadge = Color.black.opacity(0.66)
+        static let scrimControl = Color.black.opacity(0.55)
+        static let scrimPanel = Color.black.opacity(0.82)
+        static let textOnArtwork = Color.white.opacity(0.92)
+
+        /// Near-black Apple TV-style tiles, a step above the app background.
+        static let tile = Color(red: 0.153, green: 0.153, blue: 0.161)
+        static let tileRaised = Color(red: 0.165, green: 0.165, blue: 0.173)
+        static let tileDeep = Color(red: 0.145, green: 0.145, blue: 0.153)
+
+        enum Scrim {
+            case card
+            case preview
+            case playerTop
+            case playerBottom
+            case loginVignette
+
+            var gradient: LinearGradient {
+                switch self {
+                case .card:
+                    return LinearGradient(
+                        colors: [.clear, Color.black.opacity(0.72)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                case .preview:
+                    return LinearGradient(
+                        colors: [Color.black.opacity(0.52), .clear, .clear, Color.black.opacity(0.62)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                case .playerTop:
+                    return LinearGradient(
+                        colors: [Color.black.opacity(0.76), .clear],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                case .playerBottom:
+                    return LinearGradient(
+                        colors: [.clear, Color.black.opacity(0.84)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                case .loginVignette:
+                    return LinearGradient(
+                        colors: [.clear, Color.black.opacity(0.32)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                }
+            }
+        }
+    }
 
     // MARK: Scales
 
@@ -149,6 +215,7 @@ enum Theme {
     enum Dialog {
         static let width: CGFloat = 760
         static let height: CGFloat = 600
+        static let messageWidth: CGFloat = 420
     }
 
     /// AppKit counterparts for controls that are not SwiftUI views.
@@ -165,6 +232,8 @@ enum Theme {
         case card
         case cardHover
         case cardRest
+        case focus
+        case hero
         case floating
         case modal
 
@@ -176,6 +245,8 @@ enum Theme {
             case .card: return Color.black.opacity(0.35)
             case .cardHover: return Color.black.opacity(0.5)
             case .cardRest: return Color.black.opacity(0.2)
+            case .focus: return Theme.Cinematic.focusGlow
+            case .hero: return Color.black.opacity(0.55)
             case .floating: return Color.black.opacity(0.45)
             case .modal: return Color.black.opacity(0.5)
             }
@@ -189,6 +260,8 @@ enum Theme {
             case .card: return 14
             case .cardHover: return 12
             case .cardRest: return 5
+            case .focus: return 24
+            case .hero: return 28
             case .floating: return 18
             case .modal: return 30
             }
@@ -201,6 +274,7 @@ enum Theme {
             case .panel: return 14
             case .modal: return 12
             case .cardRest: return 3
+            case .focus, .hero: return 10
             }
         }
     }
@@ -210,6 +284,16 @@ extension View {
     /// Applies one of the app's named shadow recipes.
     func themeShadow(_ style: Theme.Shadow) -> some View {
         shadow(color: style.color, radius: style.radius, y: style.y)
+    }
+
+    /// Functional legibility scrim over artwork or video. It never receives
+    /// input and never appears in the accessibility tree.
+    func themeArtworkScrim(_ style: Theme.Cinematic.Scrim) -> some View {
+        overlay {
+            style.gradient
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -224,7 +308,7 @@ struct StateView: View {
     var action: (() -> Void)? = nil
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Theme.Space.xl) {
             if spinner {
                 ProgressView()
                     .controlSize(.large)
@@ -244,13 +328,13 @@ struct StateView: View {
                 .font(.system(size: Theme.TextSize.control))
                 .foregroundStyle(Theme.textSecondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
+                .frame(maxWidth: Theme.Dialog.messageWidth)
 
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .buttonStyle(.plain)
                     .font(.system(size: Theme.TextSize.control, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, Theme.Space.xxlPlus)
                     .padding(.vertical, Theme.Space.smPlus)
                     .background(Theme.accentGradient, in: Capsule())

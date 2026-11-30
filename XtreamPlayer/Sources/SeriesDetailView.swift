@@ -48,12 +48,13 @@ struct SeriesDetailView: View {
     private var header: some View {
         HStack(alignment: .top, spacing: Theme.Space.xxxl) {
             RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                .fill(Theme.surfaceRaised)
+                .fill(Theme.Cinematic.tile)
                 .frame(width: 116, height: 174)
                 .overlay {
                     RemoteImage(url: item.image, contentMode: .fill)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
+                .themeArtworkScrim(.card)
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                         .stroke(Theme.stroke)
@@ -61,7 +62,7 @@ struct SeriesDetailView: View {
 
             VStack(alignment: .leading, spacing: Theme.Space.md) {
                 Text(title)
-                    .font(.system(size: Theme.TextSize.displayLarge, weight: .bold))
+                    .font(.system(size: Theme.TextSize.displayWide, weight: .bold))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(2)
 

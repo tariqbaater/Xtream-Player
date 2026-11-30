@@ -444,7 +444,7 @@ struct PlayerView: View {
         }
         .padding(.horizontal, Theme.Space.xl)
         .padding(.vertical, Theme.Space.lg)
-        .background(.black.opacity(0.78), in: Capsule())
+        .background(Theme.Cinematic.scrimPanel, in: Capsule())
         .overlay(Capsule().stroke(Theme.overlayStrong))
         .themeShadow(.card)
     }
@@ -479,7 +479,7 @@ struct PlayerView: View {
         }
         .padding(.horizontal, Theme.Space.xxlPlus)
         .padding(.vertical, Theme.Space.lg)
-        .background(.black.opacity(0.78), in: Capsule())
+        .background(Theme.Cinematic.scrimPanel, in: Capsule())
         .overlay(Capsule().stroke(Theme.overlayStrong))
         .themeShadow(.card)
     }
@@ -503,15 +503,14 @@ struct PlayerView: View {
 
             VStack(alignment: .leading, spacing: Theme.Space.hairline) {
                 Text(item.title)
-                    .font(.system(size: Theme.TextSize.title, weight: .bold))
-                    .foregroundStyle(.white)
-                    .textCase(.uppercase)
+                    .font(.system(size: Theme.TextSize.displaySmall, weight: .semibold))
+                    .foregroundStyle(Theme.Cinematic.textOnArtwork)
                     .lineLimit(1)
                     .accessibilityLabel(item.title)
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.system(size: Theme.TextSize.meta))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Theme.textTertiary)
                         .lineLimit(1)
                 }
             }
@@ -555,7 +554,7 @@ struct PlayerView: View {
                         .font(.system(size: Theme.TextSize.control, weight: .semibold))
                         .foregroundStyle(Theme.textHover)
                         .frame(width: 26, height: 26)
-                        .background(.white.opacity(showChannels ? 0.28 : 0.14), in: Circle())
+                        .background(showChannels ? Theme.overlayEmphasis : Theme.overlayStronger, in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -570,7 +569,7 @@ struct PlayerView: View {
                     .font(.system(size: Theme.TextSize.control, weight: .semibold))
                     .foregroundStyle(Theme.textHover)
                     .frame(width: 26, height: 26)
-                    .background(.white.opacity(showInfo ? 0.28 : 0.14), in: Circle())
+                    .background(showInfo ? Theme.overlayEmphasis : Theme.overlayStronger, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -580,13 +579,7 @@ struct PlayerView: View {
         .padding(.horizontal, Theme.Space.xxl)
         .padding(.top, Theme.Space.xl)
         .padding(.bottom, Theme.Space.jumboPlus)
-        .background(
-            LinearGradient(
-                colors: [.black.opacity(0.8), .black.opacity(0.0)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
+        .background(Theme.Cinematic.Scrim.playerTop.gradient)
     }
 
     private var isLiveItem: Bool { item.kind == .live }
@@ -635,7 +628,7 @@ struct PlayerView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, Theme.Space.sm)
                                 .padding(.vertical, Theme.Space.tiny)
-                                .background(.black.opacity(0.88), in: Capsule())
+                                .background(Theme.Cinematic.scrimPanel, in: Capsule())
                                 .overlay(Capsule().stroke(Theme.overlayStrong))
                                 .fixedSize()
                                 .offset(x: centerX - geo.size.width / 2, y: -20)
@@ -741,7 +734,7 @@ struct PlayerView: View {
                         }
                     } else {
                         HStack(spacing: Theme.Space.xs) {
-                            Circle().fill(Theme.accent).frame(width: 5, height: 5)
+                            Circle().fill(Theme.live).frame(width: 5, height: 5)
                             Text("LIVE")
                                 .font(.system(size: Theme.TextSize.captionPlus, weight: .heavy))
                                 .tracking(0.6)
@@ -875,13 +868,7 @@ struct PlayerView: View {
         .padding(.horizontal, Theme.Space.xxxl)
         .padding(.top, Theme.Space.xxxl)
         .padding(.bottom, Theme.Space.xxl)
-        .background(
-            LinearGradient(
-                colors: [.black.opacity(0.0), .black.opacity(0.85)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
+        .background(Theme.Cinematic.Scrim.playerBottom.gradient)
     }
 
     private func transportButton(
@@ -970,7 +957,7 @@ struct PlayerView: View {
                 }
             }
             .frame(width: 340)
-            .background(.black.opacity(0.92))
+            .background(Theme.Cinematic.scrimPanel)
             .overlay(alignment: .trailing) { Divider().overlay(.white.opacity(0.1)) }
             .transition(.move(edge: .leading))
             Spacer()
@@ -1239,7 +1226,7 @@ struct PlayerView: View {
         }
         .padding(Theme.Space.xxl)
         .frame(width: 300, alignment: .leading)
-        .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+        .background(Theme.Cinematic.scrimPanel, in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
                 .stroke(Theme.overlayStronger)
@@ -1319,7 +1306,7 @@ struct PlayerView: View {
         }
         .padding(Theme.Space.xxl)
         .frame(width: 300, alignment: .leading)
-        .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+        .background(Theme.Cinematic.scrimPanel, in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
                 .stroke(Theme.overlayStrong)
@@ -1340,7 +1327,7 @@ struct PlayerView: View {
 
     private var infoOverlay: some View {
         ZStack {
-            Color.black.opacity(0.55)
+            Theme.scrimStrong
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { showInfo = false }
@@ -1566,7 +1553,7 @@ struct PlayerView: View {
                     if let message = model.subtitleError {
                         Text(message)
                             .font(.system(size: Theme.TextSize.caption))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Theme.warning)
                     }
                 }
                 .padding(.horizontal, Theme.Space.xxl)
@@ -1611,7 +1598,7 @@ struct PlayerView: View {
             if let onlineStatus {
                 Text(onlineStatus)
                     .font(.system(size: Theme.TextSize.caption))
-                    .foregroundStyle(onlineStatusIsError ? .orange : Theme.success)
+                    .foregroundStyle(onlineStatusIsError ? Theme.warning : Theme.success)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -2259,7 +2246,7 @@ struct PlayerView: View {
         VStack(spacing: Theme.Space.md) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: Theme.TextSize.displayLarge))
-                .foregroundStyle(Theme.accentSoft)
+                .foregroundStyle(Theme.warning)
             Text("This stream won't play")
                 .font(.system(size: Theme.TextSize.headline, weight: .semibold))
                 .foregroundStyle(.white)
@@ -2275,7 +2262,7 @@ struct PlayerView: View {
                 .frame(maxWidth: 460)
         }
         .padding(Theme.Space.jumbo)
-        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
+        .background(Theme.Cinematic.scrimPanel, in: RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)
                 .stroke(Theme.overlayStrong)

@@ -155,28 +155,29 @@ private struct CollectionCard: View {
             VStack(alignment: .leading, spacing: Theme.Space.smPlus) {
                 ZStack(alignment: .bottomLeading) {
                     RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                        .fill(Theme.surfaceRaised)
+                        .fill(Theme.Cinematic.tile)
                         .aspectRatio(2.0 / 3.0, contentMode: .fit)
                         .overlay {
                             RemoteImage(url: collection.posterURL ?? collection.backdropURL, contentMode: .fill)
                         }
                         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
+                        .themeArtworkScrim(.card)
                         .overlay(alignment: .bottomLeading) {
                             Text("\(collection.movies.count) movies")
                                 .font(.system(size: Theme.TextSize.caption, weight: .bold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Theme.Cinematic.textOnArtwork)
                                 .padding(.horizontal, Theme.Space.smPlus)
                                 .padding(.vertical, Theme.Space.tiny)
-                                .background(.black.opacity(0.66), in: Capsule())
+                                .background(Theme.Cinematic.scrimBadge, in: Capsule())
                                 .padding(Theme.Space.sm)
                         }
                         .overlay(
                             RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
-                                .stroke(hover ? Theme.accent.opacity(0.85) : Theme.stroke,
-                                        lineWidth: hover ? 1.5 : 1)
+                                .stroke(hover ? Theme.Cinematic.focusStroke : Theme.stroke,
+                                        lineWidth: hover ? 2 : 1)
                         )
-                        .themeShadow(hover ? .cardHover : .cardRest)
-                        .scaleEffect(hover ? 1.015 : 1)
+                        .themeShadow(hover ? .focus : .cardRest)
+                        .scaleEffect(hover ? Theme.Cinematic.focusScale : 1)
                 }
 
                 Text(collection.name)

@@ -49,6 +49,9 @@ struct LoginView: View {
                 startRadius: 10,
                 endRadius: 560
             )
+            Theme.Cinematic.Scrim.loginVignette.gradient
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .ignoresSafeArea()
     }
@@ -62,7 +65,7 @@ struct LoginView: View {
                     .themeShadow(.accentGlow)
                 Image(systemName: "play.tv.fill")
                     .font(.system(size: Theme.TextSize.hero, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
             }
 
             VStack(spacing: Theme.Space.xs) {
@@ -109,10 +112,10 @@ struct LoginView: View {
                 HStack(alignment: .top, spacing: Theme.Space.smPlus) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: Theme.TextSize.body))
-                        .foregroundStyle(Theme.accentSoft)
+                        .foregroundStyle(Theme.warning)
                     Text(error)
                         .font(.system(size: Theme.TextSize.row))
-                        .foregroundStyle(Theme.accentSoft)
+                        .foregroundStyle(Theme.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.top, Theme.Space.tiny)
@@ -123,7 +126,7 @@ struct LoginView: View {
                     if state.isLoggingIn {
                         ProgressView()
                             .controlSize(.small)
-                            .tint(.white)
+                            .tint(Theme.onAccent)
                     }
                     Text(state.isLoggingIn ? "Connecting…" : "Connect")
                         .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
@@ -132,7 +135,7 @@ struct LoginView: View {
                             .font(.system(size: Theme.TextSize.body, weight: .bold))
                     }
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onAccent)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, Theme.Space.lg)
                 .background(

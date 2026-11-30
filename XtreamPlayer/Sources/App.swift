@@ -94,7 +94,7 @@ private struct RestoringView: View {
                     .themeShadow(.accentGlow)
                 Image(systemName: "play.tv.fill")
                     .font(.system(size: Theme.TextSize.hero, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
             }
 
             VStack(spacing: Theme.Space.sm) {
