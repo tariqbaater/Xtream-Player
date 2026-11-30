@@ -1752,14 +1752,19 @@ struct PlayerView: View {
                 let results = try await OpenSubtitlesService.search(query: query, credential: credential)
                 try Task.checkCancellation()
                 let ranked = results.sorted { $0.rankScore(for: query) > $1.rankScore(for: query) }
+                // A result that names a different movie, year or episode must
+                // never auto-attach, however popular it is on OpenSubtitles.
+                let matching = ranked.filter { $0.matchVerdict(for: query) != .conflict }
                 await MainActor.run {
-                    onlineResults = Array(ranked.prefix(5))
+                    onlineResults = Array(matching.prefix(5))
                     onlineSearching = false
-                    if autoAttach, ranked.isEmpty {
-                        onlineStatus = "Auto-load: no matches found for this title."
+                    if autoAttach, matching.isEmpty {
+                        onlineStatus = results.isEmpty
+                            ? "Auto-load: no matches found for this title."
+                            : "Auto-load: no result matched this title closely enough."
                     }
                 }
-                guard autoAttach, let best = ranked.first else { return }
+                guard autoAttach, let best = matching.first else { return }
                 await MainActor.run {
                     downloadingSubtitleID = best.id
                     onlineStatus = "Auto-load: downloading \(best.language.uppercased()) subtitles…"

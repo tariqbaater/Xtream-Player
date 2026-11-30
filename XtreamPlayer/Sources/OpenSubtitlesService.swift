@@ -224,6 +224,22 @@ struct OSSearchQuery: Hashable, Sendable {
             .sorted()
     }
 
+    /// Provider titles often ship as release names
+    /// (`Dune.Part.Two.2024.1080p.WEB-DL.DDP5.1.Atmos.HDR.H.265-GROUP`).
+    /// Sending that whole string to OpenSubtitles makes matching worse, not
+    /// better, so strip the technical tokens and keep the human title.
+    private static let releaseNoisePatterns: [String] = [
+        #"(?i)\b(?:19|20)\d{2}\b"#,                                  // year
+        #"(?i)\b\d{3,4}p\b"#,                                        // resolution
+        #"(?i)\buhd\b|\b4k\b|\bhdr10plus\b|\bhdr10\b|\bhdr\b|\bdv\b|\bdolby\s?vision\b"#,
+        #"(?i)\bweb[-_. ]?dl\b|\bwebrip\b|\bbluray\b|\bblueray\b|\bbdrip\b|\bbrrip\b|\bdvdrip\b|\bdvd\b|\bhdtv\b|\bremux\b|\bcam\b"#,
+        #"(?i)\bx264\b|\bx265\b|\bh264\b|\bh265\b|\bhevc\b|\bavc\b|\bh[._-]?26[45]\b|\bxvid\b|\bdivx\b"#,
+        #"(?i)\bddp?5[._-]?1\b|\bac3\b|\beac3\b|\bdts\b|\batmos\b|\btruehd\b|\bflac\b|\baac\b|\bdd\b"#,
+        #"(?i)\bs\d{1,2}e\d{1,3}\b|\b\d{1,2}x\d{2,3}\b"#,          // season / episode
+        #"(?i)\bproper\b|\brepack\b|\binternal\b|\blimited\b|\bextended\b|\bunrated\b|\bdirectors?[._-]?cut\b|\btheatrical\b"#,
+        #"-[A-Z0-9]{2,12}$"#                                         // trailing release group
+    ]
+
     static func cleanedTitle(_ raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         // "Movie (2021)" and "Movie 2021" both ship in provider catalogs.
@@ -234,7 +250,51 @@ struct OSSearchQuery: Hashable, Sendable {
                 text = String(text[..<open])
             }
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for pattern in Self.releaseNoisePatterns {
+            text = text.replacingOccurrences(
+                of: pattern, with: " ", options: [.regularExpression, .caseInsensitive]
+            )
+        }
+        let separators = CharacterSet(charactersIn: "._- ")
+        let words = text.components(separatedBy: separators).filter { !$0.isEmpty }
+        let cleaned = words.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        // A film can be named after a year ("1917"). Never send an empty query.
+        return cleaned.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+    }
+
+    /// Title comparison ignores case, punctuation and leading articles. Both
+    /// sides are already release-noise-free after `cleanedTitle`.
+    fileprivate static func normalizedTitle(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let cleaned = cleanedTitle(raw).lowercased()
+        var words: [String] = []
+        var current = ""
+        for character in cleaned {
+            if character.isLetter || character.isNumber {
+                current.append(character)
+            } else if !current.isEmpty {
+                words.append(current)
+                current = ""
+            }
+        }
+        if !current.isEmpty { words.append(current) }
+        let meaningful = words.filter { word in
+            word != "the" && word != "a" && word != "an"
+        }
+        let text = meaningful.joined(separator: " ")
+        return text.isEmpty ? nil : text
+    }
+
+    /// Enough token overlap to treat two titles as the same feature. One token
+    /// in common out of three ("Dune" vs "Dune Part Two") is deliberately too
+    /// little: that is a different film, not a formatting difference.
+    fileprivate static func titlesAgree(_ lhs: String, _ rhs: String) -> Bool {
+        if lhs == rhs || lhs.contains(rhs) || rhs.contains(lhs) { return true }
+        let left = Set(lhs.split(separator: " ").map(String.init))
+        let right = Set(rhs.split(separator: " ").map(String.init))
+        guard !left.isEmpty, !right.isEmpty else { return false }
+        let overlap = Double(left.intersection(right).count)
+        return overlap / Double(max(left.count, right.count)) >= 0.5
     }
 
     static func normalizedIMDbID(_ raw: String?) -> Int? {
@@ -287,25 +347,74 @@ struct OSSubtitleResult: Identifiable, Hashable, Sendable {
         return badges.joined(separator: " · ")
     }
 
-    /// Ranking signal: a verified ID or hash match sorts ahead of a title-only
-    /// hit, but both are eligible for the opt-in auto-load.
-    ///
-    /// `/subtitles` does not reliably echo season/episode or parent ids back in
-    /// `feature_details`, so an id-filtered query is itself the proof of an
-    /// exact match. Hash queries are the exception: there we require the API to
-    /// confirm `moviehash_match`.
-    func isExactMatch(for query: OSSearchQuery) -> Bool {
-        if query.moviehash != nil { return moviehashMatch }
-        return query.tmdbID != nil || query.imdbID != nil
-            || query.parentTMDbID != nil || query.parentIMDbID != nil
+    /// How well a result agrees with the stream being played. Missing metadata
+    /// stays neutral: OpenSubtitles often omits `feature_details` fields, so we
+    /// only call a conflict when the API explicitly says something different.
+    enum MatchVerdict {
+        case conflict
+        case plausible
+        case confirmed
     }
 
-    /// Ranking behind the "Top matches" list and the auto-pick. Verified ID or
-    /// hash hits always outrank title-only hits; within each group we blend
-    /// trust, user rating, popularity and the viewer's language order.
+    func matchVerdict(for query: OSSearchQuery) -> MatchVerdict {
+        // A movie hash is authoritative only when OpenSubtitles confirms it.
+        if query.moviehash != nil {
+            return moviehashMatch ? .confirmed : .plausible
+        }
+
+        var conflict = false
+        var confirmed = false
+
+        // Explicit identifier disagreements are the strongest wrong-title
+        // evidence. A missing echoed id is unknown, not a disagreement.
+        if let wanted = query.tmdbID, let got = featureTMDbID, wanted != got { conflict = true }
+        if let wanted = query.imdbID, let got = featureIMDbID, wanted != got { conflict = true }
+        if let wanted = query.parentTMDbID, let got = parentTMDbID, wanted != got { conflict = true }
+        if let wanted = query.parentIMDbID, let got = parentIMDbID, wanted != got { conflict = true }
+
+        if query.kind == .episode {
+            if let wanted = query.season, let got = season, wanted != got { conflict = true }
+            if let wanted = query.episode, let got = episode, wanted != got { conflict = true }
+            // Episode titles are named inconsistently across providers, so a
+            // title mismatch alone never condemns an otherwise valid hit.
+            if let wanted = query.parentTMDbID, parentTMDbID == wanted { confirmed = true }
+            if let wanted = query.parentIMDbID, parentIMDbID == wanted { confirmed = true }
+            if let wantedSeason = query.season, let gotSeason = season,
+               wantedSeason == gotSeason,
+               let wantedEpisode = query.episode, let gotEpisode = episode,
+               wantedEpisode == gotEpisode {
+                confirmed = true
+            }
+        } else {
+            if let wanted = query.year, let got = featureYear, wanted != got { conflict = true }
+            let wantedTitle = OSSearchQuery.normalizedTitle(query.title)
+            let gotTitle = OSSearchQuery.normalizedTitle(featureTitle)
+            if let wantedTitle, let gotTitle {
+                if OSSearchQuery.titlesAgree(wantedTitle, gotTitle) {
+                    if query.year == nil || featureYear == query.year { confirmed = true }
+                } else {
+                    conflict = true
+                }
+            }
+            if let wanted = query.tmdbID, featureTMDbID == wanted { confirmed = true }
+            if let wanted = query.imdbID, featureIMDbID == wanted { confirmed = true }
+        }
+
+        return conflict ? .conflict : (confirmed ? .confirmed : .plausible)
+    }
+
+    /// Ranking behind the "Top matches" list and the auto-pick. A result that
+    /// disagrees with the stream is pushed below every plausible hit no matter
+    /// how popular it is; confirmed matches sort first. Within each group we
+    /// blend trust, user rating, popularity and the viewer's language order.
     func rankScore(for query: OSSearchQuery) -> Double {
-        var score = 0.0
-        if isExactMatch(for: query) { score += 1_000 }
+        let verdict = matchVerdict(for: query)
+        var score: Double
+        switch verdict {
+        case .conflict: score = -2_000
+        case .plausible: score = 0
+        case .confirmed: score = 1_000
+        }
         if moviehashMatch { score += 500 }
         if trusted { score += 200 }
         score += (rating ?? 0) * 20
