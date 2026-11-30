@@ -1241,21 +1241,19 @@ private struct RecommendationFeed: View {
                 .padding(.top, Theme.Space.huge)
             } else {
                 LazyVStack(alignment: .leading, spacing: Theme.Space.jumboPlus) {
+                    // The For You shelf is the hero: a full-bleed carousel at
+                    // the very top, before Continue Watching and the genres.
+                    // The sidebar entry still opens the whole shortlist.
+                    if !recommended.isEmpty {
+                        ForYouHero(items: Array(recommended.prefix(8)))
+                    }
+
                     if !resume.isEmpty {
                         RecommendationRow(
                             title: "Continue Watching",
                             subtitle: nil,
                             items: resume,
                             onSeeAll: { state.showContinueWatching() }
-                        )
-                    }
-
-                    if !recommended.isEmpty {
-                        RecommendationRow(
-                            title: "For You",
-                            subtitle: "Picked from genres you've enjoyed",
-                            items: recommended,
-                            onSeeAll: { state.showSuggested() }
                         )
                     }
 

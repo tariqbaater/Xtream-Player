@@ -400,6 +400,10 @@ struct MovieMeta: Decodable {
     let rating: String?
     let duration: String?
     let poster: String?
+    /// Landscape artwork when the panel ships `backdrop_path`. `poster` falls
+    /// back to it, but the hero needs the raw value so it can prefer a real
+    /// poster for the sharp card and the backdrop for the full-bleed image.
+    let backdrop: String?
     let youtubeTrailer: String?
     let tmdbID: String?
     let imdbID: String?
@@ -432,11 +436,12 @@ struct MovieMeta: Decodable {
         let primaryPoster = c.flexString(.poster) ?? c.flexString(.coverBig)
         releaseDate = c.flexString(.released) ?? c.flexString(.releaseDateCamel)
         // `backdrop_path` is a string on some panels and an array on others.
-        var backdrop = c.flexString(.backdrop)
-        if backdrop == nil, let array = try? c.decode([String].self, forKey: .backdrop) {
-            backdrop = array.first
+        var rawBackdrop = c.flexString(.backdrop)
+        if rawBackdrop == nil, let array = try? c.decode([String].self, forKey: .backdrop) {
+            rawBackdrop = array.first
         }
-        poster = primaryPoster ?? backdrop
+        backdrop = rawBackdrop
+        poster = primaryPoster ?? rawBackdrop
     }
 }
 
@@ -449,6 +454,18 @@ struct MovieDetail: Decodable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         info = try? c.decode(MovieMeta.self, forKey: .info)
     }
+}
+
+/// Everything the For You hero needs to render one slide. A series listing
+/// carries these fields directly; movies get them from a small cached detail
+/// pass. Missing values degrade to the poster and the catalog subtitle.
+struct HeroDetails: Hashable, Sendable {
+    var plot: String? = nil
+    var genres: String? = nil
+    var backdrop: URL? = nil
+    var runtime: String? = nil
+    var year: Int? = nil
+    var rating: Double? = nil
 }
 
 // MARK: - Playback

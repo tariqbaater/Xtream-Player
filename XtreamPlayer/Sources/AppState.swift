@@ -38,6 +38,24 @@ struct CatalogItem: Identifiable, Hashable, Codable, Sendable {
     var tmdbID: String? = nil
     /// IMDb id when the panel ships one (`tt…` or bare digits).
     var imdbID: String? = nil
+    /// Hero fields present in a series listing. Movies get the same values
+    /// from a small `get_vod_info` pass, cached by AppState.
+    var heroPlot: String? = nil
+    var heroGenres: String? = nil
+    var heroBackdrop: URL? = nil
+}
+
+/// Persisted answer from the small hero detail pass. `checkedAt` is stored
+/// even when a panel returns nothing, so an empty result is not retried on
+/// every launch.
+struct HeroMetadata: Codable, Hashable, Sendable {
+    var plot: String? = nil
+    var genres: String? = nil
+    var backdrop: URL? = nil
+    var runtime: String? = nil
+    var year: Int? = nil
+    var rating: Double? = nil
+    var checkedAt: Date = Date()
 }
 
 // MARK: - Sorting
@@ -388,6 +406,9 @@ final class AppState: ObservableObject {
     @Published private(set) var genreRows: [Section: [GenreRowData]] = [:]
     /// Non-nil while movie details are being read for genres and years.
     @Published private(set) var metadataLookup: MetadataLookup?
+    /// Detail answers for the handful of titles in the For You hero, keyed by
+    /// `kind:id`. Persisted so a relaunch doesn't repeat eight panel calls.
+    @Published private(set) var heroMetadata: [String: HeroMetadata] = [:]
 
     // Live browsing
     /// Channel shown in the right-pane preview. nil falls back to the first row.
@@ -659,10 +680,13 @@ final class AppState: ObservableObject {
     private var libraryObserver: AnyCancellable?
     private let yearsFileURL: URL
     private var genresFileURL: URL
+    private var heroMetadataFileURL: URL
     /// Legacy single-playlist cache, migrated to a per-source file on launch.
     private let m3uFileURL: URL
     private let sourcesFileURL: URL
     private var metadataTask: Task<Void, Never>?
+    private var heroMetadataTask: Task<Void, Never>?
+    private var heroMetadataTaskID: UUID?
     private var tmdbCache = TMDbCache()
     private var collectionTask: Task<Void, Never>?
     private var collectionTaskID: String?
@@ -716,6 +740,17 @@ final class AppState: ObservableObject {
             hash = hash &* 1_099_511_628_211
         }
         return folder.appendingPathComponent(String(format: "movie-genres-%016llx.json", hash))
+    }
+
+    /// Hero details use the same account hash as genre data but a separate
+    /// file, so clearing one cache never has to rewrite the other.
+    private static func heroMetadataFileURL(for account: String, in folder: URL) -> URL {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in account.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1_099_511_628_211
+        }
+        return folder.appendingPathComponent(String(format: "hero-metadata-%016llx.json", hash))
     }
 
     /// Reads the saved show/hide choices for one account. The first time this
@@ -909,6 +944,7 @@ final class AppState: ObservableObject {
         let initialAccount = "\(initialServer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())|"
             + initialUser.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         genresFileURL = Self.metadataFileURL(for: initialAccount, in: folder)
+        heroMetadataFileURL = Self.heroMetadataFileURL(for: initialAccount, in: folder)
 
         var orders: [Section: SortOrder] = [:]
         for section in Section.allCases {
@@ -926,6 +962,7 @@ final class AppState: ObservableObject {
             movieYears = stored
         }
         loadMovieGenres()
+        loadHeroMetadata()
         savedSources = Self.loadSources(from: sourcesFileURL)
         if savedSources.isEmpty {
             migrateLegacySource()
@@ -1337,6 +1374,13 @@ final class AppState: ObservableObject {
             in: yearsFileURL.deletingLastPathComponent()
         )
         loadMovieGenres()
+        cancelHeroMetadataWork()
+        heroMetadata = [:]
+        heroMetadataFileURL = Self.heroMetadataFileURL(
+            for: catalogAccount,
+            in: genresFileURL.deletingLastPathComponent()
+        )
+        loadHeroMetadata()
     }
 
     /// `clearSources` is false only when the active saved source is removed and
@@ -1378,6 +1422,9 @@ final class AppState: ObservableObject {
         sourcesViewPresented = false
         sourceKindBeforePicker = nil
         hiddenCategories = [:]
+        cancelHeroMetadataWork()
+        heroMetadata = [:]
+        if clearSources { try? FileManager.default.removeItem(at: heroMetadataFileURL) }
         defaults.removeObject(forKey: Key.movieMetadataPass(previousAccount))
 
         staySignedIn = false
@@ -1413,6 +1460,7 @@ final class AppState: ObservableObject {
 
     func select(_ section: Section) {
         guard supports(section), self.section != section else { return }
+        cancelHeroMetadataWork()
         self.section = section
         searchText = ""
         // Sections open on their provider folders.
@@ -1847,6 +1895,7 @@ final class AppState: ObservableObject {
             metadataTask?.cancel()
             metadataLookup = nil
         }
+        cancelHeroMetadataWork()
         // A stale request must not clear the new source's in-flight flag.
         defer {
             if generation == sessionGeneration { loading.remove(section) }
@@ -2899,6 +2948,185 @@ final class AppState: ObservableObject {
         return (year, genres)
     }
 
+    // MARK: Hero metadata
+    //
+    // Only the eight titles in the hero are fetched. The genre/year sweep above
+    // covers thousands of movies, so reusing it would make the first slide wait
+    // behind a long queue. These answers are cached per account on disk.
+
+    private nonisolated static func heroKey(_ item: CatalogItem) -> String {
+        "\(item.kind.rawValue):\(item.id)"
+    }
+
+    private func cancelHeroMetadataWork() {
+        heroMetadataTask?.cancel()
+        heroMetadataTask = nil
+        heroMetadataTaskID = nil
+    }
+
+    /// Listing fields first, then the cached detail answer. Returning a value
+    /// with nil fields is fine: the hero falls back to the poster and subtitle.
+    func heroDetails(for item: CatalogItem) -> HeroDetails {
+        let cached = heroMetadata[Self.heroKey(item)]
+        return HeroDetails(
+            plot: item.heroPlot?.nonEmpty ?? cached?.plot?.nonEmpty,
+            genres: item.heroGenres?.nonEmpty ?? cached?.genres?.nonEmpty,
+            backdrop: item.heroBackdrop ?? cached?.backdrop,
+            runtime: cached?.runtime?.nonEmpty,
+            year: cached?.year ?? item.year,
+            rating: cached?.rating ?? item.rating
+        )
+    }
+
+    func requestHeroMetadata(for picks: [CatalogItem]) {
+        cancelHeroMetadataWork()
+        guard playerItem == nil, infoTarget == nil, seriesTarget == nil,
+              let api = session?.api else { return }
+
+        let pending = Array(picks.filter { needsHeroDetails($0) }.prefix(8))
+        guard !pending.isEmpty else { return }
+
+        let token = UUID()
+        heroMetadataTaskID = token
+        let baseURL = session?.baseURL
+        heroMetadataTask = Task { [weak self] in
+            await self?.prepareHeroMetadata(
+                for: pending, api: api, baseURL: baseURL, token: token
+            )
+        }
+    }
+
+    private func needsHeroDetails(_ item: CatalogItem) -> Bool {
+        guard item.kind != .live else { return false }
+        // A completed attempt is authoritative even when the panel sent nothing.
+        guard heroMetadata[Self.heroKey(item)] == nil else { return false }
+        let details = heroDetails(for: item)
+        return details.backdrop == nil || details.plot == nil || details.genres == nil
+    }
+
+    private func prepareHeroMetadata(
+        for pending: [CatalogItem],
+        api: XtreamAPI,
+        baseURL: URL?,
+        token: UUID
+    ) async {
+        defer {
+            if heroMetadataTaskID == token {
+                heroMetadataTask = nil
+                heroMetadataTaskID = nil
+            }
+        }
+
+        await withTaskGroup(of: (String, HeroMetadata?).self) { group in
+            var iterator = pending.makeIterator()
+            var inFlight = 0
+            // The panel allows one connection; two small requests keep the
+            // first slide quick without competing with the catalog loader.
+            let concurrency = 2
+            while inFlight < concurrency, let item = iterator.next() {
+                let key = Self.heroKey(item)
+                group.addTask {
+                    let metadata = await Self.fetchHeroMetadata(
+                        api: api, item: item, baseURL: baseURL
+                    )
+                    return (key, metadata)
+                }
+                inFlight += 1
+            }
+
+            while inFlight > 0, let (key, metadata) = await group.next() {
+                inFlight -= 1
+                guard !Task.isCancelled, heroMetadataTaskID == token else {
+                    group.cancelAll()
+                    break
+                }
+                guard playerItem == nil, infoTarget == nil, seriesTarget == nil else {
+                    group.cancelAll()
+                    break
+                }
+                heroMetadata[key] = metadata ?? HeroMetadata(checkedAt: Date())
+
+                if let next = iterator.next() {
+                    group.addTask {
+                        let metadata = await Self.fetchHeroMetadata(
+                            api: api, item: next, baseURL: baseURL
+                        )
+                        return (Self.heroKey(next), metadata)
+                    }
+                    inFlight += 1
+                }
+            }
+        }
+
+        guard !Task.isCancelled, heroMetadataTaskID == token else { return }
+        // The hero only cycles a handful of titles, but a long session can
+        // browse several sources. Keep the persisted cache bounded.
+        if heroMetadata.count > 240 {
+            let oldest = heroMetadata
+                .sorted { $0.value.checkedAt < $1.value.checkedAt }
+                .prefix(heroMetadata.count - 200)
+                .map(\.key)
+            for key in oldest { heroMetadata.removeValue(forKey: key) }
+        }
+        saveHeroMetadata()
+    }
+
+    private nonisolated static func fetchHeroMetadata(
+        api: XtreamAPI,
+        item: CatalogItem,
+        baseURL: URL?
+    ) async -> HeroMetadata? {
+        guard !Task.isCancelled else { return nil }
+        switch item.kind {
+        case .live:
+            return nil
+        case .movie:
+            guard let detail = try? await api.movieInfo(id: item.id) else {
+                return HeroMetadata(checkedAt: Date())
+            }
+            let info = detail.info
+            return HeroMetadata(
+                plot: info?.plot?.nonEmpty,
+                genres: info?.genre?.nonEmpty,
+                backdrop: mediaURL(info?.backdrop, baseURL: baseURL),
+                runtime: info?.duration?.nonEmpty,
+                year: year(in: info?.year) ?? year(in: info?.releaseDate) ?? item.year,
+                rating: ratingValue(info?.rating) ?? item.rating,
+                checkedAt: Date()
+            )
+        case .series:
+            guard let detail = try? await api.seriesInfo(id: item.id) else {
+                return HeroMetadata(checkedAt: Date())
+            }
+            let info = detail.info
+            return HeroMetadata(
+                plot: info?.plot?.nonEmpty,
+                genres: info?.genre?.nonEmpty,
+                backdrop: mediaURL(info?.backdropPath, baseURL: baseURL),
+                runtime: nil,
+                year: item.year,
+                rating: item.rating,
+                checkedAt: Date()
+            )
+        }
+    }
+
+    private func loadHeroMetadata() {
+        guard let data = try? Data(contentsOf: heroMetadataFileURL),
+              let stored = try? JSONDecoder().decode([String: HeroMetadata].self, from: data)
+        else { return }
+        heroMetadata = stored
+    }
+
+    private func saveHeroMetadata() {
+        let snapshot = heroMetadata
+        let file = heroMetadataFileURL
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? data.write(to: file, options: .atomic)
+        }
+    }
+
     private func loadMovieGenres() {
         guard let data = try? Data(contentsOf: genresFileURL),
               let stored = try? JSONDecoder().decode([String: String].self, from: data) else { return }
@@ -3054,7 +3282,10 @@ final class AppState: ObservableObject {
                     addedAt: timestamp(series.lastModified),
                     trailerID: Trailer.videoID(from: series.youtubeTrailer),
                     tmdbID: series.tmdbID,
-                    imdbID: series.imdbID
+                    imdbID: series.imdbID,
+                    heroPlot: series.plot?.nonEmpty,
+                    heroGenres: series.genre?.nonEmpty,
+                    heroBackdrop: mediaURL(series.backdropPath, baseURL: baseURL)
                 )
             )
         }
@@ -3200,6 +3431,7 @@ final class AppState: ObservableObject {
     // MARK: Playback
 
     func activate(_ item: CatalogItem) {
+        cancelHeroMetadataWork()
         // A movie opened while browsing a collection keeps that context, so a
         // single title can still roll into the rest of the series.
         if item.kind == .movie,
@@ -3344,6 +3576,7 @@ final class AppState: ObservableObject {
     }
 
     private func playResume(_ entry: ResumeEntry) {
+        cancelHeroMetadataWork()
         guard let api = session?.api else { return }
         let resolved = resolvedResumeEntry(entry)
         let kind: XtreamAPI.StreamKind = resolved.kind == .series ? .series : .movie
@@ -3374,6 +3607,7 @@ final class AppState: ObservableObject {
     }
 
     func playEpisode(_ episode: Episode, seriesTitle: String, seriesID: String?, artwork: URL?) {
+        cancelHeroMetadataWork()
         guard let api = session?.api,
               let url = api.streamURL(.series, id: episode.id, ext: episode.containerExtension) else { return }
         seriesTarget = nil
@@ -3414,6 +3648,7 @@ final class AppState: ObservableObject {
     }
 
     func playCollectionItem(collectionID: String, itemID: String) {
+        cancelHeroMetadataWork()
         guard let item = collectionQueue(for: collectionID).first(where: { $0.id == itemID }),
               let url = streamURL(for: item) else { return }
         seriesTarget = nil
@@ -3442,6 +3677,7 @@ final class AppState: ObservableObject {
     }
 
     private func play(_ kind: CatalogItem.Kind, item: CatalogItem, subtitle: String?) {
+        cancelHeroMetadataWork()
         guard let url = streamURL(for: item) else { return }
         if kind == .movie,
            let resume = LibraryStore.shared.resumeEntry(kind: item.kind, itemID: item.id) {
