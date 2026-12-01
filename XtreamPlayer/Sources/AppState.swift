@@ -130,18 +130,16 @@ enum CategorySelection: Hashable {
     }
 }
 
-/// A movie or series the user wants to read about before deciding to play it.
-/// The catalog row only carries the panel's summary, so the details sheet
-/// fetches `get_vod_info` / `get_series_info` for the full metadata.
-struct InfoTarget: Identifiable {
-    let id = UUID()
+/// Inline details page target, rendered in the main content area.
+struct DetailTarget: Hashable, Sendable {
     let kind: CatalogItem.Kind
     let itemID: String
-    let title: String
-    let subtitle: String?
-    let artwork: URL?
-    let url: URL?
-    let ext: String
+}
+
+/// A cast person drill-in shown in the main content area.
+struct PersonTarget: Hashable, Sendable {
+    let id: Int
+    let name: String
 }
 
 /// Progress of the optional TMDb collection pass. Counts are provider movies,
@@ -152,6 +150,67 @@ struct CollectionBuildProgress: Equatable, Sendable {
     var found: Int
 
     var isComplete: Bool { done >= total }
+}
+
+/// Inverted cast index built from the TMDb cache. Both directions are derived
+/// from the same records, so a person's titles and a title's cast can never
+/// disagree. Keyed by provider title ID — the ID the grids and player use.
+struct CastIndex: Sendable {
+    struct TitleRef: Hashable, Sendable {
+        let kind: CatalogItem.Kind
+        let id: String
+    }
+
+    struct Person: Sendable {
+        let id: Int
+        let name: String
+        let titleRefs: Set<TitleRef>
+        let profilePath: String?
+
+        var movieIDs: Set<String> {
+            Set(titleRefs.compactMap { $0.kind == .movie ? $0.id : nil })
+        }
+
+        var seriesIDs: Set<String> {
+            Set(titleRefs.compactMap { $0.kind == .series ? $0.id : nil })
+        }
+
+        func ids(for kind: CatalogItem.Kind) -> Set<String> {
+            Set(titleRefs.compactMap { $0.kind == kind ? $0.id : nil })
+        }
+    }
+
+    var castByTitle: [TitleRef: [TMDbCastMember]] = [:]
+    var people: [Int: Person] = [:]
+    var nameToPeople: [String: [Int]] = [:]
+    /// Bumped on every rebuild so grid caches and `cacheKey` see the change.
+    var generation = 0
+
+    func cast(for itemID: String, kind: CatalogItem.Kind) -> [TMDbCastMember] {
+        castByTitle[TitleRef(kind: kind, id: itemID)] ?? []
+    }
+
+    func person(withID id: Int) -> Person? {
+        people[id]
+    }
+
+    func names(matching query: String) -> [Int] {
+        guard !query.isEmpty else { return people.keys.sorted() }
+        return nameToPeople
+            .filter { $0.key.contains(query) }
+            .flatMap(\.value)
+            .sorted()
+    }
+
+    func itemIDs(matching query: String, kind: CatalogItem.Kind) -> Set<String> {
+        // One-letter queries match almost every actor; wait for a useful term.
+        guard query.count >= 2 else { return [] }
+        var hits: Set<String> = []
+        for id in names(matching: query) {
+            hits.formUnion(people[id]?.ids(for: kind) ?? [])
+        }
+        return hits
+    }
 }
 
 // MARK: - Session
@@ -293,9 +352,10 @@ final class AppState: ObservableObject {
 
     // Presentation
     @Published var playerItem: PlayerItem?
-    @Published var seriesTarget: CatalogItem?
-    /// Movie/series card that the user asked to inspect before playing.
-    @Published var infoTarget: InfoTarget?
+    /// Selected movie/series shown as an inline details page.
+    @Published var detailTarget: DetailTarget?
+    /// Cast person drill-in shown as an inline page.
+    @Published var personTarget: PersonTarget?
     /// Section whose category settings sheet is open, or nil when it is closed.
     @Published var categorySettingsSection: Section?
     /// Presented from the account menu to change provider without signing out.
@@ -688,8 +748,18 @@ final class AppState: ObservableObject {
     private var heroMetadataTask: Task<Void, Never>?
     private var heroMetadataTaskID: UUID?
     private var tmdbCache = TMDbCache()
+    /// Derived from `tmdbCache` after each cast pass; never persisted itself.
+    @Published private(set) var castIndex = CastIndex()
+    /// Progress of the one-time cast backfill, shown next to the collection
+    /// pass so a first run does not look like a dead search box.
+    @Published private(set) var castBuild: CollectionBuildProgress?
     private var collectionTask: Task<Void, Never>?
     private var collectionTaskID: String?
+    /// Cast discovery is independent of the collections view: actor search has
+    /// to work in the plain Movies grid too. Cached resolutions are shared with
+    /// the collections pass, so neither repeats TMDb calls.
+    private var castTask: Task<Void, Never>?
+    private var castTaskID: String?
     /// Invalidates a key validation that finishes after the user removes it.
     private var tmdbSaveGeneration: UInt64 = 0
     /// Incremented whenever the source changes, so an in-flight catalog fetch
@@ -1338,10 +1408,10 @@ final class AppState: ObservableObject {
         liveChannelsCache = nil
         session = newSession
         Task { await ArtworkLoader.shared.cancelPending() }
-        // A playing stream or open detail sheet belongs to the previous source.
+        // A playing stream or open detail page belongs to the previous source.
         playerItem = nil
-        seriesTarget = nil
-        infoTarget = nil
+        detailTarget = nil
+        personTarget = nil
         livePreviewID = nil
         liveQueue = []
         section = .live
@@ -1395,8 +1465,8 @@ final class AppState: ObservableObject {
         transientSources.removeAll()
         session = nil
         playerItem = nil
-        seriesTarget = nil
-        infoTarget = nil
+        detailTarget = nil
+        personTarget = nil
         livePreviewID = nil
         liveQueue = []
         resetSearch()
@@ -1463,6 +1533,8 @@ final class AppState: ObservableObject {
         cancelHeroMetadataWork()
         self.section = section
         searchText = ""
+        detailTarget = nil
+        personTarget = nil
         // Sections open on their provider folders.
         categorySelection.removeValue(forKey: section)
         resetLivePreview()
@@ -1554,7 +1626,16 @@ final class AppState: ObservableObject {
         searchText = ""
     }
 
-    /// Back from a collection goes to the collection list, not provider folders.
+    /// Movies-only cast browser, built from the same TMDb cache as collections.
+    /// Opens one actor's titles from the inline details cast row.
+    func openPerson(id: Int, name: String? = nil) {
+        guard let person = castIndex.person(withID: id) ?? name.map({
+            CastIndex.Person(id: id, name: $0, titleRefs: [], profilePath: nil)
+        }) else { return }
+        personTarget = PersonTarget(id: id, name: person.name)
+    }
+
+    /// Back from collection drill-in goes to the collection list.
     func goBack() {
         if section == .movies, case .collection = categorySelection[.movies] {
             showCollections()
@@ -1622,6 +1703,9 @@ final class AppState: ObservableObject {
         default: return false
         }
     }
+
+    /// True while the inline details page is active.
+    var isShowingDetailPage: Bool { detailTarget != nil }
 
     /// Only the drilled-down movie grid shows release-year badges and keeps
     /// TMDb's chronological order; the collection list has its own ordering.
@@ -2012,6 +2096,7 @@ final class AppState: ObservableObject {
             itemsCache.removeAll()
             visibleItemCountCache.removeValue(forKey: section)
             rebuildGenreRows()
+            if section == .movies { rebuildCastIndex() }
         } catch {
             guard generation == sessionGeneration else { return }
             // A saved listing is still usable (playback goes straight to the
@@ -2097,6 +2182,7 @@ final class AppState: ObservableObject {
         itemsCache.removeAll()
         visibleItemCountCache.removeValue(forKey: section)
         rebuildGenreRows()
+        if section == .movies { rebuildCastIndex() }
         return snapshot.savedAt
     }
 
@@ -2164,10 +2250,12 @@ final class AppState: ObservableObject {
         if case .category(let selected) = categorySelection[section], hidden.contains(selected) {
             categorySelection.removeValue(forKey: section)
         }
-        // Collection membership is a filtered view of the movie catalog, so
-        // hiding a folder must remove its titles immediately, not on the next
-        // background pass.
-        if hasTMDbKey { rebuildCollections() }
+        // Collection/cast membership are filtered views of the catalogs, so
+        // hiding a folder must remove titles immediately.
+        if hasTMDbKey {
+            rebuildCollections()
+            if section == .movies || section == .series { rebuildCastIndex() }
+        }
     }
 
     func isLoading(_ section: Section) -> Bool {
@@ -2201,8 +2289,13 @@ final class AppState: ObservableObject {
         if let cached = itemsCache[key] { return cached }
 
         let query = activeSearchQuery
+        let actorIDs = (section == .movies || section == .series)
+            ? castIndex.itemIDs(matching: query, kind: section == .movies ? .movie : .series)
+            : []
         let matchesQuery: (CatalogItem) -> Bool = { item in
-            query.isEmpty || item.title.lowercased().contains(query)
+            query.isEmpty
+                || item.title.lowercased().contains(query)
+                || actorIDs.contains(item.id)
         }
 
         let result: [CatalogItem]
@@ -2223,8 +2316,6 @@ final class AppState: ObservableObject {
         case .collections:
             result = []
         case .collection(let id):
-            // `collectionItems` already applied the query, including year
-            // matches. The generic title-only filter would discard those.
             result = collectionItems(for: id)
         default:
             let all = catalog[section] ?? []
@@ -2373,6 +2464,7 @@ final class AppState: ObservableObject {
         collectionError = nil
         collectionTaskID = nil
         collectionBuild = nil
+        castTaskID = nil
         rebuildCollections()
     }
 
@@ -2389,6 +2481,8 @@ final class AppState: ObservableObject {
         if case .collection = categorySelection[.movies] {
             categorySelection.removeValue(forKey: .movies)
         }
+        detailTarget = nil
+        personTarget = nil
         return true
     }
 
@@ -2455,6 +2549,7 @@ final class AppState: ObservableObject {
         collectionError = nil
         collections = []
         collectionMovies = [:]
+        cancelCastWork()
         itemsCache.removeAll()
     }
 
@@ -2491,6 +2586,98 @@ final class AppState: ObservableObject {
         collectionTask = Task { [weak self] in
             await self?.prepareCollections(trigger: trigger)
         }
+    }
+
+    /// Derives both cast directions from resolved TMDb records. Only titles
+    /// still in the current catalog are indexed, so a cast hit always points at
+    /// a playable provider title.
+    private func rebuildCastIndex() {
+        var index = CastIndex()
+
+        func ingest(records: [TMDbMovieRecord], kind: CatalogItem.Kind, media: TMDbMedia) {
+            let section: Section = kind == .movie ? .movies : .series
+            let allowed = Set((catalog[section] ?? []).filter { isItemVisible($0, in: section) }.map(\.id))
+            var listedPeople: Set<Int> = []
+
+            for record in records where record.account == catalogAccount {
+                guard let tmdbID = record.tmdbID,
+                      allowed.contains(record.movieID),
+                      let cached = tmdbCache.credits(for: tmdbID, media: media) else { continue }
+                let members = Array(cached.cast.sorted { $0.order < $1.order }.prefix(12))
+                guard !members.isEmpty else { continue }
+                let ref = CastIndex.TitleRef(kind: kind, id: record.movieID)
+                index.castByTitle[ref] = members
+
+                for member in members where !member.name.isEmpty {
+                    let previous = index.people[member.id]
+                    index.people[member.id] = CastIndex.Person(
+                        id: member.id,
+                        name: member.name,
+                        titleRefs: (previous?.titleRefs ?? []).union([ref]),
+                        profilePath: previous?.profilePath ?? member.profilePath
+                    )
+                    if !listedPeople.contains(member.id) {
+                        index.nameToPeople[member.name.lowercased(), default: []].append(member.id)
+                        listedPeople.insert(member.id)
+                    }
+                }
+            }
+        }
+
+        ingest(records: Array(tmdbCache.movies.values), kind: .movie, media: .movie)
+        ingest(records: Array(tmdbCache.series.values), kind: .series, media: .tv)
+        index.generation = castIndex.generation + 1
+        castIndex = index
+        itemsCache.removeAll()
+    }
+
+    func cast(for item: CatalogItem) -> [TMDbCastMember] {
+        castIndex.cast(for: item.id, kind: item.kind)
+    }
+
+    func isCastLoading(for item: CatalogItem) -> Bool {
+        guard hasTMDbKey else { return false }
+        let key = movieCacheKey(item)
+        let record = item.kind == .movie ? tmdbCache.movies[key] : tmdbCache.series[key]
+        guard let record, let tmdbID = record.tmdbID else {
+            return castTask != nil
+        }
+        let media: TMDbMedia = item.kind == .movie ? .movie : .tv
+        return tmdbCache.credits(for: tmdbID, media: media) == nil && castTask != nil
+    }
+
+    func person(withID id: Int) -> CastIndex.Person? {
+        castIndex.person(withID: id)
+    }
+
+    /// Only provider-owned titles: every result here is directly playable.
+    func items(featuring personID: Int, kind: CatalogItem.Kind) -> [CatalogItem] {
+        let section: Section = kind == .movie ? .movies : .series
+        guard let ids = castIndex.person(withID: personID)?.ids(for: kind), !ids.isEmpty else { return [] }
+        return (catalog[section] ?? []).filter { ids.contains($0.id) && isItemVisible($0, in: section) }
+    }
+
+    func allItems(featuring personID: Int) -> [CatalogItem] {
+        items(featuring: personID, kind: .movie) + items(featuring: personID, kind: .series)
+    }
+
+    func seriesItems(relatedTo itemID: String) -> [CatalogItem] {
+        guard let target = (catalog[.series] ?? []).first(where: { $0.id == itemID }) else { return [] }
+        let targetGenres = Set(GenreCatalog.parse(target.heroGenres ?? target.subtitle).compactMap(GenreCatalog.key(for:)))
+        let scored = (catalog[.series] ?? [])
+            .filter { $0.id != itemID && isItemVisible($0, in: .series) }
+            .compactMap { item -> (CatalogItem, Int)? in
+                let genres = Set(GenreCatalog.parse(item.heroGenres ?? item.subtitle).compactMap(GenreCatalog.key(for:)))
+                let overlap = genres.intersection(targetGenres).count
+                guard overlap > 0 else { return nil }
+                return (item, overlap)
+            }
+        return scored
+            .sorted { lhs, rhs in
+                if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
+                return lhs.0.title.localizedCaseInsensitiveCompare(rhs.0.title) == .orderedAscending
+            }
+            .map(\.0)
     }
 
     private func movieCacheKey(_ item: CatalogItem) -> String {
@@ -2692,6 +2879,215 @@ final class AppState: ObservableObject {
         if !Task.isCancelled {
             collectionBuild = CollectionBuildProgress(done: movies.count, total: movies.count, found: collections.count)
         }
+    }
+
+    /// Identity for the cast backfill. Actor search must work across movies
+    /// and series, so this includes both catalogs.
+    var castRefreshTrigger: String {
+        let movieStamp = catalogUpdatedAt[.movies]?.timeIntervalSince1970 ?? 0
+        let seriesStamp = catalogUpdatedAt[.series]?.timeIntervalSince1970 ?? 0
+        let hiddenMovies = hiddenCategories[.movies]?.sorted().joined(separator: ",") ?? ""
+        let hiddenSeries = hiddenCategories[.series]?.sorted().joined(separator: ",") ?? ""
+        return "\(catalogAccount)|\(movieStamp)|\(seriesStamp)|\(hiddenMovies)|\(hiddenSeries)|\(tmdbCredential?.fingerprint ?? "-")"
+    }
+
+    /// Called from the catalog view's `.task(id:)`. Resolutions and cast lists
+    /// are cached by TMDb ID, so this only does network work the first time.
+    func startCastRefresh() {
+        guard hasTMDbKey else {
+            cancelCastWork()
+            return
+        }
+        guard catalog[.movies] != nil || catalog[.series] != nil
+                || errors[.movies] != nil || errors[.series] != nil else { return }
+        let trigger = castRefreshTrigger
+        if castTaskID == trigger, castTask != nil { return }
+        castTask?.cancel()
+        castTaskID = trigger
+        castTask = Task { [weak self] in
+            await self?.prepareCast(trigger: trigger)
+        }
+    }
+
+    private func cancelCastWork() {
+        castTask?.cancel()
+        castTask = nil
+        castTaskID = nil
+        castBuild = nil
+        castIndex = CastIndex()
+        itemsCache.removeAll()
+    }
+
+    /// Resolves titles that have no cached TMDb match, then fills cast.
+    /// Covers movies and series so actor search/drill-in works in both sections.
+    private func prepareCast(trigger: String) async {
+        defer {
+            if castTaskID == trigger { castTask = nil }
+        }
+        guard trigger == castRefreshTrigger, let credential = tmdbCredential else { return }
+
+        let account = catalogAccount
+        let movies = (catalog[.movies] ?? []).filter { isItemVisible($0, in: .movies) }
+        let series = (catalog[.series] ?? []).filter { isItemVisible($0, in: .series) }
+        let total = movies.count + series.count
+        guard total > 0 else {
+            castBuild = nil
+            rebuildCastIndex()
+            return
+        }
+
+        var done = 0
+        castBuild = CollectionBuildProgress(done: 0, total: total, found: castIndex.people.count)
+
+        struct PendingTitle {
+            let key: String
+            let item: CatalogItem
+            let fingerprint: String
+            let media: TMDbMedia
+        }
+
+        func pendingResolutions(items: [CatalogItem], media: TMDbMedia) -> [PendingTitle] {
+            items.compactMap { item in
+                let key = movieCacheKey(item)
+                let fingerprint = movieFingerprint(item)
+                let record = media == .movie ? tmdbCache.movies[key] : tmdbCache.series[key]
+                let needsRefresh = record == nil || record?.account != account
+                    || record!.needsRefresh(currentFingerprint: fingerprint)
+                return needsRefresh ? PendingTitle(key: key, item: item, fingerprint: fingerprint, media: media) : nil
+            }
+        }
+
+        if let running = collectionTask { await running.value }
+        guard !Task.isCancelled, trigger == castRefreshTrigger else { return }
+
+        let pending = pendingResolutions(items: movies, media: .movie) + pendingResolutions(items: series, media: .tv)
+        if !pending.isEmpty {
+            await withTaskGroup(of: (TMDbMedia, TMDbMovieResolution).self) { group in
+                let concurrency = 4
+                var iterator = pending.makeIterator()
+                var inFlight = 0
+                var saved = 0
+
+                func fill() {
+                    while inFlight < concurrency, let next = iterator.next() {
+                        group.addTask {
+                            let resolution: TMDbMovieResolution
+                            if next.media == .movie {
+                                resolution = await TMDbService.resolveMovie(
+                                    item: next.item, key: next.key, fingerprint: next.fingerprint, credential: credential
+                                )
+                            } else {
+                                resolution = await TMDbService.resolveTV(
+                                    item: next.item, key: next.key, fingerprint: next.fingerprint, credential: credential
+                                )
+                            }
+                            return (next.media, resolution)
+                        }
+                        inFlight += 1
+                    }
+                }
+
+                fill()
+                while inFlight > 0, let (media, resolution) = await group.next() {
+                    inFlight -= 1
+                    fill()
+                    if Task.isCancelled || trigger != castRefreshTrigger {
+                        group.cancelAll()
+                        break
+                    }
+                    let record = TMDbMovieRecord(
+                        account: account,
+                        movieID: resolution.movieID,
+                        fingerprint: resolution.fingerprint,
+                        state: resolution.state,
+                        tmdbID: resolution.tmdbID,
+                        collectionID: resolution.collectionID,
+                        checkedAt: Date()
+                    )
+                    if media == .movie {
+                        tmdbCache.movies[resolution.key] = record
+                    } else {
+                        tmdbCache.series[resolution.key] = record
+                    }
+                    done += 1
+                    saved += 1
+                    if saved % 20 == 0 { TMDbCacheStore.save(tmdbCache) }
+                    castBuild = CollectionBuildProgress(done: done, total: total, found: castIndex.people.count)
+                }
+            }
+            TMDbCacheStore.save(tmdbCache)
+        }
+
+        guard !Task.isCancelled, trigger == castRefreshTrigger else { return }
+
+        struct MissingCredit: Hashable {
+            let media: TMDbMedia
+            let tmdbID: Int
+        }
+
+        func missingCredits(items: [CatalogItem], media: TMDbMedia) -> [MissingCredit] {
+            let allowed = Set(items.map(\.id))
+            let records = media == .movie ? Array(tmdbCache.movies.values) : Array(tmdbCache.series.values)
+            return records.compactMap { record in
+                guard record.account == account, allowed.contains(record.movieID),
+                      [.matched, .noCollection].contains(record.state),
+                      let tmdbID = record.tmdbID,
+                      tmdbCache.credits(for: tmdbID, media: media) == nil else { return nil }
+                return MissingCredit(media: media, tmdbID: tmdbID)
+            }
+        }
+
+        let missing = Array(Set(missingCredits(items: movies, media: .movie) + missingCredits(items: series, media: .tv)))
+            .sorted { lhs, rhs in
+                if lhs.media.rawValue != rhs.media.rawValue { return lhs.media.rawValue < rhs.media.rawValue }
+                return lhs.tmdbID < rhs.tmdbID
+            }
+
+        if !missing.isEmpty {
+            await withTaskGroup(of: (TMDbMedia, Int, [TMDbCastMember]).self) { group in
+                let concurrency = 4
+                var iterator = missing.makeIterator()
+                var inFlight = 0
+                var saved = 0
+
+                func fill() {
+                    while inFlight < concurrency, let next = iterator.next() {
+                        group.addTask {
+                            let members: [TMDbCastMember]
+                            if next.media == .movie {
+                                members = (try? await TMDbService.credits(for: next.tmdbID, credential: credential)) ?? []
+                            } else {
+                                members = (try? await TMDbService.tvCredits(for: next.tmdbID, credential: credential)) ?? []
+                            }
+                            return (next.media, next.tmdbID, members)
+                        }
+                        inFlight += 1
+                    }
+                }
+
+                fill()
+                while inFlight > 0, let (media, id, members) = await group.next() {
+                    inFlight -= 1
+                    fill()
+                    if Task.isCancelled || trigger != castRefreshTrigger {
+                        group.cancelAll()
+                        break
+                    }
+                    tmdbCache.setCredits(TMDbCreditsRecord(tmdbID: id, cast: members, fetchedAt: Date()), media: media)
+                    saved += 1
+                    if saved % 10 == 0 {
+                        rebuildCastIndex()
+                        TMDbCacheStore.save(tmdbCache)
+                    }
+                    castBuild = CollectionBuildProgress(done: total, total: total, found: castIndex.people.count)
+                }
+            }
+            TMDbCacheStore.save(tmdbCache)
+        }
+
+        guard !Task.isCancelled, trigger == castRefreshTrigger else { return }
+        rebuildCastIndex()
+        castBuild = CollectionBuildProgress(done: total, total: total, found: castIndex.people.count)
     }
 
     /// Turns cached movie matches into collections with at least two provider
@@ -2980,7 +3376,7 @@ final class AppState: ObservableObject {
 
     func requestHeroMetadata(for picks: [CatalogItem]) {
         cancelHeroMetadataWork()
-        guard playerItem == nil, infoTarget == nil, seriesTarget == nil,
+        guard playerItem == nil, detailTarget == nil,
               let api = session?.api else { return }
 
         let pending = Array(picks.filter { needsHeroDetails($0) }.prefix(8))
@@ -3040,7 +3436,7 @@ final class AppState: ObservableObject {
                     group.cancelAll()
                     break
                 }
-                guard playerItem == nil, infoTarget == nil, seriesTarget == nil else {
+                guard playerItem == nil, detailTarget == nil else {
                     group.cancelAll()
                     break
                 }
@@ -3420,7 +3816,8 @@ final class AppState: ObservableObject {
         case .collections: selection = "collections"
         case .collection(let id): selection = "collection:\(id)"
         }
-        return "\(section.rawValue)|\(selection)|\(sortOrder(for: section).rawValue)|\(activeSearchQuery)"
+        let castStamp = section == .movies ? castIndex.generation : 0
+        return "\(section.rawValue)|\(selection)|\(sortOrder(for: section).rawValue)|\(activeSearchQuery)|\(castStamp)"
     }
 
     func categoryName(for id: String?, in section: Section) -> String? {
@@ -3432,8 +3829,6 @@ final class AppState: ObservableObject {
 
     func activate(_ item: CatalogItem) {
         cancelHeroMetadataWork()
-        // A movie opened while browsing a collection keeps that context, so a
-        // single title can still roll into the rest of the series.
         if item.kind == .movie,
            let collectionID = viewedCollectionID,
            collectionQueue(for: collectionID).contains(where: { $0.id == item.id }) {
@@ -3446,13 +3841,11 @@ final class AppState: ObservableObject {
         case .movie:
             play(.movie, item: item, subtitle: item.subtitle)
         case .series:
-            // Continue-watching rows replay the episode directly; catalog rows
-            // open the season picker.
             if item.startAt != nil,
                let entry = LibraryStore.shared.resumeEntry(kind: .series, itemID: item.id) {
                 playResume(entry)
             } else {
-                seriesTarget = item
+                showInfo(for: item)
             }
         }
     }
@@ -3497,18 +3890,59 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Open the details sheet for a card without starting playback.
+    /// Open the inline details page for a card without starting playback.
     func showInfo(for item: CatalogItem) {
         guard item.kind != .live else { return }
-        infoTarget = InfoTarget(
-            kind: item.kind,
-            itemID: item.id,
-            title: item.title,
-            subtitle: item.subtitle,
-            artwork: item.image,
-            url: streamURL(for: item),
-            ext: item.ext
-        )
+        personTarget = nil
+        detailTarget = DetailTarget(kind: item.kind, itemID: item.id)
+    }
+
+    func showDetail(kind: CatalogItem.Kind, id: String) {
+        guard kind != .live else { return }
+        personTarget = nil
+        detailTarget = DetailTarget(kind: kind, itemID: id)
+    }
+
+    func closeDetailPage() {
+        detailTarget = nil
+        personTarget = nil
+    }
+
+    func catalogItem(kind: CatalogItem.Kind, id: String) -> CatalogItem? {
+        let section: Section = kind == .movie ? .movies : .series
+        return catalog[section]?.first { $0.id == id }
+    }
+
+    func relatedItems(for item: CatalogItem, limit: Int = 12) -> [CatalogItem] {
+        switch item.kind {
+        case .movie:
+            if let collectionID = collectionContext(forResumeItemID: item.id)?.id {
+                return collectionQueue(for: collectionID).filter { $0.id != item.id }
+            }
+            let targetGenres = Set(GenreCatalog.parse(item.heroGenres ?? item.subtitle).compactMap(GenreCatalog.key(for:)))
+            let scored = (catalog[.movies] ?? [])
+                .filter { $0.id != item.id && isItemVisible($0, in: .movies) }
+                .compactMap { candidate -> (CatalogItem, Int, Int)? in
+                    let genres = Set(GenreCatalog.parse(candidate.heroGenres ?? candidate.subtitle).compactMap(GenreCatalog.key(for:)))
+                    let overlap = genres.intersection(targetGenres).count
+                    let sameCategory = (item.categoryID != nil && item.categoryID == candidate.categoryID) ? 1 : 0
+                    let score = overlap * 10 + sameCategory
+                    guard score > 0 else { return nil }
+                    return (candidate, score, candidate.year ?? 0)
+                }
+            return scored
+                .sorted { lhs, rhs in
+                    if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
+                    if lhs.2 != rhs.2 { return lhs.2 > rhs.2 }
+                    return lhs.0.title.localizedCaseInsensitiveCompare(rhs.0.title) == .orderedAscending
+                }
+                .prefix(limit)
+                .map(\.0)
+        case .series:
+            return Array(seriesItems(relatedTo: item.id).prefix(limit))
+        case .live:
+            return []
+        }
     }
 
     /// Older resume rows have no collection fields. Recover them from the TMDb
@@ -3654,8 +4088,8 @@ final class AppState: ObservableObject {
         cancelHeroMetadataWork()
         guard let api = session?.api,
               let url = api.streamURL(.series, id: episode.id, ext: episode.containerExtension) else { return }
-        seriesTarget = nil
-        infoTarget = nil
+        detailTarget = nil
+        personTarget = nil
         let resume = LibraryStore.shared.resumeEntry(kind: .series, itemID: episode.id)
         let label = "S\(episode.season) · E\(episode.episodeNum)"
         // Stepping through episodes passes the current player's seriesTitle,
@@ -3702,8 +4136,8 @@ final class AppState: ObservableObject {
         cancelHeroMetadataWork()
         guard let item = collectionQueue(for: collectionID).first(where: { $0.id == itemID }),
               let url = streamURL(for: item) else { return }
-        seriesTarget = nil
-        infoTarget = nil
+        detailTarget = nil
+        personTarget = nil
         let resume = LibraryStore.shared.resumeEntry(kind: .movie, itemID: item.id)
         let collectionTitle = collections.first { $0.id == collectionID }?.name
         playerItem = PlayerItem(

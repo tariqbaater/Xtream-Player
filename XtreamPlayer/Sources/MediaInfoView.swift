@@ -53,7 +53,8 @@ struct MediaInfo {
     }
 }
 
-/// The body of the details panel: artwork, rating, plot, credits and the stream.
+/// The body of the details panel: artwork, rating, plot, and stream.
+/// Cast/director are rendered by dedicated profile-image rows in detail pages.
 struct MediaInfoCard: View {
     let title: String
     var subtitle: String?
@@ -64,8 +65,6 @@ struct MediaInfoCard: View {
     /// Shown when the panel sent no runtime and playback knows the real length.
     var durationFallback: String?
     var posterPlaceholderSymbol = "film"
-    /// Told when the trailer opens and closes, so a playing stream can pause
-    /// rather than download alongside it.
     var onTrailerVisibilityChange: ((Bool) -> Void)?
 
     @State private var trailerOpen = false
@@ -144,12 +143,6 @@ struct MediaInfoCard: View {
                     .foregroundStyle(.white.opacity(0.45))
             }
 
-            if let cast = info?.cast, !cast.isEmpty {
-                detailRow("Cast", cast)
-            }
-            if let director = info?.director, !director.isEmpty {
-                detailRow("Director", director)
-            }
             if let released = info?.released, !released.isEmpty {
                 detailRow("Released", released)
             }
@@ -241,166 +234,503 @@ struct MediaInfoCard: View {
     }
 }
 
-/// Details sheet opened from a movie/series card, so the metadata can be read
-/// before committing to a stream.
-struct MediaInfoSheet: View {
-    let target: InfoTarget
-
-    private enum Page {
-        case details
-        case episodes
-    }
+/// Inline detail page rendered in the main content area.
+struct InlineDetailPage: View {
+    let target: DetailTarget
 
     @EnvironmentObject private var state: AppState
-    @State private var info: MediaInfo?
-    @State private var isLoading = true
-    @State private var error: String?
-    @State private var page: Page = .details
+    @EnvironmentObject private var library: LibraryStore
 
-    private var catalogItem: CatalogItem {
-        CatalogItem(
-            id: target.itemID,
-            kind: target.kind,
-            title: target.title,
-            subtitle: target.subtitle,
-            image: target.artwork,
-            categoryID: nil,
-            ext: target.ext
-        )
+    @State private var info: MediaInfo?
+    @State private var detailError: String?
+    @State private var isLoading = true
+    @State private var seriesDetail: SeriesDetail?
+    @State private var selectedSeason: Int?
+    @State private var related: [CatalogItem] = []
+    @State private var trailerOpen = false
+
+    private var catalogItem: CatalogItem? {
+        state.catalogItem(kind: target.kind, id: target.itemID)
+    }
+
+    private var currentSeason: Int? {
+        selectedSeason ?? seriesDetail?.sortedSeasons.first
+    }
+
+    private var episodes: [Episode] {
+        guard let seriesDetail, let currentSeason else { return [] }
+        return seriesDetail.episodes(in: currentSeason)
     }
 
     var body: some View {
-        Group {
-            if page == .episodes {
-                SeriesDetailView(
-                    item: catalogItem,
-                    embedded: true,
-                    onBack: {
-                        withAnimation(.easeInOut(duration: 0.18)) { page = .details }
-                    }
-                )
-            } else {
-                details
-            }
-        }
-        .frame(width: Theme.Dialog.width, height: Theme.Dialog.height)
-        .themeGlass(.panel, shape: Rectangle())
-        .preferredColorScheme(.dark)
-        .task { await load() }
-    }
-
-    private var details: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: Theme.Space.lg) {
-                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
-                    Text("Details")
-                        .font(.system(size: Theme.TextSize.body, weight: .semibold))
-                        .tracking(0.4)
-                        .foregroundStyle(Theme.textTertiary)
-                    Text(target.title)
-                        .font(.system(size: Theme.TextSize.titleSmall, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                FavoriteButton(item: catalogItem, revealed: true)
-                Button("Close") { state.infoTarget = nil }
-                    .buttonStyle(.plain)
-                    .font(.system(size: Theme.TextSize.body, weight: .medium))
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.horizontal, Theme.Space.lg)
-                    .padding(.vertical, Theme.Space.xsPlus)
-                    .background(Theme.surfaceRaised, in: Capsule())
-            }
-            .padding(.horizontal, Theme.Space.xxlPlus)
-            .padding(.vertical, Theme.Space.xl)
-
-            Divider().overlay(Theme.stroke)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Space.xl) {
-                    MediaInfoCard(
-                        title: target.title,
-                        subtitle: target.subtitle,
-                        info: info,
-                        isLoading: isLoading,
-                        streamURL: target.url
-                    )
-
-                    if let error {
-                        Text(error)
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Space.xxxl) {
+                if let item = catalogItem {
+                    hero(for: item)
+                    relatedRow(for: item)
+                    castRow(for: item)
+                    directorRow
+                    if item.kind == .series { seriesEpisodes(for: item) }
+                    if let detailError {
+                        Text(detailError)
                             .font(.system(size: Theme.TextSize.metaPlus))
                             .foregroundStyle(Theme.danger)
                     }
+                } else {
+                    StateView(
+                        icon: "questionmark.square.dashed",
+                        title: "Title unavailable",
+                        message: "This title is no longer in your catalog."
+                    )
+                    .padding(.top, Theme.Space.huge)
                 }
-                .padding(Theme.Space.xxlPlus)
             }
-
-            Divider().overlay(Theme.stroke)
-
-            HStack(spacing: Theme.Space.lg) {
-                Text(target.kind == .series ? "Opens the season list" : "Starts the stream")
-                    .font(.system(size: Theme.TextSize.metaPlus))
-                    .foregroundStyle(Theme.textTertiary)
-                Spacer()
-                Button {
-                    switch target.kind {
-                    case .series:
-                        // Keep the details sheet alive and swap its content, so
-                        // the episode chooser has somewhere to go back to.
-                        withAnimation(.easeInOut(duration: 0.18)) { page = .episodes }
-                    case .movie:
-                        state.infoTarget = nil
-                        state.activate(catalogItem)
-                    case .live:
-                        break
-                    }
-                } label: {
-                    HStack(spacing: Theme.Space.sm) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: Theme.TextSize.caption, weight: .bold))
-                        Text(target.kind == .series ? "Choose Episode" : "Play")
-                            .font(.system(size: Theme.TextSize.row, weight: .semibold))
-                    }
-                    .foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, Theme.Space.xxl)
-                    .padding(.vertical, Theme.Space.smPlus)
-                    .background(Theme.accentGradient, in: Capsule())
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, Theme.Space.xxlPlus)
-            .padding(.vertical, Theme.Space.lgPlus)
+            .padding(Theme.Space.xxxlPlus)
         }
+        .task(id: "\(target.kind.rawValue):\(target.itemID)") { await load() }
+    }
+
+    private func hero(for item: CatalogItem) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            Group {
+                if let backdrop = state.heroDetails(for: item).backdrop ?? item.heroBackdrop ?? item.image {
+                    AsyncImage(url: backdrop) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image.resizable().aspectRatio(contentMode: .fill)
+                        default:
+                            Theme.surfaceRaised
+                        }
+                    }
+                } else {
+                    Theme.surfaceRaised
+                }
+            }
+            .frame(height: 360)
+            .clipped()
+            .overlay {
+                LinearGradient(
+                    colors: [.black.opacity(0.15), .black.opacity(0.35), Theme.background.opacity(0.95)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+
+            VStack(alignment: .leading, spacing: Theme.Space.md) {
+                HStack(spacing: Theme.Space.sm) {
+                    if let year = info?.year ?? item.year.map(String.init) { metaChip(year) }
+                    if let rating = info?.rating, let value = Double(rating) {
+                        metaChip(String(format: "★ %.1f", value))
+                    }
+                    if let duration = info?.duration?.nonEmpty { metaChip(duration) }
+                }
+
+                Text(item.title)
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+
+                if let genres = info?.genres?.nonEmpty ?? item.heroGenres?.nonEmpty {
+                    Text(genres)
+                        .font(.system(size: Theme.TextSize.body))
+                        .foregroundStyle(Theme.accentSoft)
+                }
+
+                if let plot = info?.plot?.nonEmpty ?? item.heroPlot?.nonEmpty {
+                    Text(plot)
+                        .font(.system(size: Theme.TextSize.row))
+                        .foregroundStyle(.white.opacity(0.86))
+                        .lineLimit(4)
+                        .frame(maxWidth: 760, alignment: .leading)
+                }
+
+                HStack(spacing: Theme.Space.md) {
+                    Button {
+                        if item.kind == .series, let first = episodes.first {
+                            state.playEpisode(first, seriesTitle: item.title, seriesID: item.id, artwork: info?.poster ?? item.image)
+                        } else {
+                            state.activate(item)
+                        }
+                    } label: {
+                        Label(item.kind == .series ? "Play Episode" : "Play", systemImage: "play.fill")
+                            .font(.system(size: Theme.TextSize.body, weight: .semibold))
+                            .foregroundStyle(Theme.onAccent)
+                            .padding(.horizontal, Theme.Space.xl)
+                            .padding(.vertical, Theme.Space.smPlus)
+                            .background(Theme.accentGradient, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    if let trailerID = info?.trailerID {
+                        Button { trailerOpen = true } label: {
+                            Image(systemName: "film")
+                                .font(.system(size: Theme.TextSize.body, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .padding(.horizontal, Theme.Space.lg)
+                                .padding(.vertical, Theme.Space.smPlus)
+                                .background(.white.opacity(0.12), in: Capsule())
+                                .overlay(Capsule().stroke(.white.opacity(0.16)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Watch trailer")
+                        .accessibilityLabel("Watch trailer")
+                        .sheet(isPresented: $trailerOpen) {
+                            TrailerSheet(videoID: trailerID, title: item.title)
+                        }
+                    }
+
+                    FavoriteButton(item: item, isFavorite: library.isFavorite(item), revealed: true)
+                }
+            }
+            .padding(Theme.Space.xxxlPlus)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
+                .stroke(Theme.stroke)
+        )
+    }
+
+    private func relatedRow(for item: CatalogItem) -> some View {
+        Group {
+            if !related.isEmpty {
+                VStack(alignment: .leading, spacing: Theme.Space.md) {
+                    sectionTitle(item.kind == .movie ? "Related Movies" : "Related Series")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: Theme.Space.lg) {
+                            ForEach(related) { relatedItem in
+                                Button { state.showDetail(kind: relatedItem.kind, id: relatedItem.id) } label: {
+                                    RelatedPosterCard(item: relatedItem, cacheScope: state.artworkCacheScope)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func castRow(for item: CatalogItem) -> some View {
+        let members = state.cast(for: item)
+        return VStack(alignment: .leading, spacing: Theme.Space.md) {
+            sectionTitle("Cast")
+            if !members.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: Theme.Space.lg) {
+                        ForEach(members, id: \.id) { member in
+                            Button { state.openPerson(id: member.id, name: member.name) } label: {
+                                CastPortrait(member: member)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            } else if state.isCastLoading(for: item) {
+                HStack(spacing: Theme.Space.sm) {
+                    ProgressView().controlSize(.small).tint(Theme.textSecondary)
+                    Text("Loading cast…")
+                        .font(.system(size: Theme.TextSize.body))
+                        .foregroundStyle(Theme.textTertiary)
+                }
+            } else {
+                Text(state.hasTMDbKey ? "No cast available for this title." : "Add a TMDb key in Sources to load cast.")
+                    .font(.system(size: Theme.TextSize.body))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var directorRow: some View {
+        if let director = info?.director?.nonEmpty {
+            VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                sectionTitle("Director")
+                Text(director)
+                    .font(.system(size: Theme.TextSize.body))
+                    .foregroundStyle(Theme.textPrimary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func seriesEpisodes(for item: CatalogItem) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.md) {
+            sectionTitle("Episodes")
+            if isLoading && seriesDetail == nil {
+                ProgressView().controlSize(.small).tint(Theme.textSecondary)
+            } else if let seriesDetail {
+                HStack(spacing: Theme.Space.sm) {
+                    ForEach(seriesDetail.sortedSeasons, id: \.self) { season in
+                        Button("Season \(season)") {
+                            selectedSeason = season
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: Theme.TextSize.meta, weight: .semibold))
+                        .foregroundStyle(currentSeason == season ? Theme.onAccent : Theme.textSecondary)
+                        .padding(.horizontal, Theme.Space.md)
+                        .padding(.vertical, Theme.Space.xs)
+                        .background(currentSeason == season ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.surfaceRaised), in: Capsule())
+                    }
+                }
+                VStack(spacing: Theme.Space.sm) {
+                    ForEach(episodes) { episode in
+                        EpisodeRow(
+                            episode: episode,
+                            seriesTitle: item.title,
+                            seriesID: item.id,
+                            artwork: info?.poster ?? item.image
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: Theme.TextSize.headline, weight: .semibold))
+            .foregroundStyle(Theme.textPrimary)
+    }
+
+    private func metaChip(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: Theme.TextSize.meta, weight: .medium))
+            .foregroundStyle(.white.opacity(0.9))
+            .padding(.horizontal, Theme.Space.smPlus)
+            .padding(.vertical, Theme.Space.tinyPlus)
+            .background(.white.opacity(0.12), in: Capsule())
     }
 
     private func load() async {
         isLoading = true
+        detailError = nil
+        seriesDetail = nil
+        selectedSeason = nil
+        related = []
         defer { isLoading = false }
+        guard let item = catalogItem else { return }
 
-        // The series listing already carries the trailer, so it can be offered
-        // while the detail request is still in flight.
         var seeded = MediaInfo()
-        if target.kind != .live {
-            seeded.trailerID = state.catalogTrailerID(for: target.kind, itemID: target.itemID)
-        }
+        seeded.trailerID = state.catalogTrailerID(for: item.kind, itemID: item.id)
         if seeded.trailerID != nil { info = seeded }
+        related = state.relatedItems(for: item)
 
         do {
-            switch target.kind {
+            switch item.kind {
             case .movie:
-                let detail = try await state.movieDetail(id: target.itemID)
-                info = MediaInfo(movie: detail.info, fallbackArtwork: target.artwork)
+                let detail = try await state.movieDetail(id: item.id)
+                info = MediaInfo(movie: detail.info, fallbackArtwork: item.image)
             case .series:
-                let detail = try await state.seriesDetail(id: target.itemID)
-                info = MediaInfo(series: detail.info, episode: nil, fallbackArtwork: target.artwork)
+                let detail = try await state.seriesDetail(id: item.id)
+                seriesDetail = detail
+                selectedSeason = detail.sortedSeasons.first
+                info = MediaInfo(series: detail.info, episode: nil, fallbackArtwork: item.image)
             case .live:
-                info = MediaInfo()
+                break
             }
-        } catch let failure {
-            error = state.message(for: failure)
+        } catch {
+            detailError = state.message(for: error)
             info = seeded
         }
+    }
+}
+
+struct PersonDetailPage: View {
+    let target: PersonTarget
+
+    @EnvironmentObject private var state: AppState
+
+    private var person: CastIndex.Person? { state.person(withID: target.id) }
+    private var movies: [CatalogItem] { state.items(featuring: target.id, kind: .movie) }
+    private var series: [CatalogItem] { state.items(featuring: target.id, kind: .series) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Space.xxxl) {
+                HStack(spacing: Theme.Space.xl) {
+                    CastPortrait(id: target.id, name: person?.name ?? target.name, profilePath: person?.profilePath, size: 96)
+                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                        Text(person?.name ?? target.name)
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundStyle(Theme.textPrimary)
+                        Text("\(movies.count + series.count) titles in your library")
+                            .font(.system(size: Theme.TextSize.body))
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer()
+                }
+
+                titleRow("Movies", items: movies)
+                titleRow("Series", items: series)
+            }
+            .padding(Theme.Space.xxxlPlus)
+        }
+    }
+
+    @ViewBuilder
+    private func titleRow(_ title: String, items: [CatalogItem]) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.Space.md) {
+                Text(title)
+                    .font(.system(size: Theme.TextSize.headline, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 132, maximum: 160), spacing: Theme.Space.lg, alignment: .top)],
+                    alignment: .leading,
+                    spacing: Theme.Space.xl
+                ) {
+                    ForEach(items) { item in
+                        Button { state.showDetail(kind: item.kind, id: item.id) } label: {
+                            RelatedPosterCard(item: item, cacheScope: state.artworkCacheScope)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct RelatedPosterCard: View {
+    let item: CatalogItem
+    let cacheScope: String
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.sm) {
+            RemoteImage(url: item.image, contentMode: .fill, cacheScope: cacheScope)
+                .frame(width: 132, height: 198)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous))
+                .overlay(alignment: .topLeading) {
+                    if library.isWatched(item) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: Theme.TextSize.body, weight: .semibold))
+                            .foregroundStyle(Theme.success)
+                            .background(Circle().fill(.black.opacity(0.35)).padding(2))
+                            .padding(Theme.Space.xsPlus)
+                            .help("Watched")
+                            .accessibilityLabel("Watched")
+                    }
+                }
+            Text(item.title)
+                .font(.system(size: Theme.TextSize.meta, weight: .medium))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(2)
+                .frame(width: 132, alignment: .leading)
+        }
+    }
+}
+
+
+
+private struct CastPortrait: View {
+    let id: Int
+    let name: String
+    let profilePath: String?
+    let character: String?
+    var size: CGFloat = 72
+
+    init(member: TMDbCastMember, size: CGFloat = 72) {
+        id = member.id
+        name = member.name
+        profilePath = member.profilePath
+        character = member.character
+        self.size = size
+    }
+
+    init(id: Int, name: String, profilePath: String?, character: String? = nil, size: CGFloat = 72) {
+        self.id = id
+        self.name = name
+        self.profilePath = profilePath
+        self.character = character
+        self.size = size
+    }
+
+    var body: some View {
+        VStack(spacing: Theme.Space.xs) {
+            Group {
+                if let url = TMDbService.imageURL(path: profilePath, size: "w185") {
+                    AsyncImage(url: url) { phase in
+                        if case .success(let image) = phase {
+                            image.resizable().aspectRatio(contentMode: .fill)
+                        } else {
+                            placeholder
+                        }
+                    }
+                } else {
+                    placeholder
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+
+            Text(name)
+                .font(.system(size: Theme.TextSize.meta, weight: .medium))
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+                .frame(width: max(78, size))
+
+            if let character, !character.isEmpty {
+                Text(character)
+                    .font(.system(size: Theme.TextSize.micro))
+                    .foregroundStyle(Theme.textTertiary)
+                    .lineLimit(1)
+                    .frame(width: max(78, size))
+            }
+        }
+    }
+
+    private var placeholder: some View {
+        Circle()
+            .fill(.white.opacity(0.08))
+            .overlay {
+                Image(systemName: "person.fill")
+                    .font(.system(size: size * 0.34))
+                    .foregroundStyle(.white.opacity(0.28))
+            }
+    }
+}
+
+private struct EpisodeRow: View {
+    let episode: Episode
+    let seriesTitle: String
+    let seriesID: String
+    let artwork: URL?
+
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        let resume = library.resumeEntry(kind: .series, itemID: episode.id)
+        Button {
+            state.playEpisode(episode, seriesTitle: seriesTitle, seriesID: seriesID, artwork: artwork)
+        } label: {
+            HStack(spacing: Theme.Space.lg) {
+                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                    Text("E\(episode.episodeNum) · \(episode.title)")
+                        .font(.system(size: Theme.TextSize.body, weight: .medium))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                    if let plot = episode.info?.plot?.nonEmpty {
+                        Text(plot)
+                            .font(.system(size: Theme.TextSize.meta))
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer()
+                if let resume, !resume.isFinished, resume.position > 0 {
+                    Text("\(Int(resume.progress * 100))%")
+                        .font(.system(size: Theme.TextSize.meta, design: .monospaced))
+                        .foregroundStyle(Theme.accentSoft)
+                }
+                Image(systemName: "play.circle.fill")
+                    .foregroundStyle(Theme.accent)
+            }
+            .padding(Theme.Space.lg)
+            .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }

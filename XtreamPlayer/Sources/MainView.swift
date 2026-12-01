@@ -38,15 +38,7 @@ struct MainView: View {
         }
         .background(Theme.background)
         .preferredColorScheme(.dark)
-        .sheet(item: $state.seriesTarget) { item in
-            SeriesDetailView(item: item)
-                .environmentObject(state)
-        }
-        .sheet(item: $state.infoTarget) { target in
-            MediaInfoSheet(target: target)
-                .environmentObject(state)
-                .environmentObject(LibraryStore.shared)
-        }
+        // Details are rendered inline in CatalogContentView.
         .sheet(item: $state.categorySettingsSection) { section in
             CategorySettingsView(initialSection: section)
                 .environmentObject(state)
@@ -567,7 +559,21 @@ private struct TopBarView: View {
             .help(sidebarCollapsed ? "Show sidebar" : "Hide sidebar")
             .accessibilityLabel(sidebarCollapsed ? "Show sidebar" : "Hide sidebar")
 
-            if state.section != .live, state.browsingTitle(for: state.section) != nil {
+            if state.detailTarget != nil || state.personTarget != nil {
+                Button {
+                    state.closeDetailPage()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: Theme.TextSize.body, weight: .bold))
+                        .foregroundStyle(Theme.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .themeGlass(.control, shape: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Back to browsing")
+                .accessibilityLabel("Back to browsing")
+            } else if state.section != .live, state.browsingTitle(for: state.section) != nil {
                 Button {
                     state.goBack()
                 } label: {
@@ -584,11 +590,11 @@ private struct TopBarView: View {
             }
 
             VStack(alignment: .leading, spacing: Theme.Space.tinyPlus) {
-                Text(state.browsingTitle(for: state.section) ?? state.section.title)
+                Text(topBarTitle)
                     .font(.system(size: Theme.TextSize.display, weight: .bold))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
-                Text(subtitle)
+                Text(topBarSubtitle)
                     .font(.system(size: Theme.TextSize.body))
                     .foregroundStyle(Theme.textSecondary)
             }
@@ -619,6 +625,20 @@ private struct TopBarView: View {
                         .monospacedDigit()
                 }
                 .help("Matching your movies against TMDb. Cached matches are reused, so this only runs once per title.")
+            }
+
+            if state.section == .movies,
+               let build = state.castBuild,
+               !build.isComplete {
+                HStack(spacing: Theme.Space.sm) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Cast \(build.done)/\(build.total)")
+                        .font(.system(size: Theme.TextSize.meta))
+                        .foregroundStyle(Theme.textTertiary)
+                        .monospacedDigit()
+                }
+                .help("Reading cast lists so actor names become searchable. Cached results are reused.")
             }
 
             if state.isViewingCollectionDetail,
@@ -802,9 +822,32 @@ private struct TopBarView: View {
         return text
     }
 
+    private var topBarTitle: String {
+        if let person = state.personTarget { return person.name }
+        if let detail = state.detailTarget,
+           let item = state.catalogItem(kind: detail.kind, id: detail.itemID) {
+            return item.title
+        }
+        return state.browsingTitle(for: state.section) ?? state.section.title
+    }
+
+    private var topBarSubtitle: String {
+        if state.personTarget != nil { return "Cast" }
+        if let detail = state.detailTarget {
+            return detail.kind == .series ? "Series details" : "Movie details"
+        }
+        return subtitle
+    }
+
     private var searchPlaceholder: String {
+        if state.detailTarget != nil || state.personTarget != nil {
+            return "Search \(state.section.shortTitle.lowercased()) or actors"
+        }
         if state.section == .movies, case .collections = state.selection(for: .movies) {
             return "Search collections"
+        }
+        if state.section == .movies || state.section == .series {
+            return "Search \(state.section.shortTitle.lowercased()) or actors"
         }
         return "Search \(state.section.shortTitle.lowercased())"
     }
@@ -1040,6 +1083,8 @@ private struct CatalogContentView: View {
             && state.hasFolders(state.section)
     }
 
+    private var showsInlineDetail: Bool { state.detailTarget != nil || state.personTarget != nil }
+
     private var items: [CatalogItem] {
         state.items(for: state.section)
     }
@@ -1050,7 +1095,11 @@ private struct CatalogContentView: View {
 
     var body: some View {
         ZStack {
-            if state.section == .live {
+            if let person = state.personTarget {
+                PersonDetailPage(target: person)
+            } else if let detail = state.detailTarget {
+                InlineDetailPage(target: detail)
+            } else if state.section == .live {
                 LiveBrowserView()
             } else if state.section == .movies, case .collections = state.selection(for: .movies) {
                 CollectionsView()
@@ -1062,16 +1111,14 @@ private struct CatalogContentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.background)
-        // Movie genres and years need `get_vod_info` per title; the bounded
-        // pass restarts when the listing, search, sort or catalog changes and
-        // is replaced (or cancelled) when the user leaves or plays something.
         .task(id: state.movieMetadataTrigger) {
             state.startMovieMetadataRefresh()
         }
-        // TMDb lookups are cached permanently by provider movie id. This task
-        // only restarts when the key, catalog or collection view changes.
         .task(id: state.collectionRefreshTrigger) {
             state.startCollectionsRefresh()
+        }
+        .task(id: state.castRefreshTrigger) {
+            state.startCastRefresh()
         }
     }
 
@@ -1190,8 +1237,9 @@ private struct CatalogContentView: View {
                                 yearBadge: state.isViewingCollectionDetail ? item.year : nil,
                                 cacheScope: state.artworkCacheScope,
                                 onRemoveFromResume: canRemove ? { removeFromResume(item) } : nil,
-                                onShowInfo: { state.showInfo(for: item) },
-                                onOpen: { state.activate(item) }
+                                onShowInfo: canRemove ? nil : { state.showInfo(for: item) },
+                                onOpen: { state.activate(item) },
+                                showsFavoriteButton: !canRemove
                             )
                             .accessibilityElement(children: .contain)
                             .contextMenu {
@@ -1214,10 +1262,6 @@ private struct CatalogContentView: View {
     }
 }
 
-// MARK: - Recommendation feed
-
-/// Landing page for Movies and Series. Each provider folder becomes a
-/// horizontally scrolling row, with locally derived picks on top.
 private struct RecommendationFeed: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var library: LibraryStore
@@ -1309,6 +1353,7 @@ private struct GenreRecommendationRow: View {
 
 private struct RecommendationRow: View {
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var library: LibraryStore
 
     let title: String
     let subtitle: String?
@@ -1355,11 +1400,14 @@ private struct RecommendationRow: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: Theme.Space.jumbo) {
                         ForEach(items) { item in
+                            let isContinueWatching = title == "Continue Watching"
                             PosterCard(
                                 item: item,
                                 cacheScope: state.artworkCacheScope,
-                                onShowInfo: { state.showInfo(for: item) },
-                                onOpen: { state.activate(item) }
+                                onRemoveFromResume: isContinueWatching ? { library.removeResume(id: ResumeEntry.key(kind: item.kind, itemID: item.id)) } : nil,
+                                onShowInfo: isContinueWatching ? nil : { state.showInfo(for: item) },
+                                onOpen: { state.activate(item) },
+                                showsFavoriteButton: !isContinueWatching
                             )
                             .frame(width: 148)
                         }
@@ -1391,6 +1439,7 @@ private struct PosterCard: View {
     /// Plays the title. Only the centred play control uses this; the rest of
     /// the card opens details so a stray click never starts a stream.
     var onOpen: (() -> Void)? = nil
+    var showsFavoriteButton = true
     @EnvironmentObject private var library: LibraryStore
     @State private var hover = false
 
@@ -1415,7 +1464,7 @@ private struct PosterCard: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .onTapGesture { onShowInfo?() }
+                .onTapGesture { onShowInfo?() ?? onOpen?() }
         }
         .onHover { hover = $0 }
         .help(yearBadge.map { "\(item.title) (\($0))" } ?? item.title)
@@ -1431,16 +1480,26 @@ private struct PosterCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .themeArtworkScrim(.card)
                 .overlay(alignment: .topLeading) {
-                    if let badgeText {
-                        Text(badgeText)
-                            .font(.system(size: Theme.TextSize.caption, weight: .bold))
-                            .foregroundStyle(Theme.Cinematic.textOnArtwork)
-                            .monospacedDigit()
-                            .padding(.horizontal, Theme.Space.xsPlus)
-                            .padding(.vertical, Theme.Space.tiny)
-                            .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.xs, style: .continuous))
-                            .padding(Theme.Space.sm)
+                    HStack(spacing: Theme.Space.xs) {
+                        if let badgeText {
+                            Text(badgeText)
+                                .font(.system(size: Theme.TextSize.caption, weight: .bold))
+                                .foregroundStyle(Theme.Cinematic.textOnArtwork)
+                                .monospacedDigit()
+                                .padding(.horizontal, Theme.Space.xsPlus)
+                                .padding(.vertical, Theme.Space.tiny)
+                                .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.xs, style: .continuous))
+                        }
+                        if library.isWatched(item) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: Theme.TextSize.body, weight: .semibold))
+                                .foregroundStyle(Theme.success)
+                                .background(Circle().fill(.black.opacity(0.35)).padding(2))
+                                .help("Watched")
+                                .accessibilityLabel("Watched")
+                        }
                     }
+                    .padding(Theme.Space.sm)
                 }
                 .overlay(alignment: .bottom) {
                     ProgressBar(progress: item.progress)
@@ -1475,7 +1534,7 @@ private struct PosterCard: View {
                 .scaleEffect(hover ? Theme.Cinematic.focusScale : 1)
         .animation(.easeOut(duration: 0.15), value: hover)
         .contentShape(Rectangle())
-        .onTapGesture { onShowInfo?() }
+        .onTapGesture { onShowInfo?() ?? onOpen?() }
     }
 
     private var controls: some View {
@@ -1506,7 +1565,9 @@ private struct PosterCard: View {
                 .help("Details")
                 .accessibilityLabel("Details for \(item.title)")
             }
-            FavoriteButton(item: item, isFavorite: library.isFavorite(item), revealed: hover)
+            if showsFavoriteButton {
+                FavoriteButton(item: item, isFavorite: library.isFavorite(item), revealed: hover)
+            }
         }
     }
 }

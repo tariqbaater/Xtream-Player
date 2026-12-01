@@ -101,7 +101,7 @@ struct ForYouHero: View {
                 .onChange(of: state.playerItem != nil) { _, newValue in
                     pager.setPause(.playback, active: newValue)
                 }
-                .onChange(of: state.infoTarget != nil || state.seriesTarget != nil) { _, newValue in
+                .onChange(of: state.detailTarget != nil) { _, newValue in
                     pager.setPause(.sheet, active: newValue)
                 }
             }
