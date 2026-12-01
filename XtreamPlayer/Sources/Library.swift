@@ -437,6 +437,16 @@ final class LibraryStore: ObservableObject {
         completed.filter { $0.kind == section.kind }
     }
 
+    func isWatched(kind: CatalogItem.Kind, itemID: String, seriesID: String? = nil) -> Bool {
+        let canonicalID = Self.tasteID(kind: kind, itemID: itemID, seriesID: seriesID)
+        let key = ResumeEntry.key(kind: kind, itemID: canonicalID)
+        return completed.contains { $0.id == key }
+    }
+
+    func isWatched(_ item: CatalogItem) -> Bool {
+        isWatched(kind: item.kind, itemID: item.id)
+    }
+
     func removeResume(id: String) {
         guard resume.contains(where: { $0.id == id }) else { return }
         objectWillChange.send()

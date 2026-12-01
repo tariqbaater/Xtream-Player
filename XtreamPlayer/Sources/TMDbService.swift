@@ -157,6 +157,91 @@ struct TMDbCollectionDetails: Codable, Hashable, Sendable {
     }
 }
 
+/// One billed cast member. The person ID is the stable key: names repeat and
+/// change, so cast-to-title links and search hits are always keyed by `id`.
+struct TMDbCastMember: Codable, Hashable, Sendable {
+    let id: Int
+    let name: String
+    let character: String?
+    let profilePath: String?
+    let order: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, character, order
+        case profilePath = "profile_path"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        character = try? c.decode(String.self, forKey: .character)
+        profilePath = try? c.decode(String.self, forKey: .profilePath)
+        order = (try? c.decode(Int.self, forKey: .order)) ?? Int.max
+    }
+}
+
+/// Cast for one TMDb title, cached by TMDb ID rather than by provider title so
+/// two panels carrying the same title share a single entry.
+struct TMDbCreditsRecord: Codable, Hashable, Sendable {
+    let tmdbID: Int
+    let cast: [TMDbCastMember]
+    let fetchedAt: Date
+}
+
+private struct TMDbCreditsResponse: Decodable {
+    let cast: [TMDbCastMember]
+}
+
+private struct TMDbTVSearchResponse: Decodable {
+    let results: [TMDbTVResult]
+}
+
+struct TMDbTVResult: Decodable, Sendable {
+    let id: Int
+    let name: String
+    let originalName: String?
+    let firstAirDate: String?
+    let voteCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case originalName = "original_name"
+        case firstAirDate = "first_air_date"
+        case voteCount = "vote_count"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        originalName = try? c.decode(String.self, forKey: .originalName)
+        firstAirDate = try? c.decode(String.self, forKey: .firstAirDate)
+        voteCount = (try? c.decode(Int.self, forKey: .voteCount)) ?? 0
+    }
+}
+
+struct TMDbTVDetails: Decodable, Sendable {
+    let id: Int
+    let name: String
+    let originalName: String?
+    let firstAirDate: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case originalName = "original_name"
+        case firstAirDate = "first_air_date"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        originalName = try? c.decode(String.self, forKey: .originalName)
+        firstAirDate = try? c.decode(String.self, forKey: .firstAirDate)
+    }
+}
+
 // MARK: - Title matching
 
 enum TMDbText {
@@ -313,6 +398,49 @@ enum TMDbText {
         return matchesExactly(details.title, releaseDate: details.releaseDate, for: item)
             || matchesExactly(details.originalTitle ?? "", releaseDate: details.releaseDate, for: item)
     }
+
+    static func bestTVMatch(
+        in results: [TMDbTVResult],
+        for item: CatalogItem
+    ) -> TMDbTVResult? {
+        let desired = matchKeys(for: item.title)
+        guard !desired.isEmpty else { return nil }
+        let full = normalized(item.title)
+
+        func candidates(in result: TMDbTVResult) -> Set<String> {
+            matchKeys(for: result.name).union(matchKeys(for: result.originalName ?? ""))
+        }
+
+        func ranked(_ matches: [TMDbTVResult]) -> TMDbTVResult? {
+            matches.max { left, right in
+                let leftExact = candidates(in: left).contains(full)
+                let rightExact = candidates(in: right).contains(full)
+                if leftExact != rightExact { return !leftExact }
+                return left.voteCount < right.voteCount
+            }
+        }
+
+        let exact = results.filter {
+            matchesExactly($0.name, releaseDate: $0.firstAirDate, for: item)
+                || matchesExactly($0.originalName ?? "", releaseDate: $0.firstAirDate, for: item)
+        }
+        guard !exact.isEmpty else { return nil }
+
+        if let wanted = item.year {
+            let yearMatched = exact.filter {
+                guard let year = year(from: $0.firstAirDate) else { return false }
+                return abs(year - wanted) <= 1
+            }
+            if let ranked = ranked(yearMatched) { return ranked }
+        }
+        return ranked(exact)
+    }
+
+    static func isPlausibleTVMatch(_ details: TMDbTVDetails, for item: CatalogItem) -> Bool {
+        guard !matchKeys(for: item.title).isEmpty else { return false }
+        return matchesExactly(details.name, releaseDate: details.firstAirDate, for: item)
+            || matchesExactly(details.originalName ?? "", releaseDate: details.firstAirDate, for: item)
+    }
 }
 
 // MARK: - API
@@ -397,6 +525,102 @@ enum TMDbService {
             query: [URLQueryItem(name: "language", value: "en-US")],
             credential: credential
         )
+    }
+
+    /// Top-billed cast for an already resolved movie. Called once per TMDb ID,
+    /// then cached; only names that can be clicked need to be kept.
+    static func credits(for tmdbID: Int, credential: TMDbCredential) async throws -> [TMDbCastMember] {
+        let response: TMDbCreditsResponse = try await decode(
+            TMDbCreditsResponse.self,
+            path: "movie/\(tmdbID)/credits",
+            query: [URLQueryItem(name: "language", value: "en-US")],
+            credential: credential
+        )
+        return Array(response.cast.sorted { $0.order < $1.order }.prefix(12))
+    }
+
+    static func tvCredits(for tmdbID: Int, credential: TMDbCredential) async throws -> [TMDbCastMember] {
+        let response: TMDbCreditsResponse = try await decode(
+            TMDbCreditsResponse.self,
+            path: "tv/\(tmdbID)/credits",
+            query: [URLQueryItem(name: "language", value: "en-US")],
+            credential: credential
+        )
+        return Array(response.cast.sorted { $0.order < $1.order }.prefix(12))
+    }
+
+    static func searchTV(for item: CatalogItem, credential: TMDbCredential) async throws -> TMDbTVResult? {
+        let query = TMDbText.searchQuery(from: item.title)
+        guard !query.isEmpty else { return nil }
+        var items = [
+            URLQueryItem(name: "query", value: query),
+            URLQueryItem(name: "include_adult", value: "false"),
+            URLQueryItem(name: "language", value: "en-US"),
+            URLQueryItem(name: "page", value: "1")
+        ]
+        if let year = item.year {
+            items.append(URLQueryItem(name: "first_air_date_year", value: String(year)))
+        }
+        let response: TMDbTVSearchResponse = try await decode(
+            TMDbTVSearchResponse.self,
+            path: "search/tv",
+            query: items,
+            credential: credential
+        )
+        return TMDbText.bestTVMatch(in: response.results, for: item)
+    }
+
+    static func tvDetails(id: Int, credential: TMDbCredential) async throws -> TMDbTVDetails {
+        try await decode(
+            TMDbTVDetails.self,
+            path: "tv/\(id)",
+            query: [URLQueryItem(name: "language", value: "en-US")],
+            credential: credential
+        )
+    }
+
+    /// One provider series -> one TMDb TV show. A wrong match is worse than no
+    /// cast, so the provider-supplied id is accepted only when the title agrees.
+    static func resolveTV(
+        item: CatalogItem,
+        key: String,
+        fingerprint: String,
+        credential: TMDbCredential
+    ) async -> TMDbMovieResolution {
+        func result(
+            _ state: TMDbMovieResolution.State,
+            tmdbID: Int? = nil
+        ) -> TMDbMovieResolution {
+            TMDbMovieResolution(
+                key: key,
+                movieID: item.id,
+                fingerprint: fingerprint,
+                state: state,
+                tmdbID: tmdbID,
+                collectionID: nil
+            )
+        }
+
+        let providerID = item.tmdbID.flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
+        do {
+            if let providerID {
+                do {
+                    let details = try await tvDetails(id: providerID, credential: credential)
+                    if TMDbText.isPlausibleTVMatch(details, for: item) {
+                        return result(.noCollection, tmdbID: providerID)
+                    }
+                } catch {
+                    // Fall through to exact search.
+                }
+            }
+            guard let tmdbID = try await searchTV(for: item, credential: credential).map(\.id)
+            else { return result(.unmatched) }
+            let details = try await tvDetails(id: tmdbID, credential: credential)
+            guard TMDbText.isPlausibleTVMatch(details, for: item) else { return result(.unmatched) }
+            return result(.noCollection, tmdbID: tmdbID)
+        } catch {
+            return result(.failed)
+        }
     }
 
     private static func decode<T: Decodable>(
@@ -553,11 +777,24 @@ struct TMDbCache: Codable, Sendable {
     var version: Int
     var movies: [String: TMDbMovieRecord]
     var collections: [String: TMDbCollectionRecord]
+    /// Keyed by namespaced TMDb ID (`movie:<id>` / `tv:<id>`). Older caches
+    /// decode with un-namespaced movie IDs and are read compatibly.
+    var credits: [String: TMDbCreditsRecord]
+    /// Series resolution records, keyed like movie records.
+    var series: [String: TMDbMovieRecord]
 
-    init(version: Int = 1, movies: [String: TMDbMovieRecord] = [:], collections: [String: TMDbCollectionRecord] = [:]) {
+    init(
+        version: Int = 3,
+        movies: [String: TMDbMovieRecord] = [:],
+        collections: [String: TMDbCollectionRecord] = [:],
+        credits: [String: TMDbCreditsRecord] = [:],
+        series: [String: TMDbMovieRecord] = [:]
+    ) {
         self.version = version
         self.movies = movies
         self.collections = collections
+        self.credits = credits
+        self.series = series
     }
 
     init(from decoder: Decoder) throws {
@@ -565,7 +802,22 @@ struct TMDbCache: Codable, Sendable {
         version = (try? c.decode(Int.self, forKey: .version)) ?? 1
         movies = (try? c.decode([String: TMDbMovieRecord].self, forKey: .movies)) ?? [:]
         collections = (try? c.decode([String: TMDbCollectionRecord].self, forKey: .collections)) ?? [:]
+        credits = (try? c.decode([String: TMDbCreditsRecord].self, forKey: .credits)) ?? [:]
+        series = (try? c.decode([String: TMDbMovieRecord].self, forKey: .series)) ?? [:]
     }
+
+    func credits(for tmdbID: Int, media: TMDbMedia) -> TMDbCreditsRecord? {
+        credits["\(media.rawValue):\(tmdbID)"] ?? (media == .movie ? credits[String(tmdbID)] : nil)
+    }
+
+    mutating func setCredits(_ record: TMDbCreditsRecord, media: TMDbMedia) {
+        credits["\(media.rawValue):\(record.tmdbID)"] = record
+    }
+}
+
+enum TMDbMedia: String, Codable, Sendable {
+    case movie
+    case tv
 }
 
 enum TMDbCacheStore {
