@@ -3583,16 +3583,32 @@ final class AppState: ObservableObject {
         guard let url = api.streamURL(kind, id: resolved.itemID, ext: resolved.ext) else { return }
         let metadata = subtitleMetadata(for: resolved.itemID, kind: resolved.kind)
         let seriesIDs = seriesSubtitleIDs(for: resolved.seriesID)
+        let seriesTitle = resolved.kind == .series
+            ? resolvedSeriesTitle(for: resolved.seriesID, fallback: resolved.subtitle)
+            : nil
+        let subtitle: String?
+        if resolved.kind == .series {
+            // Rebuild the header from the show and episode numbers. Older
+            // resume rows have the display subtitle in the title slot, and
+            // reusing it would stack " — S1 · E7" on every resume.
+            subtitle = Self.seriesSubtitle(
+                title: seriesTitle,
+                season: resolved.season,
+                episodeNum: resolved.episodeNum
+            ) ?? resolved.playerSubtitle
+        } else {
+            subtitle = resolved.playerSubtitle
+        }
         playerItem = PlayerItem(
             kind: resolved.kind,
             itemID: resolved.itemID,
             title: resolved.title,
-            subtitle: resolved.kind == .series ? resolved.subtitle : resolved.playerSubtitle,
+            subtitle: subtitle,
             url: url,
             artwork: resolved.image.flatMap(URL.init(string:)),
             ext: resolved.ext,
             seriesID: resolved.seriesID,
-            seriesTitle: resolved.playerSubtitle,
+            seriesTitle: seriesTitle,
             season: resolved.season,
             episodeNum: resolved.episodeNum,
             startAt: resolved.position,
@@ -3606,6 +3622,34 @@ final class AppState: ObservableObject {
         )
     }
 
+    /// The show's own title, never the episode-labelled display subtitle. The
+    /// catalog is authoritative; older resume rows fall back to stripping the
+    /// label they baked into the title.
+    private func resolvedSeriesTitle(for seriesID: String?, fallback: String?) -> String? {
+        if let seriesID,
+           let item = catalog[.series]?.first(where: { $0.id == seriesID }),
+           let title = item.title.nonEmpty {
+            return title
+        }
+        return fallback?.showTitle
+    }
+
+    /// "Severance — S1 · E7", or just the part that is known.
+    private static func seriesSubtitle(title: String?, season: Int?, episodeNum: Int?) -> String? {
+        let label: String?
+        if let season, let episodeNum {
+            label = "S\(season) · E\(episodeNum)"
+        } else {
+            label = nil
+        }
+        switch (title?.nonEmpty, label) {
+        case let (title?, label?): return "\(title) — \(label)"
+        case let (title?, nil): return title
+        case let (nil, label?): return label
+        case (nil, nil): return nil
+        }
+    }
+
     func playEpisode(_ episode: Episode, seriesTitle: String, seriesID: String?, artwork: URL?) {
         cancelHeroMetadataWork()
         guard let api = session?.api,
@@ -3614,17 +3658,24 @@ final class AppState: ObservableObject {
         infoTarget = nil
         let resume = LibraryStore.shared.resumeEntry(kind: .series, itemID: episode.id)
         let label = "S\(episode.season) · E\(episode.episodeNum)"
+        // Stepping through episodes passes the current player's seriesTitle,
+        // which older builds may have polluted with episode labels.
+        let showTitle = seriesTitle.showTitle
         let seriesIDs = seriesSubtitleIDs(for: seriesID)
         playerItem = PlayerItem(
             kind: .series,
             itemID: episode.id,
             title: episode.title,
-            subtitle: seriesTitle.isEmpty ? label : "\(seriesTitle) — \(label)",
+            subtitle: Self.seriesSubtitle(
+                title: showTitle,
+                season: episode.season,
+                episodeNum: episode.episodeNum
+            ) ?? label,
             url: url,
             artwork: artwork,
             ext: episode.containerExtension,
             seriesID: seriesID,
-            seriesTitle: seriesTitle,
+            seriesTitle: showTitle,
             season: episode.season,
             episodeNum: episode.episodeNum,
             startAt: resume?.position,

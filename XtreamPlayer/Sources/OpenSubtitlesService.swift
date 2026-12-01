@@ -1019,7 +1019,7 @@ extension PlayerItem {
     /// OpenSubtitles query shape. Episodes are identified by their show's ids.
     var subtitleSearchQuery: OSSearchQuery {
         let isEpisode = kind == .series && season != nil
-        let showTitle = seriesTitle ?? subtitle ?? ""
+        let showTitle = (seriesTitle ?? subtitle ?? "").showTitle ?? ""
         return OSSearchQuery(
             kind: isEpisode ? .episode : .movie,
             title: title,

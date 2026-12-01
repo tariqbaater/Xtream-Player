@@ -504,4 +504,19 @@ extension String {
         let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
+
+    /// Older resume rows stored the player's whole subtitle ("Severance —
+    /// S1 · E6") as the show title. Drop the "Up Next · " shelf prefix and
+    /// every trailing episode label so a resumed episode shows the show once.
+    var showTitle: String? {
+        var text = self
+        let shelfPrefix = "Up Next · "
+        while text.hasPrefix(shelfPrefix) {
+            text.removeFirst(shelfPrefix.count)
+        }
+        while let label = text.range(of: #" — S\d+ · E\d+$"#, options: .regularExpression) {
+            text.removeSubrange(label)
+        }
+        return text.nonEmpty
+    }
 }

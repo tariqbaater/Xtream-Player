@@ -1093,7 +1093,7 @@ struct PlayerView: View {
             )
         }
         guard let next = nextEpisode else { return nil }
-        let series = item.seriesTitle ?? ""
+        let series = item.seriesTitle?.showTitle ?? ""
         let label = "S\(next.season) · E\(next.episodeNum)"
         return ResumeEntry(
             kind: .series,
