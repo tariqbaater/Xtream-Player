@@ -1541,7 +1541,8 @@ final class AppState: ObservableObject {
         categorySelection.removeValue(forKey: section)
         resetLivePreview()
         if catalog[section] == nil && errors[section] == nil {
-            Task { await load(section) }
+            loading.insert(section)
+            Task { await load(section, loadingPreinserted: true) }
         }
     }
 
@@ -1977,10 +1978,26 @@ final class AppState: ObservableObject {
 
     // MARK: Loading
 
-    func load(_ section: Section, force: Bool = false) async {
-        guard let session else { return }
-        guard !loading.contains(section) else { return }
-        if !force, catalog[section] != nil { return }
+    func load(_ section: Section, force: Bool = false, loadingPreinserted: Bool = false) async {
+        let generation = sessionGeneration
+        guard let session else {
+            if loadingPreinserted, generation == sessionGeneration { loading.remove(section) }
+            return
+        }
+        guard loadingPreinserted || !loading.contains(section) else { return }
+        if !force, catalog[section] != nil {
+            if loadingPreinserted, generation == sessionGeneration { loading.remove(section) }
+            return
+        }
+
+        if !loadingPreinserted { loading.insert(section) }
+        errors[section] = nil
+        // A stale request must not clear the new source's in-flight flag.
+        // Placed before any await so a disk-cache hit or early return never
+        // leaves the section stuck in the loading state.
+        defer {
+            if generation == sessionGeneration { loading.remove(section) }
+        }
 
         // First visit in this run: put the saved listing on screen straight
         // away. It is only refetched once it ages past the section's lifetime,
@@ -1990,9 +2007,6 @@ final class AppState: ObservableObject {
             return
         }
 
-        let generation = sessionGeneration
-        loading.insert(section)
-        errors[section] = nil
         // Don't compete with a detail pass for the panel's single connection
         // while a fresh catalog is being downloaded.
         if section == .movies {
@@ -2000,10 +2014,6 @@ final class AppState: ObservableObject {
             metadataLookup = nil
         }
         cancelHeroMetadataWork()
-        // A stale request must not clear the new source's in-flight flag.
-        defer {
-            if generation == sessionGeneration { loading.remove(section) }
-        }
 
         do {
             // Raw provider payloads. Listing arrays are large, so normalising
