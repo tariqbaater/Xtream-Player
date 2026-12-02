@@ -104,7 +104,7 @@ enum GenreCatalog {
             terms: ["talk", "حوارات", "حوار"]
         ),
         GenreDefinition(
-            key: "thriller", title: "Thriller", icon: "bolt.triangle.fill",
+            key: "thriller", title: "Thriller", icon: "binoculars.fill",
             terms: ["thriller", "تشويق", "اثاره", "إثارة"]
         ),
         GenreDefinition(

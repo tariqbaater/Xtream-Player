@@ -520,3 +520,20 @@ extension String {
         return text.nonEmpty
     }
 }
+
+/// Provider listings ship ratings as free text, often with long decimal tails
+/// ("7.532000"). Cards and detail chips show a single whole number instead.
+enum RatingText {
+    /// The whole-number label for a numeric rating, or `nil` when the text is
+    /// not a positive number so genres and other subtitles pass through.
+    static func whole(_ raw: String?) -> String? {
+        guard let text = raw?.nonEmpty, let value = Double(text), value > 0 else {
+            return nil
+        }
+        return String(format: "%.0f", value)
+    }
+
+    static func whole(_ value: Double) -> String {
+        String(format: "%.0f", value)
+    }
+}

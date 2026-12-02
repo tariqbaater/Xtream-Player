@@ -68,7 +68,7 @@ struct SeriesDetailView: View {
 
                 HStack(spacing: Theme.Space.sm) {
                     if let rating = detail?.info?.rating ?? item.subtitle, !rating.isEmpty {
-                        chip("star.fill", rating)
+                        chip("star.fill", RatingText.whole(rating) ?? rating)
                     }
                     if let genre = detail?.info?.genre, !genre.isEmpty {
                         chip(nil, genre)
@@ -96,7 +96,7 @@ struct SeriesDetailView: View {
             Button {
                 library.toggleFavorite(item)
             } label: {
-                Image(systemName: library.isFavorite(item) ? "star.fill" : "star")
+                Image(systemName: library.isFavorite(item) ? "heart.fill" : "heart")
                     .font(.system(size: Theme.TextSize.body, weight: .bold))
                     .foregroundStyle(library.isFavorite(item)
                                      ? Theme.favorite

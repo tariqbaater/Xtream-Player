@@ -290,7 +290,7 @@ private struct SidebarView: View {
         VStack(alignment: .leading, spacing: Theme.Space.hairline) {
             selectionRow(
                 title: "Favorites",
-                icon: "star.fill",
+                icon: "heart.fill",
                 selection: .favorites,
                 count: state.favoriteCount(for: state.section)
             ) {
@@ -471,7 +471,7 @@ private struct SidebarSelectionRow: View {
                 if let icon {
                     Image(systemName: icon)
                         .font(.system(size: Theme.TextSize.caption))
-                        .foregroundStyle(icon == "star.fill" ? Theme.accentSoft.opacity(0.9) : Theme.textTertiary)
+                        .foregroundStyle(icon == "heart.fill" ? Theme.favorite.opacity(0.9) : Theme.textTertiary)
                         .frame(width: 12)
                 }
                 Text(title)
@@ -1154,9 +1154,9 @@ private struct CatalogContentView: View {
                 }
             } else if state.selection(for: state.section) == .favorites {
                 StateView(
-                    icon: "star",
+                    icon: "heart",
                     title: "No favorites yet",
-                    message: "Hover any channel, movie or series and click the star to keep it here.",
+                    message: "Hover any channel, movie or series and click the heart to keep it here.",
                     actionTitle: "Browse \(state.section.title)"
                 ) {
                     state.showAllItems()
@@ -1230,7 +1230,7 @@ private struct CatalogContentView: View {
                             .buttonStyle(.plain)
                         } else {
                             // A plain tap gesture instead of a Button wrapper: the
-                            // star and ✕ controls live inside the card, and nested
+                            // heart and ✕ controls live inside the card, and nested
                             // buttons inside a Button label never receive clicks.
                             PosterCard(
                                 item: item,
@@ -1239,7 +1239,8 @@ private struct CatalogContentView: View {
                                 onRemoveFromResume: canRemove ? { removeFromResume(item) } : nil,
                                 onShowInfo: canRemove ? nil : { state.showInfo(for: item) },
                                 onOpen: { state.activate(item) },
-                                showsFavoriteButton: !canRemove
+                                showsFavoriteButton: !canRemove,
+                                genreKeys: canRemove ? [] : state.genres(for: item, in: state.section)
                             )
                             .accessibilityElement(children: .contain)
                             .contextMenu {
@@ -1407,7 +1408,8 @@ private struct RecommendationRow: View {
                                 onRemoveFromResume: isContinueWatching ? { library.removeResume(id: ResumeEntry.key(kind: item.kind, itemID: item.id)) } : nil,
                                 onShowInfo: isContinueWatching ? nil : { state.showInfo(for: item) },
                                 onOpen: { state.activate(item) },
-                                showsFavoriteButton: !isContinueWatching
+                                showsFavoriteButton: !isContinueWatching,
+                                genreKeys: isContinueWatching ? [] : state.genres(for: item, in: state.section)
                             )
                             .frame(width: 148)
                         }
@@ -1440,11 +1442,25 @@ private struct PosterCard: View {
     /// the card opens details so a stray click never starts a stream.
     var onOpen: (() -> Void)? = nil
     var showsFavoriteButton = true
+    /// Stable genre buckets, already resolved by the catalog. A series listing
+    /// carries the raw genre in `subtitle`; showing it as icons keeps the poster
+    /// from turning into a row of competing text tags.
+    var genreKeys: [String] = []
     @EnvironmentObject private var library: LibraryStore
     @State private var hover = false
 
     private var badgeText: String? {
+        // Continue Watching stays clean: the title under the poster already
+        // identifies the entry, so the "Up Next · S1E6" shelf text (and the
+        // provider subtitle on movies) is noise inside the artwork.
+        guard onRemoveFromResume == nil else { return nil }
         if let yearBadge { return String(yearBadge) }
+        // Genres are rendered as icon badges for series. Only fall back to the
+        // raw subtitle when there is no mapped genre icon to show.
+        if item.kind == .series, !genreKeys.isEmpty { return nil }
+        // Movie listings put the provider rating in `subtitle` ("7.532000");
+        // show one whole number, matching the rounded star rating in details.
+        if let rating = RatingText.whole(item.subtitle) { return rating }
         guard let subtitle = item.subtitle, !subtitle.isEmpty, subtitle != "0" else { return nil }
         return subtitle
     }
@@ -1453,8 +1469,7 @@ private struct PosterCard: View {
         VStack(alignment: .leading, spacing: Theme.Space.smPlus) {
             ZStack(alignment: .topTrailing) {
                 poster
-                controls
-                    .padding(Theme.Space.sm)
+                trailingOverlay
             }
 
             Text(item.title)
@@ -1480,26 +1495,10 @@ private struct PosterCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .themeArtworkScrim(.card)
                 .overlay(alignment: .topLeading) {
-                    HStack(spacing: Theme.Space.xs) {
-                        if let badgeText {
-                            Text(badgeText)
-                                .font(.system(size: Theme.TextSize.caption, weight: .bold))
-                                .foregroundStyle(Theme.Cinematic.textOnArtwork)
-                                .monospacedDigit()
-                                .padding(.horizontal, Theme.Space.xsPlus)
-                                .padding(.vertical, Theme.Space.tiny)
-                                .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.xs, style: .continuous))
-                        }
-                        if library.isWatched(item) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: Theme.TextSize.body, weight: .semibold))
-                                .foregroundStyle(Theme.success)
-                                .background(Circle().fill(.black.opacity(0.35)).padding(2))
-                                .help("Watched")
-                                .accessibilityLabel("Watched")
-                        }
+                    if library.isWatched(item) && onRemoveFromResume == nil {
+                        PosterWatchedBadge()
+                            .padding(Theme.Space.sm)
                     }
-                    .padding(Theme.Space.sm)
                 }
                 .overlay(alignment: .bottom) {
                     ProgressBar(progress: item.progress)
@@ -1537,8 +1536,19 @@ private struct PosterCard: View {
         .onTapGesture { onShowInfo?() ?? onOpen?() }
     }
 
+    private var trailingOverlay: some View {
+        VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+            controls
+            PosterStatusStack(
+                badgeText: badgeText,
+                genreKeys: genreKeys
+            )
+        }
+        .padding(Theme.Space.sm)
+    }
+
     private var controls: some View {
-        HStack(spacing: Theme.Space.xsPlus) {
+        VStack(alignment: .trailing, spacing: Theme.Space.xs) {
             if let onRemoveFromResume, hover {
                 Button(action: onRemoveFromResume) {
                     Image(systemName: "xmark")
@@ -1656,7 +1666,7 @@ struct FavoriteButton: View {
         Button {
             library.toggleFavorite(item)
         } label: {
-            Image(systemName: active ? "star.fill" : "star")
+            Image(systemName: active ? "heart.fill" : "heart")
                 .font(.system(size: Theme.TextSize.meta, weight: .bold))
                 .foregroundStyle(active ? Theme.favorite : Theme.Cinematic.textOnArtwork)
                 .frame(width: 21, height: 21)

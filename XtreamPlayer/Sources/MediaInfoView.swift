@@ -93,8 +93,8 @@ struct MediaInfoCard: View {
                             HStack(spacing: Theme.Space.tinyPlus) {
                                 Image(systemName: "star.fill")
                                     .font(.system(size: Theme.TextSize.micro))
-                                    .foregroundStyle(Theme.favorite)
-                                Text(String(format: "%.1f", value))
+                                    .foregroundStyle(Theme.rating)
+                                Text(String(format: "%.0f", value))
                                     .font(.system(size: Theme.TextSize.meta, weight: .semibold))
                                     .foregroundStyle(Theme.textHover)
                             }
@@ -320,7 +320,7 @@ struct InlineDetailPage: View {
                 HStack(spacing: Theme.Space.sm) {
                     if let year = info?.year ?? item.year.map(String.init) { metaChip(year) }
                     if let rating = info?.rating, let value = Double(rating) {
-                        metaChip(String(format: "★ %.1f", value))
+                        metaChip(String(format: "★ %.0f", value))
                     }
                     if let duration = info?.duration?.nonEmpty { metaChip(duration) }
                 }
@@ -595,6 +595,7 @@ struct PersonDetailPage: View {
 private struct RelatedPosterCard: View {
     let item: CatalogItem
     let cacheScope: String
+    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
@@ -604,14 +605,18 @@ private struct RelatedPosterCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous))
                 .overlay(alignment: .topLeading) {
                     if library.isWatched(item) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: Theme.TextSize.body, weight: .semibold))
-                            .foregroundStyle(Theme.success)
-                            .background(Circle().fill(.black.opacity(0.35)).padding(2))
+                        PosterWatchedBadge()
                             .padding(Theme.Space.xsPlus)
-                            .help("Watched")
-                            .accessibilityLabel("Watched")
                     }
+                }
+                .overlay(alignment: .topTrailing) {
+                    PosterStatusStack(
+                        genreKeys: state.genres(
+                            for: item,
+                            in: item.kind == .series ? .series : .movies
+                        )
+                    )
+                    .padding(Theme.Space.xsPlus)
                 }
             Text(item.title)
                 .font(.system(size: Theme.TextSize.meta, weight: .medium))

@@ -61,8 +61,10 @@ enum Theme {
 
     /// Healthy connection / live indicator.
     static let success = Color(red: 0.30, green: 0.85, blue: 0.50)
-    /// Favorites and ratings.
-    static let favorite = Color(red: 0.98, green: 0.82, blue: 0.31)
+    /// Favorites: a light pinkish red so a kept title reads as a heart.
+    static let favorite = Color(red: 1.00, green: 0.45, blue: 0.55)
+    /// Ratings keep their warm gold, independent of the favorite accent.
+    static let rating = Color(red: 0.98, green: 0.82, blue: 0.31)
     /// Destructive actions and error emphasis.
     static let danger = Color(red: 0.95, green: 0.55, blue: 0.45)
     /// Dark veil behind sheets and over artwork.

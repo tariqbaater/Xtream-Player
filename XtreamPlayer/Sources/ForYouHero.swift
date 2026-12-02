@@ -308,7 +308,7 @@ struct ForYouHero: View {
         if let year = details.year { parts.append(String(year)) }
         if let genres = genreSummary(details.genres) { parts.append(genres) }
         if let rating = details.rating, rating > 0 {
-            parts.append(String(format: "%.1f ★", rating))
+            parts.append(String(format: "%.0f ★", rating))
         }
         if let runtime = runtimeLabel(details.runtime) { parts.append(runtime) }
         if parts.isEmpty, let subtitle = item.subtitle?.nonEmpty { parts.append(subtitle) }

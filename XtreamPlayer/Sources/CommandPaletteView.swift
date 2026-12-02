@@ -61,7 +61,7 @@ struct CommandPaletteView: View {
             add("series", "Series", "Browse shows and seasons", "rectangle.stack.fill",
                 "Navigate", "⌘3", "series shows tv seasons") { state.select(.series) }
         }
-        add("favorites", "Favorites", "Saved items in this section", "star.fill",
+        add("favorites", "Favorites", "Saved items in this section", "heart.fill",
             "Navigate", "⌘D", "favorites favourites saved liked") { state.showFavorites() }
         // The browser's search field is gone while the full-screen player is
         // up, so don't offer a command that can't do anything.

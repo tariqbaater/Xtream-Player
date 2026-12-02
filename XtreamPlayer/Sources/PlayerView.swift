@@ -520,7 +520,7 @@ struct PlayerView: View {
                     .lineLimit(1)
                     .accessibilityLabel(item.title)
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
+                    Text(RatingText.whole(subtitle) ?? subtitle)
                         .font(.system(size: Theme.TextSize.meta))
                         .foregroundStyle(Theme.textTertiary)
                         .lineLimit(1)
@@ -546,7 +546,7 @@ struct PlayerView: View {
                         )
                     )
                 } label: {
-                    Image(systemName: isFavorite ? "star.fill" : "star")
+                    Image(systemName: isFavorite ? "heart.fill" : "heart")
                         .font(.system(size: Theme.TextSize.control, weight: .semibold))
                         .foregroundStyle(isFavorite ? Theme.favorite : Theme.textHover)
                         .frame(width: 26, height: 26)

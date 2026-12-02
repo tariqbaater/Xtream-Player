@@ -3,7 +3,7 @@ import Foundation
 
 // MARK: - Favorites
 
-/// A title the user starred. Stored with enough metadata to render it without
+/// A title the user favorited. Stored with enough metadata to render it without
 /// waiting for the provider catalog to load.
 struct FavoriteItem: Codable, Identifiable, Hashable {
     let id: String          // "movie:1234"
@@ -260,7 +260,7 @@ final class LibraryStore: ObservableObject {
         favorites(for: section).count
     }
 
-    /// Categories the user has starred titles in — used for suggestions.
+    /// Categories the user has favorited titles in — used for suggestions.
     func favoriteCategories(for section: AppState.Section) -> Set<String> {
         Set(favorites(for: section).compactMap { $0.categoryID }.filter { !$0.isEmpty })
     }
