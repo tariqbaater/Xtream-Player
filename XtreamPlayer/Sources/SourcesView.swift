@@ -222,15 +222,39 @@ struct SourcesView: View {
                         .onSubmit(saveTMDbKey)
                 }
 
-                Text("Add a key only if you want the Movies → Collections section. It is used to find movie sequels, trilogies and franchises. The key is stored in the Keychain and is never written to a settings file.")
+                Text("Add a key for TMDb-powered features: movie collections, cast matching, and higher-quality hero artwork. The key is stored in the Keychain and is never written to a settings file.")
                     .font(.system(size: Theme.TextSize.metaPlus))
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if state.hasTMDbKey {
+                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                        Text("Hero artwork")
+                            .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                            .foregroundStyle(Theme.textTertiary)
+                        Text("Pull TMDb backdrops for movies and series. Use this if hero images look cropped badly or provider artwork is low quality.")
+                            .font(.system(size: Theme.TextSize.metaPlus))
+                            .foregroundStyle(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let refreshed = state.tmdbArtworkLastRefreshed {
+                            Text("Last refreshed \(refreshed.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.system(size: Theme.TextSize.meta))
+                                .foregroundStyle(Theme.textTertiary)
+                        }
+                    }
+                }
 
                 if let tmdbStatus {
                     Text(tmdbStatus)
                         .font(.system(size: Theme.TextSize.meta))
                         .foregroundStyle(tmdbStatusIsError ? Theme.danger : Theme.success)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let artworkStatus = state.tmdbArtworkStatus {
+                    Text(artworkStatus)
+                        .font(.system(size: Theme.TextSize.meta))
+                        .foregroundStyle(Theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -253,13 +277,28 @@ struct SourcesView: View {
             }
             Spacer()
             if state.hasTMDbKey {
+                Button {
+                    Task { await state.refreshTMDbArtwork(force: true) }
+                } label: {
+                    HStack(spacing: Theme.Space.xsPlus) {
+                        if state.isRefreshingTMDbArtwork { ProgressView().controlSize(.small) }
+                        Text(state.isRefreshingTMDbArtwork ? "Refreshing…" : "Refresh Artwork")
+                            .font(.system(size: Theme.TextSize.row, weight: .semibold))
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.textSecondary)
+                .padding(.trailing, Theme.Space.md)
+                .disabled(tmdbBusy || state.isRefreshingTMDbArtwork)
+                .opacity(tmdbBusy || state.isRefreshingTMDbArtwork ? 0.45 : 1)
+
                 Button("Remove") { removeTMDbKey() }
                     .buttonStyle(.plain)
                     .font(.system(size: Theme.TextSize.row, weight: .semibold))
                     .foregroundStyle(Theme.textSecondary)
                     .padding(.trailing, Theme.Space.md)
-                    .disabled(tmdbBusy)
-                    .opacity(tmdbBusy ? 0.45 : 1)
+                    .disabled(tmdbBusy || state.isRefreshingTMDbArtwork)
+                    .opacity(tmdbBusy || state.isRefreshingTMDbArtwork ? 0.45 : 1)
             }
             Button { saveTMDbKey() } label: {
                 HStack(spacing: Theme.Space.xsPlus) {
