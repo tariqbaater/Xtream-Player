@@ -2911,7 +2911,10 @@ final class AppState: ObservableObject {
 
     private func prepareCollections(trigger: String) async {
         defer {
-            if collectionTaskID == trigger { collectionTask = nil }
+            if collectionTaskID == trigger {
+                collectionTask = nil
+                collectionTaskID = nil
+            }
         }
         guard trigger == collectionRefreshTrigger, isBrowsingCollections else { return }
         guard let credential = tmdbCredential else { return }
@@ -3126,9 +3129,14 @@ final class AppState: ObservableObject {
 
     /// Resolves titles that have no cached TMDb match, then fills cast.
     /// Covers movies and series so actor search/drill-in works in both sections.
+    /// Cached matches and cast lists are reused; only new, changed or failed
+    /// titles are fetched again.
     private func prepareCast(trigger: String) async {
         defer {
-            if castTaskID == trigger { castTask = nil }
+            if castTaskID == trigger {
+                castTask = nil
+                castTaskID = nil
+            }
         }
         guard trigger == castRefreshTrigger, let credential = tmdbCredential else { return }
 
@@ -3142,8 +3150,9 @@ final class AppState: ObservableObject {
             return
         }
 
-        var done = 0
-        castBuild = CollectionBuildProgress(done: 0, total: total, found: castIndex.people.count)
+        // Show cached cast immediately. Only titles missing a fresh TMDb
+        // resolution or missing cast credits need network work.
+        rebuildCastIndex()
 
         struct PendingTitle {
             let key: String
@@ -3163,10 +3172,39 @@ final class AppState: ObservableObject {
             }
         }
 
+        struct MissingCredit: Hashable {
+            let media: TMDbMedia
+            let tmdbID: Int
+        }
+
+        func missingCredits(items: [CatalogItem], media: TMDbMedia) -> [MissingCredit] {
+            let allowed = Set(items.map(\.id))
+            let records = media == .movie ? Array(tmdbCache.movies.values) : Array(tmdbCache.series.values)
+            return records.compactMap { record in
+                guard record.account == account, allowed.contains(record.movieID),
+                      [.matched, .noCollection].contains(record.state),
+                      let tmdbID = record.tmdbID,
+                      tmdbCache.credits(for: tmdbID, media: media) == nil else { return nil }
+                return MissingCredit(media: media, tmdbID: tmdbID)
+            }
+        }
+
         if let running = collectionTask { await running.value }
         guard !Task.isCancelled, trigger == castRefreshTrigger else { return }
 
         let pending = pendingResolutions(items: movies, media: .movie) + pendingResolutions(items: series, media: .tv)
+        let alreadyResolved = total - pending.count
+        let initialMissing = Array(Set(missingCredits(items: movies, media: .movie) + missingCredits(items: series, media: .tv)))
+
+        guard !pending.isEmpty || !initialMissing.isEmpty else {
+            castBuild = nil
+            rebuildCastIndex()
+            return
+        }
+
+        var done = alreadyResolved
+        castBuild = CollectionBuildProgress(done: done, total: total, found: castIndex.people.count)
+
         if !pending.isEmpty {
             await withTaskGroup(of: (TMDbMedia, TMDbMovieResolution).self) { group in
                 let concurrency = 4
@@ -3233,23 +3271,6 @@ final class AppState: ObservableObject {
 
         guard !Task.isCancelled, trigger == castRefreshTrigger else { return }
 
-        struct MissingCredit: Hashable {
-            let media: TMDbMedia
-            let tmdbID: Int
-        }
-
-        func missingCredits(items: [CatalogItem], media: TMDbMedia) -> [MissingCredit] {
-            let allowed = Set(items.map(\.id))
-            let records = media == .movie ? Array(tmdbCache.movies.values) : Array(tmdbCache.series.values)
-            return records.compactMap { record in
-                guard record.account == account, allowed.contains(record.movieID),
-                      [.matched, .noCollection].contains(record.state),
-                      let tmdbID = record.tmdbID,
-                      tmdbCache.credits(for: tmdbID, media: media) == nil else { return nil }
-                return MissingCredit(media: media, tmdbID: tmdbID)
-            }
-        }
-
         let missing = Array(Set(missingCredits(items: movies, media: .movie) + missingCredits(items: series, media: .tv)))
             .sorted { lhs, rhs in
                 if lhs.media.rawValue != rhs.media.rawValue { return lhs.media.rawValue < rhs.media.rawValue }
@@ -3257,6 +3278,8 @@ final class AppState: ObservableObject {
             }
 
         if !missing.isEmpty {
+            // Resolutions are done; cast credits are the remaining work.
+            castBuild = CollectionBuildProgress(done: total, total: total, found: castIndex.people.count)
             await withTaskGroup(of: (TMDbMedia, Int, [TMDbCastMember]).self) { group in
                 let concurrency = 4
                 var iterator = missing.makeIterator()
@@ -3300,7 +3323,7 @@ final class AppState: ObservableObject {
 
         guard !Task.isCancelled, trigger == castRefreshTrigger else { return }
         rebuildCastIndex()
-        castBuild = CollectionBuildProgress(done: total, total: total, found: castIndex.people.count)
+        castBuild = nil
     }
 
     /// Turns cached movie matches into collections with at least two provider
