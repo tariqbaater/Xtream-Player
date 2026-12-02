@@ -2126,7 +2126,10 @@ final class AppState: ObservableObject {
             itemsCache.removeAll()
             visibleItemCountCache.removeValue(forKey: section)
             rebuildGenreRows()
-            if section == .movies { rebuildCastIndex() }
+            if section == .movies {
+                rebuildCastIndex()
+                rebuildCollections()
+            }
             if section == .movies || section == .series { scheduleTMDbArtworkRefreshIfNeeded() }
         } catch {
             guard generation == sessionGeneration else { return }
@@ -2213,7 +2216,10 @@ final class AppState: ObservableObject {
         itemsCache.removeAll()
         visibleItemCountCache.removeValue(forKey: section)
         rebuildGenreRows()
-        if section == .movies { rebuildCastIndex() }
+        if section == .movies {
+            rebuildCastIndex()
+            rebuildCollections()
+        }
         return snapshot.savedAt
     }
 
@@ -2941,6 +2947,21 @@ final class AppState: ObservableObject {
         var done = movies.count - pending.count
         var saveCount = 0
         collectionError = nil
+
+        // Show cached collections immediately. If every movie already has a
+        // fresh TMDb resolution and every matched collection detail is cached,
+        // skip the "Finding collections…" pass entirely.
+        rebuildCollections()
+        let pendingCollectionIDs = Set<Int>(tmdbCache.movies.values.compactMap { record in
+            guard record.account == account, record.state == .matched else { return nil }
+            return record.collectionID
+        })
+        let missingCollectionIDs = pendingCollectionIDs.filter { tmdbCache.collections[String($0)] == nil }
+        guard !pending.isEmpty || !missingCollectionIDs.isEmpty else {
+            collectionBuild = nil
+            return
+        }
+
         collectionBuild = CollectionBuildProgress(done: done, total: movies.count, found: collections.count)
 
         await withTaskGroup(of: TMDbMovieResolution.self) { group in
