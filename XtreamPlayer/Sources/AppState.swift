@@ -1548,6 +1548,8 @@ final class AppState: ObservableObject {
         categorySelection[section] = .category(id)
         itemsCache.removeAll()
         searchText = ""
+        detailTarget = nil
+        personTarget = nil
         resetLivePreview()
     }
 
@@ -1556,6 +1558,8 @@ final class AppState: ObservableObject {
         categorySelection[section] = .all
         itemsCache.removeAll()
         searchText = ""
+        detailTarget = nil
+        personTarget = nil
         resetLivePreview()
     }
 
@@ -1564,6 +1568,8 @@ final class AppState: ObservableObject {
         categorySelection.removeValue(forKey: section)
         itemsCache.removeAll()
         searchText = ""
+        detailTarget = nil
+        personTarget = nil
         resetLivePreview()
     }
 
@@ -1571,6 +1577,8 @@ final class AppState: ObservableObject {
         categorySelection[section] = .favorites
         itemsCache.removeAll()
         searchText = ""
+        detailTarget = nil
+        personTarget = nil
         resetLivePreview()
     }
 
@@ -1584,12 +1592,16 @@ final class AppState: ObservableObject {
         categorySelection[section] = .continueWatching
         itemsCache.removeAll()
         searchText = ""
+        detailTarget = nil
+        personTarget = nil
     }
 
     func showSuggested() {
         categorySelection[section] = .suggested
         itemsCache.removeAll()
         searchText = ""
+        detailTarget = nil
+        personTarget = nil
     }
 
     /// Remember the collection the user was on so returning from its detail
@@ -1616,6 +1628,8 @@ final class AppState: ObservableObject {
         categorySelection[.movies] = .collections
         itemsCache.removeAll()
         searchText = ""
+        detailTarget = nil
+        personTarget = nil
     }
 
     func openCollection(_ id: String) {
@@ -1624,6 +1638,8 @@ final class AppState: ObservableObject {
         categorySelection[.movies] = .collection(id)
         itemsCache.removeAll()
         searchText = ""
+        detailTarget = nil
+        personTarget = nil
     }
 
     /// Movies-only cast browser, built from the same TMDb cache as collections.
@@ -1649,6 +1665,8 @@ final class AppState: ObservableObject {
         categorySelection[section] = .genre(key)
         itemsCache.removeAll()
         searchText = ""
+        detailTarget = nil
+        personTarget = nil
         resetLivePreview()
     }
 
