@@ -114,12 +114,12 @@ struct ForYouHero: View {
     private func backdrop(for item: CatalogItem, details: HeroDetails) -> some View {
         ZStack {
             if let backdrop = details.backdrop {
-                RemoteImage(url: backdrop, contentMode: .fill, showsProgress: false, cacheScope: state.artworkCacheScope)
+                RemoteImage(url: backdrop, contentMode: .fill, alignment: .top, showsProgress: false, cacheScope: state.artworkCacheScope)
             } else if let poster = item.image {
                 // Panels without a landscape still deserve a full-bleed hero.
                 // A blurred cover fills the frame; a quiet copy on the right
                 // keeps the title recognisable without fighting the metadata.
-                RemoteImage(url: poster, contentMode: .fill, showsProgress: false, cacheScope: state.artworkCacheScope)
+                RemoteImage(url: poster, contentMode: .fill, alignment: .top, showsProgress: false, cacheScope: state.artworkCacheScope)
                     .blur(radius: 30)
                     .scaleEffect(1.14)
                 RemoteImage(url: poster, contentMode: .fit, showsProgress: false, cacheScope: state.artworkCacheScope)

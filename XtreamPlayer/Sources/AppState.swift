@@ -337,6 +337,8 @@ final class AppState: ObservableObject {
     /// Loaded from the Keychain. Non-nil is the single switch that exposes the
     /// Collections entry and starts the matching pass.
     @Published private(set) var tmdbCredential: TMDbCredential?
+    @Published private(set) var isRefreshingTMDbArtwork = false
+    @Published private(set) var tmdbArtworkStatus: String?
     /// Optional OpenSubtitles access. The API key and account token never
     /// leave the Keychain; only their presence is published to the UI.
     @Published private(set) var openSubtitlesCredential: OpenSubtitlesCredential?
@@ -2115,6 +2117,7 @@ final class AppState: ObservableObject {
             visibleItemCountCache.removeValue(forKey: section)
             rebuildGenreRows()
             if section == .movies { rebuildCastIndex() }
+            if section == .movies || section == .series { scheduleTMDbArtworkRefreshIfNeeded() }
         } catch {
             guard generation == sessionGeneration else { return }
             // A saved listing is still usable (playback goes straight to the
@@ -2484,6 +2487,7 @@ final class AppState: ObservableObject {
         collectionBuild = nil
         castTaskID = nil
         rebuildCollections()
+        scheduleTMDbArtworkRefreshIfNeeded()
     }
 
     @discardableResult
@@ -2491,6 +2495,8 @@ final class AppState: ObservableObject {
         tmdbSaveGeneration &+= 1
         guard KeychainStore.deleteTMDbCredential() else { return false }
         tmdbCredential = nil
+        tmdbArtworkStatus = nil
+        isRefreshingTMDbArtwork = false
         cancelCollectionWork()
         lastFocusedCollectionID = nil
         if case .collections = categorySelection[.movies] {
@@ -2502,6 +2508,157 @@ final class AppState: ObservableObject {
         detailTarget = nil
         personTarget = nil
         return true
+    }
+
+    var tmdbArtworkLastRefreshed: Date? { tmdbCache.artworkRefreshedAt }
+
+    func scheduleTMDbArtworkRefreshIfNeeded() {
+        guard hasTMDbKey, !isRefreshingTMDbArtwork else { return }
+        let staleAfter: TimeInterval = 7 * 24 * 60 * 60
+        let last = tmdbCache.artworkRefreshedAt
+        if let last, Date().timeIntervalSince(last) < staleAfter { return }
+        Task { await refreshTMDbArtwork(force: false) }
+    }
+
+    func refreshTMDbArtwork(force: Bool = false) async {
+        guard let credential = tmdbCredential, !isRefreshingTMDbArtwork else { return }
+        let account = catalogAccount
+        guard !account.isEmpty else { return }
+        isRefreshingTMDbArtwork = true
+        tmdbArtworkStatus = "Refreshing TMDb artwork…"
+        defer { isRefreshingTMDbArtwork = false }
+
+        let movieItems = catalog[.movies] ?? []
+        let seriesItems = catalog[.series] ?? []
+        let total = movieItems.count + seriesItems.count
+        guard total > 0 else {
+            tmdbArtworkStatus = "No movies or series loaded yet."
+            return
+        }
+        _ = total
+
+        let now = Date()
+        let staleAfter: TimeInterval = 7 * 24 * 60 * 60
+        var updated = 0
+        var resolved = 0
+        var failed = 0
+
+        struct Job {
+            let media: TMDbMedia
+            let item: CatalogItem
+            let key: String
+            let fingerprint: String
+            let record: TMDbMovieRecord?
+        }
+
+        func makeJobs(items: [CatalogItem], media: TMDbMedia) -> [Job] {
+            items.map { item in
+                let key = "\(account)|\(item.id)"
+                let fp = credential.fingerprint
+                let record = media == .movie ? tmdbCache.movies[key] : tmdbCache.series[key]
+                return Job(media: media, item: item, key: key, fingerprint: fp, record: record)
+            }
+        }
+
+        var jobs = makeJobs(items: movieItems, media: .movie) + makeJobs(items: seriesItems, media: .tv)
+        if !force {
+            jobs = jobs.filter { job in
+                guard let record = job.record, record.account == account else { return true }
+                guard [.matched, .noCollection].contains(record.state), record.tmdbID != nil else { return true }
+                guard let checked = record.artworkCheckedAt else { return true }
+                return now.timeIntervalSince(checked) > staleAfter || (record.posterPath == nil && record.backdropPath == nil)
+            }
+        }
+
+        guard !jobs.isEmpty else {
+            tmdbArtworkStatus = "Artwork is up to date."
+            tmdbCache.artworkRefreshedAt = now
+            TMDbCacheStore.save(tmdbCache)
+            return
+        }
+
+        await withTaskGroup(of: (Job, TMDbMovieRecord?).self) { group in
+            let concurrency = 4
+            var iterator = jobs.makeIterator()
+            var inFlight = 0
+
+            func submit(_ job: Job) {
+                group.addTask {
+                    let current = job.record
+                    let hasFreshResolved = current?.account == account
+                        && current?.fingerprint == job.fingerprint
+                        && (current.map { [.matched, .noCollection].contains($0.state) } ?? false)
+                        && current?.tmdbID != nil
+                        && !force
+                        && (current?.artworkCheckedAt.map { now.timeIntervalSince($0) <= staleAfter } ?? false)
+                        && (current?.posterPath != nil || current?.backdropPath != nil)
+                    if hasFreshResolved { return (job, nil) }
+
+                    let resolution: TMDbMovieResolution
+                    if let current, current.account == account, current.fingerprint == job.fingerprint,
+                       [.matched, .noCollection].contains(current.state), let tmdbID = current.tmdbID {
+                        do {
+                            if job.media == .movie {
+                                let details = try await TMDbService.movieDetails(id: tmdbID, credential: credential)
+                                resolution = TMDbMovieResolution(key: job.key, movieID: job.item.id, fingerprint: job.fingerprint, state: .noCollection, tmdbID: tmdbID, collectionID: details.collectionID, posterPath: details.posterPath, backdropPath: details.backdropPath)
+                            } else {
+                                let details = try await TMDbService.tvDetails(id: tmdbID, credential: credential)
+                                resolution = TMDbMovieResolution(key: job.key, movieID: job.item.id, fingerprint: job.fingerprint, state: .noCollection, tmdbID: tmdbID, collectionID: nil, posterPath: details.posterPath, backdropPath: details.backdropPath)
+                            }
+                        } catch {
+                            resolution = TMDbMovieResolution(key: job.key, movieID: job.item.id, fingerprint: job.fingerprint, state: .failed, tmdbID: current.tmdbID, collectionID: current.collectionID, posterPath: current.posterPath, backdropPath: current.backdropPath)
+                        }
+                    } else if job.media == .movie {
+                        resolution = await TMDbService.resolveMovie(item: job.item, key: job.key, fingerprint: job.fingerprint, credential: credential)
+                    } else {
+                        resolution = await TMDbService.resolveTV(item: job.item, key: job.key, fingerprint: job.fingerprint, credential: credential)
+                    }
+
+                    let previous = job.record
+                    let state = resolution.state
+                    let tmdbID = resolution.tmdbID ?? previous?.tmdbID
+                    let collectionID = job.media == .movie ? (resolution.collectionID ?? previous?.collectionID) : nil
+                    let posterPath = resolution.posterPath ?? previous?.posterPath
+                    let backdropPath = resolution.backdropPath ?? previous?.backdropPath
+                    let record = TMDbMovieRecord(
+                        account: account,
+                        movieID: job.item.id,
+                        fingerprint: job.fingerprint,
+                        state: state,
+                        tmdbID: tmdbID,
+                        collectionID: collectionID,
+                        checkedAt: Date(),
+                        posterPath: posterPath,
+                        backdropPath: backdropPath,
+                        artworkCheckedAt: Date()
+                    )
+                    return (job, record)
+                }
+                inFlight += 1
+            }
+
+            for _ in 0..<concurrency {
+                guard let job = iterator.next() else { break }
+                submit(job)
+            }
+
+            while inFlight > 0, let (job, record) = await group.next() {
+                inFlight -= 1
+                if let next = iterator.next() { submit(next) }
+                guard let record else { continue }
+                if job.media == .movie { tmdbCache.movies[job.key] = record } else { tmdbCache.series[job.key] = record }
+                if record.state == .failed { failed += 1 }
+                else if record.tmdbID != nil { resolved += 1 }
+                if record.posterPath != nil || record.backdropPath != nil { updated += 1 }
+                if (resolved + failed) % 20 == 0 { TMDbCacheStore.save(tmdbCache) }
+            }
+        }
+
+        tmdbCache.artworkRefreshedAt = Date()
+        TMDbCacheStore.save(tmdbCache)
+        await ArtworkLoader.shared.clear(scope: artworkCacheScope)
+        objectWillChange.send()
+        tmdbArtworkStatus = "Artwork refreshed: \(updated) titles with TMDb art, \(resolved) matched, \(failed) failed."
     }
 
     // MARK: OpenSubtitles subtitles
@@ -3013,6 +3170,10 @@ final class AppState: ObservableObject {
                         group.cancelAll()
                         break
                     }
+                    let previous = media == .movie ? tmdbCache.movies[resolution.key] : tmdbCache.series[resolution.key]
+                    let posterPath = resolution.posterPath ?? previous?.posterPath
+                    let backdropPath = resolution.backdropPath ?? previous?.backdropPath
+                    let artworkCheckedAt = (resolution.posterPath != nil || resolution.backdropPath != nil) ? Date() : previous?.artworkCheckedAt
                     let record = TMDbMovieRecord(
                         account: account,
                         movieID: resolution.movieID,
@@ -3020,7 +3181,10 @@ final class AppState: ObservableObject {
                         state: resolution.state,
                         tmdbID: resolution.tmdbID,
                         collectionID: resolution.collectionID,
-                        checkedAt: Date()
+                        checkedAt: Date(),
+                        posterPath: posterPath,
+                        backdropPath: backdropPath,
+                        artworkCheckedAt: artworkCheckedAt
                     )
                     if media == .movie {
                         tmdbCache.movies[resolution.key] = record
@@ -3378,18 +3542,36 @@ final class AppState: ObservableObject {
         heroMetadataTaskID = nil
     }
 
-    /// Listing fields first, then the cached detail answer. Returning a value
-    /// with nil fields is fine: the hero falls back to the poster and subtitle.
+    /// Listing fields first, then TMDb artwork (when available), then cached
+    /// provider detail metadata. Returning a value with nil fields is fine: the
+    /// hero falls back to the poster and subtitle.
     func heroDetails(for item: CatalogItem) -> HeroDetails {
         let cached = heroMetadata[Self.heroKey(item)]
+        let tmdb = tmdbArtwork(for: item)
         return HeroDetails(
             plot: item.heroPlot?.nonEmpty ?? cached?.plot?.nonEmpty,
             genres: item.heroGenres?.nonEmpty ?? cached?.genres?.nonEmpty,
-            backdrop: item.heroBackdrop ?? cached?.backdrop,
+            backdrop: tmdb.backdrop ?? item.heroBackdrop ?? cached?.backdrop,
             runtime: cached?.runtime?.nonEmpty,
             year: cached?.year ?? item.year,
             rating: cached?.rating ?? item.rating
         )
+    }
+
+    private func tmdbArtwork(for item: CatalogItem) -> (backdrop: URL?, poster: URL?) {
+        let key = "\(catalogAccount)|\(item.id)"
+        let record: TMDbMovieRecord?
+        switch item.kind {
+        case .movie: record = tmdbCache.movies[key]
+        case .series: record = tmdbCache.series[key]
+        case .live: record = nil
+        }
+        guard let record, record.account == catalogAccount else { return (nil, nil) }
+        // Prefer a wide TMDb backdrop for heroes; keep poster as secondary option.
+        let backdrop = TMDbService.imageURL(path: record.backdropPath, size: "w1280")
+            ?? TMDbService.imageURL(path: record.posterPath, size: "w780")
+        let poster = TMDbService.imageURL(path: record.posterPath, size: "w500")
+        return (backdrop, poster)
     }
 
     func requestHeroMetadata(for picks: [CatalogItem]) {

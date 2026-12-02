@@ -91,6 +91,8 @@ struct TMDbMovieDetails: Decodable, Sendable {
     let title: String
     let originalTitle: String?
     let releaseDate: String?
+    let posterPath: String?
+    let backdropPath: String?
     let collectionID: Int?
     let collectionName: String?
 
@@ -98,6 +100,8 @@ struct TMDbMovieDetails: Decodable, Sendable {
         case id, title
         case originalTitle = "original_title"
         case releaseDate = "release_date"
+        case posterPath = "poster_path"
+        case backdropPath = "backdrop_path"
         case collectionID = "belongs_to_collection"
     }
 
@@ -107,6 +111,8 @@ struct TMDbMovieDetails: Decodable, Sendable {
         title = (try? c.decode(String.self, forKey: .title)) ?? ""
         originalTitle = try? c.decode(String.self, forKey: .originalTitle)
         releaseDate = try? c.decode(String.self, forKey: .releaseDate)
+        posterPath = try? c.decode(String.self, forKey: .posterPath)
+        backdropPath = try? c.decode(String.self, forKey: .backdropPath)
         let collection = try? c.decode(TMDbCollectionStub.self, forKey: .collectionID)
         collectionID = collection?.id
         collectionName = collection?.name
@@ -226,11 +232,15 @@ struct TMDbTVDetails: Decodable, Sendable {
     let name: String
     let originalName: String?
     let firstAirDate: String?
+    let posterPath: String?
+    let backdropPath: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name
         case originalName = "original_name"
         case firstAirDate = "first_air_date"
+        case posterPath = "poster_path"
+        case backdropPath = "backdrop_path"
     }
 
     init(from decoder: Decoder) throws {
@@ -239,6 +249,8 @@ struct TMDbTVDetails: Decodable, Sendable {
         name = (try? c.decode(String.self, forKey: .name)) ?? ""
         originalName = try? c.decode(String.self, forKey: .originalName)
         firstAirDate = try? c.decode(String.self, forKey: .firstAirDate)
+        posterPath = try? c.decode(String.self, forKey: .posterPath)
+        backdropPath = try? c.decode(String.self, forKey: .backdropPath)
     }
 }
 
@@ -589,7 +601,9 @@ enum TMDbService {
     ) async -> TMDbMovieResolution {
         func result(
             _ state: TMDbMovieResolution.State,
-            tmdbID: Int? = nil
+            tmdbID: Int? = nil,
+            posterPath: String? = nil,
+            backdropPath: String? = nil
         ) -> TMDbMovieResolution {
             TMDbMovieResolution(
                 key: key,
@@ -597,7 +611,9 @@ enum TMDbService {
                 fingerprint: fingerprint,
                 state: state,
                 tmdbID: tmdbID,
-                collectionID: nil
+                collectionID: nil,
+                posterPath: posterPath,
+                backdropPath: backdropPath
             )
         }
 
@@ -607,7 +623,7 @@ enum TMDbService {
                 do {
                     let details = try await tvDetails(id: providerID, credential: credential)
                     if TMDbText.isPlausibleTVMatch(details, for: item) {
-                        return result(.noCollection, tmdbID: providerID)
+                        return result(.noCollection, tmdbID: providerID, posterPath: details.posterPath, backdropPath: details.backdropPath)
                     }
                 } catch {
                     // Fall through to exact search.
@@ -617,7 +633,7 @@ enum TMDbService {
             else { return result(.unmatched) }
             let details = try await tvDetails(id: tmdbID, credential: credential)
             guard TMDbText.isPlausibleTVMatch(details, for: item) else { return result(.unmatched) }
-            return result(.noCollection, tmdbID: tmdbID)
+            return result(.noCollection, tmdbID: tmdbID, posterPath: details.posterPath, backdropPath: details.backdropPath)
         } catch {
             return result(.failed)
         }
@@ -682,7 +698,9 @@ enum TMDbService {
         func result(
             _ state: TMDbMovieResolution.State,
             tmdbID: Int? = nil,
-            collectionID: Int? = nil
+            collectionID: Int? = nil,
+            posterPath: String? = nil,
+            backdropPath: String? = nil
         ) -> TMDbMovieResolution {
             TMDbMovieResolution(
                 key: key,
@@ -690,15 +708,17 @@ enum TMDbService {
                 fingerprint: fingerprint,
                 state: state,
                 tmdbID: tmdbID,
-                collectionID: collectionID
+                collectionID: collectionID,
+                posterPath: posterPath,
+                backdropPath: backdropPath
             )
         }
 
         func resolution(for details: TMDbMovieDetails, id: Int) -> TMDbMovieResolution {
             if let collectionID = details.collectionID {
-                return result(.matched, tmdbID: id, collectionID: collectionID)
+                return result(.matched, tmdbID: id, collectionID: collectionID, posterPath: details.posterPath, backdropPath: details.backdropPath)
             }
-            return result(.noCollection, tmdbID: id)
+            return result(.noCollection, tmdbID: id, posterPath: details.posterPath, backdropPath: details.backdropPath)
         }
 
         let providerID = item.tmdbID.flatMap(Int.init).flatMap { $0 > 0 ? $0 : nil }
@@ -743,6 +763,8 @@ struct TMDbMovieResolution: Sendable {
     let state: State
     let tmdbID: Int?
     let collectionID: Int?
+    let posterPath: String?
+    let backdropPath: String?
 }
 
 struct TMDbMovieRecord: Codable, Hashable, Sendable {
@@ -753,6 +775,9 @@ struct TMDbMovieRecord: Codable, Hashable, Sendable {
     let tmdbID: Int?
     let collectionID: Int?
     let checkedAt: Date
+    var posterPath: String? = nil
+    var backdropPath: String? = nil
+    var artworkCheckedAt: Date? = nil
 
     func needsRefresh(currentFingerprint: String, now: Date = Date()) -> Bool {
         if fingerprint != currentFingerprint { return true }
@@ -782,19 +807,22 @@ struct TMDbCache: Codable, Sendable {
     var credits: [String: TMDbCreditsRecord]
     /// Series resolution records, keyed like movie records.
     var series: [String: TMDbMovieRecord]
+    var artworkRefreshedAt: Date? = nil
 
     init(
-        version: Int = 3,
+        version: Int = 4,
         movies: [String: TMDbMovieRecord] = [:],
         collections: [String: TMDbCollectionRecord] = [:],
         credits: [String: TMDbCreditsRecord] = [:],
-        series: [String: TMDbMovieRecord] = [:]
+        series: [String: TMDbMovieRecord] = [:],
+        artworkRefreshedAt: Date? = nil
     ) {
         self.version = version
         self.movies = movies
         self.collections = collections
         self.credits = credits
         self.series = series
+        self.artworkRefreshedAt = artworkRefreshedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -804,6 +832,7 @@ struct TMDbCache: Codable, Sendable {
         collections = (try? c.decode([String: TMDbCollectionRecord].self, forKey: .collections)) ?? [:]
         credits = (try? c.decode([String: TMDbCreditsRecord].self, forKey: .credits)) ?? [:]
         series = (try? c.decode([String: TMDbMovieRecord].self, forKey: .series)) ?? [:]
+        artworkRefreshedAt = try? c.decode(Date.self, forKey: .artworkRefreshedAt)
     }
 
     func credits(for tmdbID: Int, media: TMDbMedia) -> TMDbCreditsRecord? {
@@ -853,6 +882,7 @@ enum TMDbCacheStore {
     static func remove(account: String) -> Bool {
         var cache = load()
         cache.movies = cache.movies.filter { $0.value.account != account }
+        cache.series = cache.series.filter { $0.value.account != account }
         return save(cache)
     }
 }

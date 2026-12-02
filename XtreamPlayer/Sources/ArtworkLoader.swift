@@ -325,6 +325,7 @@ actor ArtworkLoader {
 struct RemoteImage: View {
     let url: URL?
     var contentMode: ContentMode = .fill
+    var alignment: Alignment = .center
     var showsProgress = true
     var cacheScope: String? = nil
 
@@ -343,6 +344,7 @@ struct RemoteImage: View {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
             } else {
                 placeholder
             }
