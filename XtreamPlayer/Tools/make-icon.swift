@@ -1,7 +1,7 @@
 import AppKit
 
-// Draws the app icon: the dark squircle from the app, with the accent-gradient
-// play mark from the sign-in screen. Run from build.sh:
+// Draws the app icon: the dark squircle from the app, with Apple's action-blue
+// accent gradient on the play mark. Run from build.sh:
 //
 //   swift Tools/make-icon.swift Assets/AppIcon.png
 //
@@ -47,12 +47,12 @@ let backdrop = NSGradient(colors: [
 backdrop.draw(in: shape, angle: -90)
 ctx.restoreGState()
 
-// Warm glow behind the mark.
+// Cool glow behind the mark, matching the app's action-blue accent.
 ctx.saveGState()
 shape.addClip()
 let glow = NSGradient(colors: [
-    NSColor(srgbRed: 0.95, green: 0.28, blue: 0.24, alpha: 0.24),
-    NSColor(srgbRed: 0.95, green: 0.28, blue: 0.24, alpha: 0.0),
+    NSColor(srgbRed: 0.10, green: 0.51, blue: 0.95, alpha: 0.30),
+    NSColor(srgbRed: 0.10, green: 0.51, blue: 0.95, alpha: 0.0),
 ])!
 glow.draw(in: NSBezierPath(ovalIn: NSRect(x: 202, y: 172, width: 620, height: 620)),
           relativeCenterPosition: .zero)
@@ -65,7 +65,7 @@ NSColor.white.withAlphaComponent(0.075).setStroke()
 rim.lineWidth = 6
 rim.stroke()
 
-// Play mark: a rounded triangle, filled with the app's accent gradient.
+// Play mark: a rounded triangle, filled with the app's blue accent gradient.
 let a = CGPoint(x: 352, y: 296)
 let b = CGPoint(x: 352, y: 728)
 let c = CGPoint(x: 704, y: 512)
@@ -78,12 +78,12 @@ ctx.addArc(tangent1End: c, tangent2End: a, radius: 46)
 ctx.addArc(tangent1End: a, tangent2End: b, radius: 46)
 ctx.closePath()
 
-// Drop shadow under the mark.
+// Blue halo under the mark so it reads as light rather than a warm glow.
 ctx.saveGState()
 ctx.setShadow(offset: CGSize(width: 0, height: -14),
               blur: 34,
-              color: NSColor(srgbRed: 0.9, green: 0.2, blue: 0.1, alpha: 0.55).cgColor)
-ctx.setFillColor(NSColor(srgbRed: 1, green: 0.43, blue: 0.32, alpha: 1).cgColor)
+              color: NSColor(srgbRed: 0.00, green: 0.40, blue: 0.80, alpha: 0.60).cgColor)
+ctx.setFillColor(NSColor(srgbRed: 0.00, green: 0.40, blue: 0.80, alpha: 1).cgColor)
 ctx.fillPath()
 ctx.restoreGState()
 
@@ -98,8 +98,8 @@ ctx.clip()
 let accent = CGGradient(
     colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
     colors: [
-        NSColor(srgbRed: 1.00, green: 0.32, blue: 0.25, alpha: 1).cgColor,
-        NSColor(srgbRed: 1.00, green: 0.62, blue: 0.31, alpha: 1).cgColor,
+        NSColor(srgbRed: 0.00, green: 0.40, blue: 0.80, alpha: 1).cgColor,
+        NSColor(srgbRed: 0.10, green: 0.51, blue: 0.95, alpha: 1).cgColor,
     ] as CFArray,
     locations: [0, 1]
 )!
