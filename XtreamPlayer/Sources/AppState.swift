@@ -719,9 +719,10 @@ final class AppState: ObservableObject {
     /// Genre rows ask for filtered slices repeatedly; parsing every poster on
     /// each body pass would be wasteful on a 20k-title catalog.
     private var genreItemsCache: [String: [CatalogItem]] = [:]
-    /// "For You" samples randomly. Keep the sample stable until the catalog,
-    /// favorites, finished history or hidden folders actually change.
+    /// "For You" picks stay stable within an app session, but rotate on the
+    /// next launch so the shelf does not feel stuck on the same titles.
     private var suggestionsCache: [Section: (signature: String, items: [CatalogItem])] = [:]
+    private let suggestionsSessionSeed = UInt64.random(in: 0 ... .max)
     /// Item totals after hidden categories are removed, rebuilt when either the
     /// catalog or the hidden set changes.
     private var visibleItemCountCache: [Section: Int] = [:]
@@ -1767,7 +1768,7 @@ final class AppState: ObservableObject {
 
     /// Genre-based picks from the whole visible library. Favorites and finished
     /// titles teach us which genres the user likes. Picks stay relevant, but are
-    /// diversified and rotated daily so the shelf does not become a static top-N.
+    /// diversified and rotated per app launch so the shelf does not feel stuck.
     func suggestions(for section: Section) -> [CatalogItem] {
         let library = LibraryStore.shared
         let all = catalog[section] ?? []
@@ -1784,11 +1785,10 @@ final class AppState: ObservableObject {
         let visible = all.filter { isItemVisible($0, in: section) }
 
         let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let dayBucket = Int(Date().timeIntervalSince1970 / 86_400)
 
         func stableJitter(_ id: String) -> Double {
-            var hash: UInt64 = 1469598103934665603
-            for byte in "\(dayBucket)|\(id)".utf8 {
+            var hash: UInt64 = 1469598103934665603 ^ suggestionsSessionSeed
+            for byte in id.utf8 {
                 hash ^= UInt64(byte)
                 hash &*= 1099511628211
             }
@@ -1904,8 +1904,7 @@ final class AppState: ObservableObject {
         let favorites = library.favorites(for: section).map(\.id).joined(separator: ",")
         let watched = library.watched(for: section).map(\.id).joined(separator: ",")
         let genreStamp = section == .movies ? "\(movieGenres.count)" : "0"
-        let dayBucket = Int(Date().timeIntervalSince1970 / 86_400)
-        return "\(stamp)|\(sortOrder(for: section).rawValue)|\(hidden)|\(genreStamp)|\(favorites)|\(watched)|\(dayBucket)"
+        return "\(stamp)|\(sortOrder(for: section).rawValue)|\(hidden)|\(genreStamp)|\(favorites)|\(watched)|\(suggestionsSessionSeed)"
     }
 
     /// Provider folder for a catalog title, used when a favorite is toggled from
