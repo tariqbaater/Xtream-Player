@@ -1766,8 +1766,8 @@ final class AppState: ObservableObject {
     }
 
     /// Genre-based picks from the whole visible library. Favorites and finished
-    /// titles teach us which genres the user likes; the actual suggestions are
-    /// sampled from every visible title, then ordered by the section's sort.
+    /// titles teach us which genres the user likes. Picks stay relevant, but are
+    /// diversified and rotated daily so the shelf does not become a static top-N.
     func suggestions(for section: Section) -> [CatalogItem] {
         let library = LibraryStore.shared
         let all = catalog[section] ?? []
@@ -1783,51 +1783,118 @@ final class AppState: ObservableObject {
         let excludedIDs = Set(favorites.map(\.itemID) + watched.map(\.itemID))
         let visible = all.filter { isItemVisible($0, in: section) }
 
-        // `all.first(where:)` per favorite made this O(favorites × catalog) —
-        // thousands of linear scans over a 20k-item array on every signature
-        // change. Build the lookup once instead.
         let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let dayBucket = Int(Date().timeIntervalSince1970 / 86_400)
 
-        // Favorites are a stronger signal than something merely finished.
+        func stableJitter(_ id: String) -> Double {
+            var hash: UInt64 = 1469598103934665603
+            for byte in "\(dayBucket)|\(id)".utf8 {
+                hash ^= UInt64(byte)
+                hash &*= 1099511628211
+            }
+            return Double(hash % 10_000) / 10_000.0
+        }
+
         var taste: [String: Int] = [:]
         for favorite in favorites {
             let item = byID[favorite.itemID] ?? favorite.catalogItem
-            for key in genres(for: item, in: section) { taste[key, default: 0] += 2 }
+            for key in genres(for: item, in: section) { taste[key, default: 0] += 3 }
         }
-        for entry in watched {
+        for entry in watched.suffix(80) {
             let item = byID[entry.itemID] ?? entry.catalogItem
             for key in genres(for: item, in: section) { taste[key, default: 0] += 1 }
+        }
+        let maxTaste = max(taste.values.max() ?? 1, 1)
+
+        struct ScoredPick {
+            let item: CatalogItem
+            let score: Double
+            let primaryGenre: String
         }
 
         var picks: [CatalogItem] = []
         if taste.isEmpty {
-            // Some panels ship no usable genres. Starred folders are still a
-            // better hint than picking blindly, but sample them at random too.
             let categories = library.favoriteCategories(for: section)
                 .filter { isCategoryVisible($0, in: section) }
             let pool = visible.filter { item in
-                guard let category = item.categoryID, categories.contains(category) else { return false }
-                return !excludedIDs.contains(item.id)
+                guard !excludedIDs.contains(item.id) else { return false }
+                guard let category = item.categoryID else { return false }
+                return categories.contains(category)
             }
-            picks = Array(pool.shuffled().prefix(60))
-        } else {
-            let scored = visible.compactMap { item -> (item: CatalogItem, score: Int)? in
-                guard !excludedIDs.contains(item.id) else { return nil }
-                let score = genres(for: item, in: section).reduce(0) { $0 + (taste[$1] ?? 0) }
-                return score > 0 ? (item, score) : nil
-            }
-            // Keep the strongest matches, then randomise inside that pool so
-            // the shelf changes without drifting away from the user's taste.
-            let ranked = scored.sorted { lhs, rhs in
+            let ranked = pool.map { item in
+                ScoredPick(
+                    item: item,
+                    score: (item.rating ?? 0) * 0.08 + stableJitter(item.id),
+                    primaryGenre: item.categoryID ?? "other"
+                )
+            }.sorted { lhs, rhs in
                 if lhs.score != rhs.score { return lhs.score > rhs.score }
                 return lhs.item.id < rhs.item.id
             }
-            let shortlist = Array(ranked.prefix(max(60, ranked.count / 4)))
-            picks = shortlist.shuffled().prefix(60).map(\.item)
+            picks = diversifiedSuggestions(from: ranked.map { ($0.item, $0.score, $0.primaryGenre) }, limit: 60)
+        } else {
+            let ranked = visible.compactMap { item -> ScoredPick? in
+                guard !excludedIDs.contains(item.id) else { return nil }
+                let itemGenres = genres(for: item, in: section)
+                let genreScore = itemGenres.reduce(0) { $0 + (taste[$1] ?? 0) }
+                guard genreScore > 0 else { return nil }
+
+                let primaryGenre = itemGenres.max { (taste[$0] ?? 0) < (taste[$1] ?? 0) } ?? itemGenres[0]
+                let normalizedGenre = Double(genreScore) / Double(maxTaste * max(itemGenres.count, 1))
+                let rating = min(max((item.rating ?? 0) / 10.0, 0), 1)
+                let recency: Double
+                if let added = item.addedAt {
+                    let ageDays = max(0, Date().timeIntervalSince1970 - added) / 86_400
+                    recency = max(0, 1 - (ageDays / 365))
+                } else {
+                    recency = 0
+                }
+                let yearBonus = item.year.map { max(0, min(1, Double($0 - 1990) / 35.0)) } ?? 0
+                let score = normalizedGenre * 10
+                    + rating * 1.25
+                    + recency * 0.75
+                    + yearBonus * 0.25
+                    + stableJitter(item.id) * 1.4
+
+                return ScoredPick(item: item, score: score, primaryGenre: primaryGenre)
+            }.sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.item.id < rhs.item.id
+            }
+
+            let shortlist = Array(ranked.prefix(min(180, max(60, ranked.count / 3))))
+            picks = diversifiedSuggestions(from: shortlist.map { ($0.item, $0.score, $0.primaryGenre) }, limit: 60)
         }
 
-        let result = sorted(picks, for: section)
-        suggestionsCache[section] = (signature, result)
+        suggestionsCache[section] = (signature, picks)
+        return picks
+    }
+
+    private func diversifiedSuggestions(from ranked: [(item: CatalogItem, score: Double, primaryGenre: String)], limit: Int) -> [CatalogItem] {
+        var remaining = ranked.map { (item: $0.item, score: $0.score, primaryGenre: $0.primaryGenre) }
+        var result: [CatalogItem] = []
+        var genreCounts: [String: Int] = [:]
+        let genreCap = 12
+
+        while result.count < limit && !remaining.isEmpty {
+            var bestIndex: Int?
+            var bestScore = -Double.infinity
+            for index in remaining.indices {
+                let candidate = remaining[index]
+                let repeats = genreCounts[candidate.primaryGenre, default: 0]
+                let penalty = Double(repeats) * 1.35 + (repeats >= genreCap ? 100 : 0)
+                let adjusted = candidate.score - penalty
+                if adjusted > bestScore {
+                    bestScore = adjusted
+                    bestIndex = index
+                }
+            }
+            guard let chosen = bestIndex else { break }
+            let pick = remaining.remove(at: chosen)
+            result.append(pick.item)
+            genreCounts[pick.primaryGenre, default: 0] += 1
+        }
+
         return result
     }
 
@@ -1837,7 +1904,8 @@ final class AppState: ObservableObject {
         let favorites = library.favorites(for: section).map(\.id).joined(separator: ",")
         let watched = library.watched(for: section).map(\.id).joined(separator: ",")
         let genreStamp = section == .movies ? "\(movieGenres.count)" : "0"
-        return "\(stamp)|\(sortOrder(for: section).rawValue)|\(hidden)|\(genreStamp)|\(favorites)|\(watched)"
+        let dayBucket = Int(Date().timeIntervalSince1970 / 86_400)
+        return "\(stamp)|\(sortOrder(for: section).rawValue)|\(hidden)|\(genreStamp)|\(favorites)|\(watched)|\(dayBucket)"
     }
 
     /// Provider folder for a catalog title, used when a favorite is toggled from
