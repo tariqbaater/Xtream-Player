@@ -38,11 +38,6 @@ struct LiveBrowserView: View {
         hostVisible && (autoplay || manualPreview) && preview != nil && state.playerItem == nil
     }
 
-    private var previewPosition: (index: Int, count: Int)? {
-        guard let id = preview?.id, let index = channels.firstIndex(where: { $0.id == id }) else { return nil }
-        return (index + 1, channels.count)
-    }
-
     var body: some View {
         GeometryReader { proxy in
             if channels.isEmpty {
@@ -69,6 +64,8 @@ struct LiveBrowserView: View {
                         channelList
                             .frame(maxHeight: 240)
                             .transition(.opacity)
+                    } else {
+                        collapsedChannelsBar
                     }
                 }
             }
@@ -172,52 +169,6 @@ struct LiveBrowserView: View {
                         manualPreview = true
                     }
                 }
-
-            Theme.Cinematic.Scrim.preview.gradient
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-
-            VStack {
-                HStack(spacing: Theme.Space.md) {
-                    HStack(spacing: Theme.Space.xs) {
-                        Circle().fill(Theme.live).frame(width: 5, height: 5)
-                        Text("LIVE")
-                            .font(.system(size: Theme.TextSize.microPlus, weight: .heavy))
-                            .tracking(0.6)
-                            .foregroundStyle(Theme.Cinematic.textOnArtwork)
-                    }
-                    .padding(.horizontal, Theme.Space.smPlus)
-                    .padding(.vertical, Theme.Space.tinyPlus)
-                    .themeGlass(.control, shape: Capsule())
-
-                    if let position = previewPosition {
-                        Text("\(position.index) / \(position.count)")
-                            .font(.system(size: Theme.TextSize.caption, design: .monospaced))
-                            .foregroundStyle(Theme.Cinematic.textOnArtwork.opacity(0.75))
-                    }
-
-                    Spacer()
-
-                    previewToolButton("list.bullet",
-                                      help: listCollapsed ? "Show channels" : "Hide channels",
-                                      active: !listCollapsed) {
-                        withAnimation(.easeInOut(duration: 0.2)) { listCollapsed.toggle() }
-                    }
-
-                    previewToolButton(muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                                      help: muted ? "Unmute preview" : "Mute preview") {
-                        muted.toggle()
-                    }
-
-                    previewToolButton("arrow.up.left.and.arrow.down.right",
-                                      help: "Watch full screen") {
-                        watch()
-                    }
-                }
-
-                Spacer()
-            }
-            .padding(Theme.Space.xl)
         }
         .aspectRatio(16.0 / 9.0, contentMode: .fit)
         .overlay(
@@ -320,23 +271,6 @@ struct LiveBrowserView: View {
         return preview.title
     }
 
-    private func previewToolButton(_ symbol: String, help: String,
-                                   active: Bool = false,
-                                   action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
-                .foregroundStyle(active ? Theme.accentSoft : .white.opacity(0.9))
-                .frame(width: 26, height: 24)
-                .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
-        .focusEffectDisabled(true)
-    }
-
     // MARK: Guide
 
     /// Rolling three-hour window anchored to the current half-hour, so the
@@ -412,6 +346,12 @@ struct LiveBrowserView: View {
 
                 Spacer(minLength: 2)
 
+                if listCollapsed {
+                    guideToolButton("list.bullet", help: "Show channels") {
+                        withAnimation(.easeInOut(duration: 0.2)) { listCollapsed = false }
+                    }
+                }
+
                 guideToolButton("arrow.clockwise", help: "Refresh the guide") {
                     Task { await state.reloadEPG() }
                 }
@@ -480,7 +420,7 @@ struct LiveBrowserView: View {
     private var guideStatusMessage: String? {
         if state.epgLoading && state.epgGuide == nil { return "Loading the guide…" }
         if let error = state.epgError { return error }
-        guard let guide = state.epgGuide else {
+        guard state.epgGuide != nil else {
             return "No guide loaded. Add an XMLTV feed in Sources → EPG."
         }
         guard let preview else { return nil }
@@ -534,6 +474,29 @@ struct LiveBrowserView: View {
     }
 
     // MARK: Channel list
+
+    /// Narrow layouts have no guide header, so a collapsed list needs its own
+    /// way back. It sits outside the video so the preview stays clean.
+    private var collapsedChannelsBar: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { listCollapsed = false }
+        } label: {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: "list.bullet")
+                    .font(.system(size: Theme.TextSize.captionPlus, weight: .semibold))
+                Text("Show channels")
+                    .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
+                Spacer()
+            }
+            .foregroundStyle(Theme.textSecondary)
+            .padding(.horizontal, Theme.Space.xxl)
+            .padding(.vertical, Theme.Space.md)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Show channels")
+        .accessibilityLabel("Show channels")
+    }
 
     private var channelList: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -681,29 +644,6 @@ private struct GuideSegment: Identifiable {
     let start: Date
     let end: Date
     let program: EPGProgram?
-}
-
-private struct ProgramProgressBar: View {
-    let program: EPGProgram
-    let now: Date
-
-    private var progress: Double {
-        guard program.duration > 0 else { return 0 }
-        return min(1, max(0, now.timeIntervalSince(program.start) / program.duration))
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.overlayStrong)
-                Capsule().fill(Theme.accentGradient)
-                    .frame(width: max(2, geo.size.width * progress))
-            }
-        }
-        .frame(height: 3)
-        .accessibilityLabel("Programme progress")
-        .accessibilityValue("\(Int(progress * 100)) percent")
-    }
 }
 
 // MARK: - Guide row
@@ -1002,6 +942,18 @@ struct LiveChannelRow: View {
     @EnvironmentObject private var library: LibraryStore
     @State private var hover = false
 
+    /// The programme on air now, so a row says what the channel is showing
+    /// without opening the preview or the guide.
+    private var currentProgram: EPGProgram? {
+        let now = Date()
+        guard let guide = state.epgGuide,
+              let epgChannel = state.epgChannel(for: channel) else { return nil }
+        return guide.programs(channelID: epgChannel.id,
+                              from: now.addingTimeInterval(-12 * 60 * 60),
+                              to: now.addingTimeInterval(1))
+            .first { $0.isLive(at: now) }
+    }
+
     var body: some View {
         HStack(spacing: Theme.Space.mdPlus) {
             RemoteImage(url: channel.image, contentMode: .fit, cacheScope: state.artworkCacheScope)
@@ -1015,7 +967,12 @@ struct LiveChannelRow: View {
                     .font(.system(size: Theme.TextSize.row, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
                     .lineLimit(1)
-                if selected {
+                if let program = currentProgram {
+                    Text("\(program.title) · \(EPGFormat.clock.string(from: program.start))")
+                        .font(.system(size: Theme.TextSize.caption))
+                        .foregroundStyle(selected ? Theme.accentSoft : Theme.textTertiary)
+                        .lineLimit(1)
+                } else if selected {
                     Text(selectedLabel)
                         .font(.system(size: Theme.TextSize.caption))
                         .foregroundStyle(Theme.accentSoft)

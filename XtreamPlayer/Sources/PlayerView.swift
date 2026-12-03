@@ -74,6 +74,9 @@ struct PlayerView: View {
     /// on VLCKit — required for the 4K HEVC live tier.
     @State private var showAirPlay = false
     @State private var resumeAfterCast = false
+    /// Drives the programme strip above the transport bar for live channels.
+    @State private var epgNow = Date()
+    @State private var epgClock = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     init(item: PlayerItem, onClose: @escaping () -> Void) {
         self.item = item
@@ -157,6 +160,7 @@ struct PlayerView: View {
                 collectionItems = state.collectionQueue(for: collectionID)
             }
             if item.kind == .movie { Task { await loadMovieInfo() } }
+            if isLiveItem { Task { await state.loadEPGIfNeeded() } }
             startChromeTracking()
         }
         .onDisappear {
@@ -178,6 +182,7 @@ struct PlayerView: View {
         .onChange(of: showChannels) { _, open in
             if !open { channelSearch = "" }
         }
+        .onReceive(epgClock) { epgNow = $0 }
         .onExitCommand(perform: onClose)
         .sheet(isPresented: $showAirPlay, onDismiss: {
             if resumeAfterCast { model.resume() }
@@ -601,6 +606,78 @@ struct PlayerView: View {
         library.isFavorite(kind: item.kind, itemID: item.itemID)
     }
 
+    // MARK: Live EPG
+
+    /// Programmes for the channel in the player, in start order. `EPGGuide`
+    /// already limits the window to the current programme plus the next hours.
+    private var liveSchedule: [EPGProgram] {
+        guard isLiveItem, let guide = state.epgGuide else { return [] }
+        return guide.programs(epgID: nil, title: item.title, now: epgNow)
+            .sorted { $0.start < $1.start }
+    }
+
+    private var liveNowProgram: EPGProgram? {
+        liveSchedule.first { $0.isLive(at: epgNow) }
+    }
+
+    private var liveNextProgram: EPGProgram? {
+        liveSchedule.first { $0.start > epgNow && $0.id != liveNowProgram?.id }
+    }
+
+    /// What is on now and what follows, drawn straight over the video just
+    /// above the transport bar. No panel or card: the strip stays transparent
+    /// so the channel keeps the screen.
+    @ViewBuilder
+    private var liveEPGStrip: some View {
+        if let program = liveNowProgram {
+            HStack(spacing: Theme.Space.smPlus) {
+                Text("ON NOW")
+                    .font(.system(size: Theme.TextSize.microPlus, weight: .heavy))
+                    .tracking(0.6)
+                    .foregroundStyle(Theme.accentSoft)
+
+                Text(program.title)
+                    .font(.system(size: Theme.TextSize.metaPlus, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(1)
+
+                Text(EPGFormat.timeRange(program))
+                    .font(.system(size: Theme.TextSize.caption, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .lineLimit(1)
+
+                ProgramProgressBar(program: program, now: epgNow)
+                    .frame(width: 72)
+
+                Text(EPGFormat.remaining(program, at: epgNow))
+                    .font(.system(size: Theme.TextSize.caption))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .lineLimit(1)
+
+                Spacer(minLength: Theme.Space.lg)
+
+                if let next = liveNextProgram {
+                    Text("NEXT")
+                        .font(.system(size: Theme.TextSize.microPlus, weight: .heavy))
+                        .tracking(0.6)
+                        .foregroundStyle(.white.opacity(0.4))
+
+                    Text(next.title)
+                        .font(.system(size: Theme.TextSize.captionPlus, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .lineLimit(1)
+
+                    Text(EPGFormat.clock.string(from: next.start))
+                        .font(.system(size: Theme.TextSize.caption, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.4))
+                        .lineLimit(1)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("On now: \(program.title), \(EPGFormat.timeRange(program))")
+        }
+    }
+
     // MARK: VLC transport
 
     /// libVLC has no built-in control bar, so the VLC engine gets its own.
@@ -608,6 +685,10 @@ struct PlayerView: View {
     /// native equivalents when it draws into a plain NSView.
     private var transportBar: some View {
         VStack(spacing: Theme.Space.sm) {
+            if isLiveItem {
+                liveEPGStrip
+            }
+
             if model.duration > 1, !isLiveItem {
                 GeometryReader { geo in
                     Slider(
