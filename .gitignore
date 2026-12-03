@@ -19,3 +19,6 @@ XtreamPlayer/Vendor/
 
 # Artwork cache written next to the app bundle
 XtreamPlayer/XtreamArtwork/
+
+# Local agent instructions
+AGENTS.md
