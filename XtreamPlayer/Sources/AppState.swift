@@ -719,9 +719,10 @@ final class AppState: ObservableObject {
     /// Genre rows ask for filtered slices repeatedly; parsing every poster on
     /// each body pass would be wasteful on a 20k-title catalog.
     private var genreItemsCache: [String: [CatalogItem]] = [:]
-    /// "For You" picks stay stable within an app session, but rotate on the
-    /// next launch so the shelf does not feel stuck on the same titles.
+    /// "For You" picks stay stable while a section is open, but rotate when the
+    /// user enters it again so switching sections does not show the same shelf.
     private var suggestionsCache: [Section: (signature: String, items: [CatalogItem])] = [:]
+    private var suggestionsRotation: [Section: UInt64] = [:]
     private let suggestionsSessionSeed = UInt64.random(in: 0 ... .max)
     /// Item totals after hidden categories are removed, rebuilt when either the
     /// catalog or the hidden set changes.
@@ -1429,6 +1430,7 @@ final class AppState: ObservableObject {
         itemsCache.removeAll()
         visibleItemCountCache.removeAll()
         suggestionsCache.removeAll()
+        suggestionsRotation.removeAll()
         sourcePickerPresented = false
         sourcesViewPresented = false
         sourceKindBeforePicker = nil
@@ -1490,6 +1492,7 @@ final class AppState: ObservableObject {
         itemsCache.removeAll()
         visibleItemCountCache.removeAll()
         suggestionsCache.removeAll()
+        suggestionsRotation.removeAll()
         categorySettingsSection = nil
         sourcePickerPresented = false
         sourcesViewPresented = false
@@ -1534,6 +1537,15 @@ final class AppState: ObservableObject {
     func select(_ section: Section) {
         guard supports(section), self.section != section else { return }
         cancelHeroMetadataWork()
+        // Entering a section again is a new visit: let For You reshuffle its
+        // pool instead of restoring the previous shortlist. The first visit
+        // starts at zero so the opening shelf still leads with its best picks.
+        if suggestionsRotation[section] == nil {
+            suggestionsRotation[section] = 0
+        } else {
+            suggestionsRotation[section, default: 0] &+= 1
+        }
+        suggestionsCache.removeValue(forKey: section)
         self.section = section
         searchText = ""
         detailTarget = nil
@@ -1768,7 +1780,7 @@ final class AppState: ObservableObject {
 
     /// Genre-based picks from the whole visible library. Favorites and finished
     /// titles teach us which genres the user likes. Picks stay relevant, but are
-    /// diversified and rotated per app launch so the shelf does not feel stuck.
+    /// diversified and rotate between visits to the section.
     func suggestions(for section: Section) -> [CatalogItem] {
         let library = LibraryStore.shared
         let all = catalog[section] ?? []
@@ -1785,9 +1797,14 @@ final class AppState: ObservableObject {
         let visible = all.filter { isItemVisible($0, in: section) }
 
         let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let rotation = suggestionsRotation[section, default: 0]
 
         func stableJitter(_ id: String) -> Double {
-            var hash: UInt64 = 1469598103934665603 ^ suggestionsSessionSeed
+            var hash: UInt64 = 1469598103934665603
+            hash ^= suggestionsSessionSeed
+            hash &*= 1099511628211
+            hash ^= rotation
+            hash &*= 1099511628211
             for byte in id.utf8 {
                 hash ^= UInt64(byte)
                 hash &*= 1099511628211
@@ -1866,6 +1883,19 @@ final class AppState: ObservableObject {
             picks = diversifiedSuggestions(from: shortlist.map { ($0.item, $0.score, $0.primaryGenre) }, limit: 60)
         }
 
+        // The shortlist changes with the visit seed above, but keep the hero
+        // visibly fresh even when the same titles survive the rescore. A
+        // visit-specific offset moves a different group of picks to the front.
+        if picks.count > 1 {
+            let count = UInt64(picks.count)
+            var step: UInt64 = 13
+            while step % count == 0 { step &+= 1 }
+            let offset = Int((rotation &* step) % count)
+            if offset > 0 {
+                picks = Array(picks[offset...]) + Array(picks[..<offset])
+            }
+        }
+
         suggestionsCache[section] = (signature, picks)
         return picks
     }
@@ -1904,7 +1934,8 @@ final class AppState: ObservableObject {
         let favorites = library.favorites(for: section).map(\.id).joined(separator: ",")
         let watched = library.watched(for: section).map(\.id).joined(separator: ",")
         let genreStamp = section == .movies ? "\(movieGenres.count)" : "0"
-        return "\(stamp)|\(sortOrder(for: section).rawValue)|\(hidden)|\(genreStamp)|\(favorites)|\(watched)|\(suggestionsSessionSeed)"
+        let rotation = suggestionsRotation[section, default: 0]
+        return "\(stamp)|\(sortOrder(for: section).rawValue)|\(hidden)|\(genreStamp)|\(favorites)|\(watched)|\(suggestionsSessionSeed)|\(rotation)"
     }
 
     /// Provider folder for a catalog title, used when a favorite is toggled from
