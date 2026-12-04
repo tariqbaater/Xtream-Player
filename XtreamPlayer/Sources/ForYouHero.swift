@@ -166,13 +166,6 @@ struct ForYouHero: View {
     @ViewBuilder
     private func metadata(for item: CatalogItem, details: HeroDetails) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.lg) {
-            Text(item.kind == .series ? "SERIES · FOR YOU" : "MOVIE · FOR YOU")
-                .font(.system(size: Theme.TextSize.metaPlus, weight: .bold))
-                .foregroundStyle(Theme.accentSoft)
-                .padding(.horizontal, Theme.Space.md)
-                .padding(.vertical, Theme.Space.xs)
-                .background(Theme.fillCapsule, in: Capsule())
-
             Text(item.title)
                 .font(.system(size: 38, weight: .bold))
                 .foregroundStyle(Theme.Cinematic.textOnArtwork)
