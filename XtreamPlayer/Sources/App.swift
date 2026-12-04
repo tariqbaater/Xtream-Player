@@ -6,6 +6,7 @@ struct XtreamPlayerApp: App {
     @StateObject private var state = AppState()
     @StateObject private var library = LibraryStore.shared
     @AppStorage("showTitleBar") private var showTitleBar = true
+    @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
 
     var body: some Scene {
         WindowGroup("Xtream Player") {
@@ -19,6 +20,11 @@ struct XtreamPlayerApp: App {
             CommandGroup(replacing: .newItem) {}
 
             CommandGroup(after: .sidebar) {
+                Button(sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar") {
+                    withAnimation(.easeInOut(duration: 0.2)) { sidebarCollapsed.toggle() }
+                }
+                .keyboardShortcut("/", modifiers: .command)
+                .disabled(state.playerItem != nil)
                 Toggle("Show Title Bar", isOn: $showTitleBar)
             }
 
