@@ -179,6 +179,9 @@ struct PlayerView: View {
                 playNext(next)
             }
         }
+        .onChange(of: model.position) { _, _ in
+            autoAdvanceUpNextIfNeeded()
+        }
         .onChange(of: showChannels) { _, open in
             if !open { channelSearch = "" }
         }
@@ -1222,6 +1225,17 @@ struct PlayerView: View {
         guard !advancedToNext else { return }
         advancedToNext = true
         play(movie)
+    }
+
+    /// Auto-advance when the countdown reaches zero, even if VLC never emits a
+    /// finish/end event (some streams stall at the last frame).
+    private func autoAdvanceUpNextIfNeeded() {
+        guard shouldOfferUpNext, remainingTime <= 0.5, !advancedToNext else { return }
+        if isCollectionMovie, let next = nextCollectionItem {
+            playNext(next)
+        } else if let next = nextEpisode {
+            playNext(next)
+        }
     }
 
     // MARK: Up next
