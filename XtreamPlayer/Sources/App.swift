@@ -82,7 +82,6 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 960, minHeight: 620)
-        .ignoresSafeArea(.all, edges: showTitleBar ? [] : .top)
         .preferredColorScheme(.dark)
         .animation(.easeInOut(duration: 0.22), value: state.session == nil)
         .background(WindowChromeConfigurator(showTitleBar: showTitleBar))
@@ -158,17 +157,18 @@ private struct WindowChromeConfigurator: NSViewRepresentable {
         func applyWindowStyle() {
             guard let window else { return }
             window.toolbar = nil
+            if !window.styleMask.contains(.titled) { window.styleMask.insert(.titled) }
+            // Keep fullSizeContentView in both modes. Removing it fights SwiftUI's
+            // window management and can leave content under the titlebar hit zone,
+            // which makes top-row buttons only clickable in their middle.
+            window.styleMask.insert(.fullSizeContentView)
             if showTitleBar {
-                window.styleMask.remove(.fullSizeContentView)
-                if !window.styleMask.contains(.titled) { window.styleMask.insert(.titled) }
                 window.titleVisibility = .visible
                 window.titlebarAppearsTransparent = false
                 window.titlebarSeparatorStyle = .automatic
                 window.isMovableByWindowBackground = false
                 setControlsVisible(true, animated: false)
             } else {
-                if !window.styleMask.contains(.titled) { window.styleMask.insert(.titled) }
-                window.styleMask.insert(.fullSizeContentView)
                 window.titleVisibility = .hidden
                 window.titlebarAppearsTransparent = true
                 window.titlebarSeparatorStyle = .none

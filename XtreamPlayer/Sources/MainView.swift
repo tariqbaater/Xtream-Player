@@ -29,7 +29,6 @@ struct MainView: View {
                             // this they are painted under CatalogContentView,
                             // so the cards hide the lower part of the menu.
                             .zIndex(100)
-                        Divider().overlay(Theme.stroke)
                         CatalogContentView()
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -148,7 +147,21 @@ private struct SidebarView: View {
             footer
         }
         .frame(width: 240)
-        .background(Theme.surface)
+        .background {
+            ZStack {
+                Rectangle().fill(Theme.surface)
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(Color.white.opacity(0.025))
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.06), .clear],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    )
+            }
+            .ignoresSafeArea(edges: .top)
+        }
     }
 
     private var brand: some View {
@@ -702,7 +715,20 @@ private struct TopBarView: View {
         }
         .padding(.horizontal, Theme.Space.xxxlPlus)
         .padding(.vertical, Theme.Space.xlPlus)
-        .themeGlass(.subtle, shape: Rectangle())
+        .background {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(Color.white.opacity(0.035))
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.08), .clear],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                    )
+            }
+            .ignoresSafeArea(edges: .top)
+        }
         // ⌘F is now registered in the Playback menu. Both it and the command
         // palette request focus through `focusSearchRequest`. The async hop
         // lets the palette leave the hierarchy before search claims focus.

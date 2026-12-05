@@ -407,8 +407,11 @@ struct PlayerView: View {
         // Every overlay has its own scroll view. The local monitor runs before
         // SwiftUI hit-testing, so returning true here would swallow the gesture
         // and turn a scroll in the panel into a volume change instead.
-        guard !showInfo, !showEpisodes, !showCollection, !showSubtitles,
-              !(isLiveItem && showChannels) else { return false }
+        guard !showInfo, !showEpisodes, !showCollection, !showSubtitles else { return false }
+        // Live channel panel open: keep swipe-scroll on list, volume on video.
+        if isLiveItem, showChannels, pointerIsOverLiveChannelPanel(event) {
+            return false
+        }
         // Let momentum coast to a stop instead of running the volume away.
         guard event.momentumPhase.isEmpty else { return false }
 
@@ -423,6 +426,13 @@ struct PlayerView: View {
             : event.scrollingDeltaY
         adjustVolume(by: Double(physical) / 300)
         return true
+    }
+
+    private func pointerIsOverLiveChannelPanel(_ event: NSEvent) -> Bool {
+        guard let window = event.window ?? NSApp.keyWindow,
+              let contentView = window.contentView else { return true }
+        let point = contentView.convert(event.locationInWindow, from: nil)
+        return point.x <= 340
     }
 
     private func adjustVolume(by delta: Double) {
