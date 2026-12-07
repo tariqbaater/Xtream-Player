@@ -113,19 +113,11 @@ struct ForYouHero: View {
     @ViewBuilder
     private func backdrop(for item: CatalogItem, details: HeroDetails) -> some View {
         ZStack {
-            if let backdrop = details.backdrop {
+            // Movies and series share one full-bleed path. The old series
+            // fallback overlaid a fitted poster on the right, which read as a
+            // weird extension beside the blurred cover.
+            if let backdrop = details.backdrop ?? item.heroBackdrop ?? item.image {
                 RemoteImage(url: backdrop, contentMode: .fill, alignment: .top, showsProgress: false, cacheScope: state.artworkCacheScope)
-            } else if let poster = item.image {
-                // Panels without a landscape still deserve a full-bleed hero.
-                // A blurred cover fills the frame; a quiet copy on the right
-                // keeps the title recognisable without fighting the metadata.
-                RemoteImage(url: poster, contentMode: .fill, alignment: .top, showsProgress: false, cacheScope: state.artworkCacheScope)
-                    .blur(radius: 30)
-                    .scaleEffect(1.14)
-                RemoteImage(url: poster, contentMode: .fit, showsProgress: false, cacheScope: state.artworkCacheScope)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.trailing, 72)
-                    .opacity(0.32)
             } else {
                 LinearGradient(
                     colors: [Theme.surfaceRaised, Theme.background],

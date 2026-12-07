@@ -2667,9 +2667,14 @@ final class AppState: ObservableObject {
 
         func makeJobs(items: [CatalogItem], media: TMDbMedia) -> [Job] {
             items.map { item in
-                let key = "\(account)|\(item.id)"
+                // Resolution, cast and collection code all key records through
+                // `movieCacheKey`. Artwork must read the same key, or a filled
+                // series record is invisible to the hero.
+                let key = movieCacheKey(item)
+                let legacyKey = "\(account)|\(item.id)"
                 let fp = credential.fingerprint
-                let record = media == .movie ? tmdbCache.movies[key] : tmdbCache.series[key]
+                let records = media == .movie ? tmdbCache.movies : tmdbCache.series
+                let record = records[key] ?? records[legacyKey]
                 return Job(media: media, item: item, key: key, fingerprint: fp, record: record)
             }
         }
@@ -3711,11 +3716,12 @@ final class AppState: ObservableObject {
     }
 
     private func tmdbArtwork(for item: CatalogItem) -> (backdrop: URL?, poster: URL?) {
-        let key = "\(catalogAccount)|\(item.id)"
+        let key = movieCacheKey(item)
+        let legacyKey = "\(catalogAccount)|\(item.id)"
         let record: TMDbMovieRecord?
         switch item.kind {
-        case .movie: record = tmdbCache.movies[key]
-        case .series: record = tmdbCache.series[key]
+        case .movie: record = tmdbCache.movies[key] ?? tmdbCache.movies[legacyKey]
+        case .series: record = tmdbCache.series[key] ?? tmdbCache.series[legacyKey]
         case .live: record = nil
         }
         guard let record, record.account == catalogAccount else { return (nil, nil) }
