@@ -1345,7 +1345,8 @@ private struct RecommendationFeed: View {
                         GenreRecommendationRow(category: category)
                     }
                 }
-                .padding(.vertical, Theme.Space.xxxlPlus)
+                .padding(.top, recommended.isEmpty ? Theme.Space.xxxlPlus : 0)
+                .padding(.bottom, Theme.Space.xxxlPlus)
             }
         }
     }
