@@ -11,6 +11,12 @@ enum Theme {
     static let background = Color(red: 0.043, green: 0.047, blue: 0.058)
     static let surface = Color(red: 0.070, green: 0.077, blue: 0.093)
     static let surfaceRaised = Color(red: 0.110, green: 0.120, blue: 0.145)
+    /// Finder-style browser split: the sidebar reads one step darker than the
+    /// content pane, so the traffic lights sit on a clearly defined panel.
+    static let sidebarSurface = Color(red: 0.105, green: 0.107, blue: 0.113)
+    static let browserSurface = Color(red: 0.150, green: 0.152, blue: 0.160)
+    static let sidebarSelection = Color.white.opacity(0.11)
+    static let sidebarHover = Color.white.opacity(0.055)
     /// Apple Action Blue. Used for focus, selection, progress and primary CTAs.
     static let accent = Color(red: 0, green: 0.40, blue: 0.80)
     /// Dark-mode lift of the same blue for text and outlines over artwork.

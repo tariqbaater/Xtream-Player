@@ -20,18 +20,30 @@ struct MainView: View {
                 HStack(spacing: 0) {
                     if !sidebarCollapsed {
                         SidebarView()
+                            .zIndex(2)
                             .transition(.move(edge: .leading).combined(with: .opacity))
-                        Divider().overlay(Theme.stroke)
                     }
-                    VStack(spacing: 0) {
-                        TopBarView()
+                    ZStack(alignment: .top) {
+                        CatalogContentView()
+                        BrowserToolbar()
                             // Dropdown panels extend below the toolbar. Without
                             // this they are painted under CatalogContentView,
                             // so the cards hide the lower part of the menu.
                             .zIndex(100)
-                        CatalogContentView()
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // The toolbar floats over the catalogue so a hero can run
+                    // under it. Aligning the column to the window top puts the
+                    // title next to the traffic lights.
+                    .ignoresSafeArea(edges: .top)
+                    // The sidebar card deliberately stops 8 pt short of the
+                    // catalogue. Carry the catalogue surface into that strip so
+                    // it reads as a seam, not a black hole between panels.
+                    .background {
+                        Theme.browserSurface
+                            .padding(.leading, sidebarCollapsed ? 0 : -8)
+                    }
+                    .zIndex(1)
                 }
             }
         }
@@ -65,74 +77,50 @@ private struct SidebarView: View {
     @State private var showingSignOutConfirmation = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            brand
-            accountCard
-            sectionList
-            categoriesHeader
+        VStack(spacing: 0) {
+            // The card reaches up into the titlebar so the traffic lights sit
+            // inside it. This spacer keeps the first header below the lights
+            // and outside the titlebar's hit zone.
+            Color.clear.frame(height: 20)
+
             ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Space.hairline) {
-                    if categoriesExpanded {
-                        libraryRows
+                VStack(alignment: .leading, spacing: 0) {
+                    SidebarGroupHeader(title: "Library")
 
-                        Divider()
-                            .overlay(Theme.stroke)
-                            .padding(.horizontal, Theme.Space.sm)
-                            .padding(.vertical, Theme.Space.smPlus)
-
-                        selectionRow(
-                            title: "All \(state.section.shortTitle.lowercased())",
-                            icon: "square.grid.2x2.fill",
-                            selection: .all,
-                            count: state.itemCount(for: state.section)
+                    ForEach(AppState.Section.allCases.filter { state.supports($0) }) { section in
+                        FinderSidebarRow(
+                            title: section.title,
+                            icon: section.icon.replacingOccurrences(of: ".fill", with: ""),
+                            selected: state.section == section
                         ) {
-                            state.showAllItems()
-                        }
-
-                        ForEach(state.categoryList(for: state.section)) { category in
-                            selectionRow(
-                                title: category.name,
-                                icon: nil,
-                                selection: .category(category.id),
-                                count: state.categoryCount(for: category.id, in: state.section)
-                            ) {
-                                state.openCategory(category.id)
-                            }
+                            state.select(section)
                         }
                     }
 
+                    SidebarGroupHeader(title: "Favorites")
+                    favoritesRows
+
+                    SidebarGroupHeader(
+                        title: "Categories",
+                        isExpanded: $categoriesExpanded,
+                        actionHelp: "Choose which \(state.section.shortTitle.lowercased()) categories to show"
+                    ) {
+                        state.categorySettingsSection = state.section
+                    }
+
+                    if categoriesExpanded {
+                        categoryRows
+                    }
+
                     if !state.genres(for: state.section).isEmpty {
-                        Divider()
-                            .overlay(Theme.stroke)
-                            .padding(.horizontal, Theme.Space.sm)
-                            .padding(.vertical, Theme.Space.smPlus)
-
-                        HStack(spacing: Theme.Space.xs) {
-                            SidebarIconButton(
-                                systemName: genresExpanded ? "chevron.down" : "chevron.right",
-                                pointSize: 8.5,
-                                width: 14,
-                                help: genresExpanded ? "Collapse genres" : "Expand genres"
-                            ) {
-                                withAnimation(.easeInOut(duration: 0.15)) { genresExpanded.toggle() }
-                            }
-
-                            Text("GENRES")
-                                .font(.system(size: Theme.TextSize.captionPlus, weight: .semibold))
-                                .tracking(1.1)
-                                .foregroundStyle(Theme.textTertiary)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, Theme.Space.lg)
-                        .padding(.bottom, Theme.Space.xs)
+                        SidebarGroupHeader(title: "Genres", isExpanded: $genresExpanded)
 
                         if genresExpanded {
                             ForEach(state.genres(for: state.section)) { genre in
-                                selectionRow(
+                                FinderSidebarRow(
                                     title: genre.name,
-                                    icon: genre.icon,
-                                    selection: .genre(genre.id),
-                                    count: genre.count
+                                    icon: genre.icon ?? "tag",
+                                    selected: state.selection(for: state.section) == .genre(genre.id)
                                 ) {
                                     state.showGenre(genre.id)
                                 }
@@ -140,229 +128,112 @@ private struct SidebarView: View {
                         }
                     }
                 }
-                .padding(.horizontal, Theme.Space.md)
+                .padding(.horizontal, Theme.Space.lg)
                 .padding(.bottom, Theme.Space.xl)
             }
             Divider().overlay(Theme.stroke)
             footer
         }
-        .frame(width: 240)
+        .frame(width: 248)
+        .clipShape(cardShape)
         .background {
-            ZStack {
-                Rectangle().fill(Theme.surface)
-                Rectangle().fill(.ultraThinMaterial)
-                Rectangle().fill(Color.white.opacity(0.025))
-                Rectangle()
-                    .fill(
+            cardShape
+                .fill(Theme.sidebarSurface)
+                .overlay {
+                    cardShape
+                        .fill(.ultraThinMaterial)
+                        .opacity(0.28)
+                }
+                .overlay {
+                    cardShape.fill(
                         LinearGradient(
-                            colors: [Color.white.opacity(0.06), .clear],
+                            colors: [Color.white.opacity(0.04), .clear],
                             startPoint: .top, endPoint: .bottom
                         )
                     )
-            }
-            .ignoresSafeArea(edges: .top)
-        }
-    }
-
-    private var brand: some View {
-        HStack(spacing: Theme.Space.lg) {
-            ZStack {
-                RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
-                    .fill(Theme.accentGradient)
-                    .frame(width: 30, height: 30)
-                Image(systemName: "play.tv.fill")
-                    .font(.system(size: Theme.TextSize.subhead, weight: .bold))
-                    .foregroundStyle(Theme.onAccent)
-            }
-            Text("Xtream Player")
-                .font(.system(size: Theme.TextSize.headline, weight: .bold, design: .rounded))
-                .foregroundStyle(Theme.textPrimary)
-            Spacer()
-        }
-        .padding(.horizontal, Theme.Space.xxlPlus)
-        .padding(.top, Theme.Space.xxxl)
-        .padding(.bottom, Theme.Space.xxl)
-    }
-
-    /// Clicking the active source name opens the other saved sources for an
-    /// instant switch — no sign-out and no credential prompt.
-    private var accountCard: some View {
-        DropdownMenu(alignment: .topLeading, panelTopOffset: 74) { hovering, open in
-            accountCardLabel(hovering: hovering, open: open)
-        } content: { close in
-            VStack(alignment: .leading, spacing: 0) {
-                DropdownHeader(
-                    title: "Sources",
-                    detail: "Click a name to switch without signing out"
-                )
-                DropdownSeparator()
-                ForEach(state.savedSources) { source in
-                    DropdownRow(
-                        title: source.name,
-                        icon: source.icon,
-                        selected: source.id == state.session?.sourceID
-                    ) {
-                        close()
-                        Task { await state.connectToSavedSource(source) }
-                    }
                 }
-                DropdownSeparator()
-                DropdownRow(title: "Manage Sources…", icon: "gearshape") {
-                    close()
-                    state.openSources()
+                .overlay {
+                    cardShape.strokeBorder(Color.white.opacity(0.07), lineWidth: 1)
                 }
-            }
-            .frame(width: 260, alignment: .leading)
+                .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
         }
-        .padding(.horizontal, Theme.Space.xl)
-        .padding(.bottom, Theme.Space.xxlPlus)
-        .help("Switch source")
+        // Float the panel like a Finder sidebar instead of butting it against
+        // the window frame. The 4 pt top inset keeps the traffic lights inside
+        // the rounded card.
+        .padding(.leading, 4)
+        .padding(.top, 4)
+        .padding(.trailing, 8)
+        .padding(.bottom, 8)
+        .frame(width: 260)
+        .ignoresSafeArea(edges: .top)
     }
 
-    private func accountCardLabel(hovering: Bool, open: Bool) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.xsPlus) {
-            HStack(spacing: Theme.Space.sm) {
-                Circle()
-                    .fill(Theme.success)
-                    .frame(width: 6, height: 6)
-                Text(state.session?.username ?? "—")
-                    .font(.system(size: Theme.TextSize.control, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: Theme.TextSize.micro, weight: .bold))
-                    .foregroundStyle(hovering || open ? Theme.textPrimary : Theme.textTertiary)
-            }
-            Text(state.session?.sourceKind == .m3u
-                 ? "M3U playlist" : "expires \(state.session?.expiry ?? "—")")
-                .font(.system(size: Theme.TextSize.meta))
-                .foregroundStyle(Theme.textSecondary)
-            Text(state.session?.host ?? "")
-                .font(.system(size: Theme.TextSize.meta))
-                .foregroundStyle(Theme.textTertiary)
-                .lineLimit(1)
+    private var cardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+    }
+
+    @ViewBuilder
+    private var favoritesRows: some View {
+        FinderSidebarRow(
+            title: "Favorites",
+            icon: "heart",
+            selected: state.selection(for: state.section) == .favorites
+        ) {
+            state.showFavorites()
         }
-        .padding(Theme.Space.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
-                .fill(hovering || open ? Theme.fillHover : .clear)
-        )
-        .contentShape(Rectangle())
-    }
 
-    private var sectionList: some View {
-        VStack(spacing: Theme.Space.tiny) {
-            ForEach(AppState.Section.allCases.filter { state.supports($0) }) { section in
-                sectionRow(section)
-            }
-        }
-        .padding(.horizontal, Theme.Space.md)
-    }
-
-    private func sectionRow(_ section: AppState.Section) -> some View {
-        SidebarSectionRow(section: section)
-    }
-
-    private var categoriesHeader: some View {
-        HStack(spacing: Theme.Space.tiny) {
-            SidebarIconButton(
-                systemName: categoriesExpanded ? "chevron.down" : "chevron.right",
-                pointSize: 8.5,
-                width: 14,
-                help: categoriesExpanded ? "Collapse categories" : "Expand categories"
+        if state.section == .movies && state.hasTMDbKey {
+            FinderSidebarRow(
+                title: "Collections",
+                icon: "rectangle.stack",
+                selected: state.selection(for: state.section) == .collections
             ) {
-                withAnimation(.easeInOut(duration: 0.15)) { categoriesExpanded.toggle() }
-            }
-
-            Text("CATEGORIES")
-                .font(.system(size: Theme.TextSize.captionPlus, weight: .semibold))
-                .tracking(1.1)
-                .foregroundStyle(Theme.textTertiary)
-            Spacer()
-            if state.isLoading(state.section) {
-                Text("loading")
-                    .font(.system(size: Theme.TextSize.caption))
-                    .foregroundStyle(Theme.textTertiary)
-            }
-            SidebarIconButton(
-                systemName: "slider.horizontal.3",
-                help: "Choose which \(state.section.shortTitle.lowercased()) categories to show"
-            ) {
-                state.categorySettingsSection = state.section
+                state.showCollections()
             }
         }
-        .padding(.horizontal, Theme.Space.xxl)
-        .padding(.top, Theme.Space.xxlPlus)
-        .padding(.bottom, Theme.Space.smPlus)
-    }
 
-    private var libraryRows: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.hairline) {
-            selectionRow(
-                title: "Favorites",
-                icon: "heart.fill",
-                selection: .favorites,
-                count: state.favoriteCount(for: state.section)
-            ) {
-                state.showFavorites()
-            }
-
-            if state.section == .movies && state.hasTMDbKey {
-                selectionRow(
-                    title: "Collections",
-                    icon: "rectangle.stack.fill",
-                    selection: .collections,
-                    count: state.collections.count
+        if state.section != .live {
+            if state.resumeCount(for: state.section) > 0 {
+                FinderSidebarRow(
+                    title: "Continue Watching",
+                    icon: "play.circle",
+                    selected: state.selection(for: state.section) == .continueWatching
                 ) {
-                    state.showCollections()
+                    state.showContinueWatching()
                 }
             }
 
-            if state.section != .live {
-                let resume = state.resumeCount(for: state.section)
-                if resume > 0 {
-                    selectionRow(
-                        title: "Continue Watching",
-                        icon: "play.circle.fill",
-                        selection: .continueWatching,
-                        count: resume
-                    ) {
-                        state.showContinueWatching()
-                    }
-                }
-
-                let picks = state.suggestionCount(for: state.section)
-                if picks > 0 {
-                    selectionRow(
-                        title: "For You",
-                        icon: "sparkles",
-                        selection: .suggested,
-                        count: picks
-                    ) {
-                        state.showSuggested()
-                    }
+            if state.suggestionCount(for: state.section) > 0 {
+                FinderSidebarRow(
+                    title: "For You",
+                    icon: "sparkles",
+                    selected: state.selection(for: state.section) == .suggested
+                ) {
+                    state.showSuggested()
                 }
             }
         }
     }
 
-    private func selectionRow(
-        title: String,
-        icon: String?,
-        selection: CategorySelection,
-        count: Int,
-        action: @escaping () -> Void
-    ) -> some View {
-        SidebarSelectionRow(
-            title: title,
-            icon: icon,
-            selection: selection,
-            count: count,
-            action: action
-        )
+    @ViewBuilder
+    private var categoryRows: some View {
+        FinderSidebarRow(
+            title: "All \(state.section.shortTitle.lowercased())",
+            icon: "square.grid.2x2",
+            selected: state.selection(for: state.section) == .all
+        ) {
+            state.showAllItems()
+        }
+
+        ForEach(state.categoryList(for: state.section)) { category in
+            FinderSidebarRow(
+                title: category.name,
+                icon: "folder",
+                selected: state.selection(for: state.section) == .category(category.id)
+            ) {
+                state.openCategory(category.id)
+            }
+        }
     }
 
     private var footer: some View {
@@ -372,18 +243,16 @@ private struct SidebarView: View {
             } label: {
                 HStack(spacing: Theme.Space.xsPlus) {
                     Image(systemName: "rectangle.portrait.and.arrow.right")
-                        .font(.system(size: Theme.TextSize.meta, weight: .semibold))
+                        .font(.system(size: Theme.TextSize.caption, weight: .semibold))
                     Text("Sign out")
                         .font(.system(size: Theme.TextSize.body, weight: .medium))
                 }
-                .foregroundStyle(signOutHovering
-                    ? Theme.accentPressed
-                    : Theme.accent)
-                .padding(.horizontal, Theme.Space.md)
+                .foregroundStyle(signOutHovering ? Theme.textPrimary : Theme.textSecondary)
+                .padding(.horizontal, Theme.Space.sm)
                 .padding(.vertical, Theme.Space.xsPlus)
                 .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                        .fill(signOutHovering ? Theme.fillHoverQuiet : .clear)
+                    RoundedRectangle(cornerRadius: Theme.Radius.xsPlus, style: .continuous)
+                        .fill(signOutHovering ? Theme.sidebarHover : .clear)
                 )
                 .contentShape(Rectangle())
             }
@@ -404,147 +273,144 @@ private struct SidebarView: View {
             }
 
             Spacer()
-
-            Text("v1.0")
-                .font(.system(size: Theme.TextSize.captionPlus, design: .monospaced))
-                .foregroundStyle(Theme.textTertiary)
         }
-        .padding(.horizontal, Theme.Space.xxl)
-        .padding(.vertical, Theme.Space.mdPlus)
+        .padding(.horizontal, Theme.Space.xl)
+        .padding(.vertical, Theme.Space.sm)
     }
 }
 
 // MARK: - Sidebar rows
 
-/// Sidebar buttons share one hover treatment so sections, folders and genres
-/// all respond the same way to the mouse. Selected rows keep their accent bar.
-private struct SidebarSectionRow: View {
-    let section: AppState.Section
-    @EnvironmentObject private var state: AppState
+/// Finder-style section label. Headers are quiet by default; hover reveals the
+/// disclosure chevron and an optional action so the panel stays uncluttered.
+private struct SidebarGroupHeader: View {
+    let title: String
+    var isExpanded: Binding<Bool>?
+    var actionHelp: String?
+    var action: (() -> Void)?
+
     @State private var hovering = false
 
     var body: some View {
-        let selected = state.section == section
-        Button {
-            state.select(section)
-        } label: {
-            HStack(spacing: Theme.Space.lg) {
-                Image(systemName: section.icon)
-                    .font(.system(size: Theme.TextSize.control, weight: .semibold))
-                    .frame(width: 18)
-                Text(section.title)
-                    .font(.system(size: Theme.TextSize.controlPlus, weight: selected ? .semibold : .medium))
-                Spacer()
-                if state.isLoading(section) {
-                    ProgressView().controlSize(.mini)
-                } else if state.itemCount(for: section) > 0 {
-                    Text("\(state.itemCount(for: section))")
-                        .font(.system(size: Theme.TextSize.meta, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Theme.textTertiary)
+        HStack(spacing: Theme.Space.xs) {
+            if let isExpanded {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        isExpanded.wrappedValue.toggle()
+                    }
+                } label: {
+                    headerLabel(expanded: isExpanded.wrappedValue)
                 }
+                .buttonStyle(.plain)
+            } else {
+                headerLabel(expanded: true)
             }
-            .foregroundStyle(selected ? Theme.textPrimary : (hovering ? Theme.textHover : Theme.textSecondary))
-            .padding(.horizontal, Theme.Space.lg)
-            .padding(.vertical, Theme.Space.smPlus)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
-                    .fill(selected ? Theme.fillSelected
-                          : (hovering ? Theme.fillControl : .clear))
-            )
-            .overlay(alignment: .leading) {
-                RoundedRectangle(cornerRadius: Theme.Radius.xxs)
-                    .fill(Theme.accentGradient)
-                    .frame(width: 2.5, height: 14)
-                    .opacity(selected ? 1 : 0)
-                    .padding(.leading, Theme.Space.tiny)
+
+            if let action {
+                Button(action: action) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                        .foregroundStyle(hovering ? Theme.textSecondary : .clear)
+                        .frame(width: 18, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(hovering ? 1 : 0)
+                .allowsHitTesting(hovering)
+                .help(actionHelp ?? title)
+                .accessibilityLabel(actionHelp ?? title)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, Theme.Space.md)
+        .padding(.top, Theme.Space.xxlPlus)
+        .padding(.bottom, Theme.Space.xsPlus)
         .onHover { hovering = $0 }
-        .accessibilityLabel(section.title)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    private func headerLabel(expanded: Bool) -> some View {
+        HStack(spacing: Theme.Space.xs) {
+            Text(title)
+                .font(.system(size: Theme.TextSize.body, weight: .semibold))
+                .foregroundStyle(Theme.textTertiary)
+            Spacer(minLength: 0)
+
+            if isExpanded != nil {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: Theme.TextSize.micro, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
+                    .rotationEffect(.degrees(expanded ? 0 : -90))
+                    .opacity(hovering ? 1 : 0)
+            }
+        }
+        .contentShape(Rectangle())
     }
 }
 
-private struct SidebarSelectionRow: View {
+/// Shared Finder row. Selection is a soft grey fill with a blue glyph, not an
+/// accent bar. Counts live in the content pane so the sidebar stays calm.
+private struct FinderSidebarRow: View {
     let title: String
-    let icon: String?
-    let selection: CategorySelection
-    let count: Int
+    let icon: String
+    let selected: Bool
     let action: () -> Void
 
-    @EnvironmentObject private var state: AppState
     @State private var hovering = false
 
     var body: some View {
-        let selected = state.selection(for: state.section) == selection
         Button(action: action) {
             HStack(spacing: Theme.Space.md) {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: Theme.TextSize.caption))
-                        .foregroundStyle(icon == "heart.fill" ? Theme.favorite.opacity(0.9) : Theme.textTertiary)
-                        .frame(width: 12)
-                }
+                Image(systemName: icon)
+                    .font(.system(size: Theme.TextSize.subhead, weight: .regular))
+                    .foregroundStyle(selected ? Theme.accentSoft : Theme.textTertiary)
+                    .frame(width: 18)
                 Text(title)
-                    .font(.system(size: Theme.TextSize.row, weight: selected || hovering ? .semibold : .regular))
+                    .font(.system(size: Theme.TextSize.subhead, weight: selected ? .medium : .regular))
+                    .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                 Spacer(minLength: 0)
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: Theme.TextSize.captionPlus, design: .monospaced))
-                        .foregroundStyle(Theme.textTertiary)
-                }
             }
-            .foregroundStyle(selected || hovering ? Theme.textPrimary : Theme.textSecondary)
-            .padding(.horizontal, Theme.Space.mdPlus)
-            .padding(.vertical, Theme.Space.xsPlus)
+            .padding(.horizontal, Theme.Space.md)
+            .frame(height: 28)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                    .fill(selected ? Theme.fillHover
-                          : (hovering ? Theme.fillControl : .clear))
+                    .fill(selected ? Theme.sidebarSelection
+                          : (hovering ? Theme.sidebarHover : .clear))
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .accessibilityLabel(count > 0 ? "\(title), \(count)" : title)
+        .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
 
-private struct SidebarIconButton: View {
-    let systemName: String
-    var pointSize: CGFloat = 9.5
-    var width: CGFloat = 18
-    let help: String
-    let action: () -> Void
+// MARK: - Browser toolbar
 
-    @State private var hovering = false
+/// Shared geometry and hero visibility for the floating browser chrome.
+private enum BrowserChrome {
+    /// 32 pt title row on the traffic-light line plus the 52 pt control row.
+    static let height: CGFloat = 84
 
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: pointSize, weight: .semibold))
-                .foregroundStyle(hovering ? Theme.textPrimary : Theme.textTertiary)
-                .frame(width: width, height: 18)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.xsPlus, style: .continuous)
-                        .fill(hovering ? Theme.fillHover : .clear)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help(help)
-        .accessibilityLabel(help)
+    /// Movies/Series open on a hero. Only then can the catalogue run under the
+    /// toolbar; every other pane starts below it.
+    @MainActor
+    static func showsHero(in state: AppState) -> Bool {
+        state.detailTarget == nil
+            && state.personTarget == nil
+            && state.section != .live
+            && state.isCategoryOverview(state.section)
+            && state.searchText.isEmpty
+            && state.hasFolders(state.section)
+            && !state.suggestions(for: state.section).isEmpty
     }
 }
 
-// MARK: - Top bar
-
-private struct TopBarView: View {
+/// Finder-style content toolbar. Compact height, plain glyph buttons, a quiet
+/// title and a search pill on the trailing side. The sidebar owns the traffic
+/// lights, so this row starts inside the content column.
+private struct BrowserToolbar: View {
     @EnvironmentObject private var state: AppState
     @FocusState private var searchFocused: Bool
     @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
@@ -557,184 +423,162 @@ private struct TopBarView: View {
     @State private var searchCommitTask: Task<Void, Never>?
 
     var body: some View {
-        HStack(spacing: Theme.Space.xl) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { sidebarCollapsed.toggle() }
-            } label: {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: Theme.TextSize.body, weight: .semibold))
-                    .foregroundStyle(sidebarCollapsed ? Theme.textTertiary : Theme.textSecondary)
-                    .frame(width: 28, height: 28)
-                    .themeGlass(.control, shape: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help(sidebarCollapsed ? "Show sidebar" : "Hide sidebar")
-            .accessibilityLabel(sidebarCollapsed ? "Show sidebar" : "Hide sidebar")
-
-            if state.detailTarget != nil || state.personTarget != nil {
-                Button {
-                    state.closeDetailPage()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: Theme.TextSize.body, weight: .bold))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 28, height: 28)
-                        .themeGlass(.control, shape: Circle())
-                        .contentShape(Circle())
+        VStack(spacing: 0) {
+            // The title and sidebar toggle sit on the traffic-light line. The
+            // 32 pt strip matches the titlebar height, so the control row below
+            // stays exactly where it was.
+            HStack(spacing: Theme.Space.smPlus) {
+                BrowserToolbarButton(
+                    systemName: "sidebar.left",
+                    help: sidebarCollapsed ? "Show sidebar" : "Hide sidebar",
+                    // The titlebar overlay can swallow the outer edge of the
+                    // strip. Give the button the full 32 pt height so the
+                    // centre stays clickable like the traffic lights.
+                    hitHeight: 32
+                ) {
+                    withAnimation(.easeInOut(duration: 0.2)) { sidebarCollapsed.toggle() }
                 }
-                .buttonStyle(.plain)
-                .help("Back to browsing")
-                .accessibilityLabel("Back to browsing")
-            } else if state.section != .live, state.browsingTitle(for: state.section) != nil {
-                Button {
-                    state.goBack()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: Theme.TextSize.body, weight: .bold))
-                        .foregroundStyle(Theme.textSecondary)
-                        .frame(width: 28, height: 28)
-                        .themeGlass(.control, shape: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help("Back to categories")
-                .accessibilityLabel("Back to categories")
-            }
 
-            VStack(alignment: .leading, spacing: Theme.Space.tinyPlus) {
                 Text(topBarTitle)
-                    .font(.system(size: Theme.TextSize.display, weight: .bold))
+                    .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
-                Text(topBarSubtitle)
-                    .font(.system(size: Theme.TextSize.body))
-                    .foregroundStyle(Theme.textSecondary)
+                    .truncationMode(.tail)
+                    .help(topBarSubtitle)
+
+                Spacer(minLength: 0)
             }
+            .padding(.leading, sidebarCollapsed ? 78 : Theme.Space.xxlPlus)
+            .padding(.trailing, Theme.Space.xxlPlus)
+            .frame(maxWidth: .infinity)
+            .frame(height: 32)
 
-            Spacer()
-
-            if let lookup = state.metadataLookup {
-                HStack(spacing: Theme.Space.sm) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text("Genres \(lookup.done)/\(lookup.total)")
-                        .font(.system(size: Theme.TextSize.meta))
-                        .foregroundStyle(Theme.textTertiary)
-                        .monospacedDigit()
-                }
-                .help("Reading genres and release years from your provider. Rows fill in as they arrive.")
-            }
-
-            if state.isBrowsingCollections,
-               let build = state.collectionBuild,
-               !build.isComplete {
-                HStack(spacing: Theme.Space.sm) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text("Collections \(build.done)/\(build.total)")
-                        .font(.system(size: Theme.TextSize.meta))
-                        .foregroundStyle(Theme.textTertiary)
-                        .monospacedDigit()
-                }
-                .help("Matching your movies against TMDb. Cached matches are reused, so this only runs once per title.")
-            }
-
-            if state.section == .movies,
-               let build = state.castBuild,
-               !build.isComplete {
-                HStack(spacing: Theme.Space.sm) {
-                    ProgressView()
-                        .controlSize(.mini)
-                    Text("Cast \(build.done)/\(build.total)")
-                        .font(.system(size: Theme.TextSize.meta))
-                        .foregroundStyle(Theme.textTertiary)
-                        .monospacedDigit()
-                }
-                .help("Reading cast lists so actor names become searchable. Cached results are reused.")
-            }
-
-            if state.isViewingCollectionDetail,
-               let collectionID = state.viewedCollectionID,
-               !state.collectionQueue(for: collectionID).isEmpty {
-                Button {
-                    state.playCollection(collectionID)
-                } label: {
-                    HStack(spacing: Theme.Space.sm) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: Theme.TextSize.caption, weight: .bold))
-                        Text("Play All")
-                            .font(.system(size: Theme.TextSize.body, weight: .semibold))
+            HStack(spacing: Theme.Space.smPlus) {
+                if state.detailTarget != nil || state.personTarget != nil {
+                    BrowserToolbarButton(systemName: "chevron.left", help: "Back to browsing") {
+                        state.closeDetailPage()
                     }
-                    .foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, Theme.Space.lg)
-                    .padding(.vertical, Theme.Space.xsPlus)
-                    .background(Theme.accentGradient, in: Capsule())
-                    .contentShape(Capsule())
+                } else if state.section != .live, state.browsingTitle(for: state.section) != nil {
+                    BrowserToolbarButton(systemName: "chevron.left", help: "Back to categories") {
+                        state.goBack()
+                    }
                 }
-                .buttonStyle(.plain)
-                .help("Play every movie in this collection, in release order")
-                .accessibilityLabel("Play all movies in this collection")
+
+                Spacer(minLength: Theme.Space.xs)
+
+                progressIndicators
+
+                if state.isViewingCollectionDetail,
+                   let collectionID = state.viewedCollectionID,
+                   !state.collectionQueue(for: collectionID).isEmpty {
+                    Button {
+                        state.playCollection(collectionID)
+                    } label: {
+                        HStack(spacing: Theme.Space.xs) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: Theme.TextSize.micro, weight: .bold))
+                            Text("Play All")
+                                .font(.system(size: Theme.TextSize.body, weight: .semibold))
+                        }
+                        .foregroundStyle(Theme.onAccent)
+                        .padding(.horizontal, Theme.Space.md)
+                        .frame(height: 26)
+                        .background(Theme.accentGradient, in: Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Play every movie in this collection, in release order")
+                    .accessibilityLabel("Play all movies in this collection")
+                }
+
+                if canSort {
+                    sortMenu
+                }
+
+                searchField
+
+                overflowMenu
+
+                accountMenu
             }
-
-            if canSort {
-                sortMenu
-            }
-
-            searchField
-
-            Button {
-                state.commandPalettePresented = true
-            } label: {
-                Image(systemName: "command")
-                    .font(.system(size: Theme.TextSize.control, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .frame(width: 30, height: 26)
-                    .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Commands (⌘K)")
-            .accessibilityLabel("Commands")
-
-            Button {
-                state.reloadCurrentSection()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: Theme.TextSize.control, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .frame(width: 30, height: 26)
-                    .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Reload this section")
-            .accessibilityLabel("Reload this section")
-
-            accountMenu
+            .padding(.leading, sidebarCollapsed ? 78 : Theme.Space.xxlPlus)
+            .padding(.trailing, Theme.Space.xxlPlus)
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
         }
-        .padding(.horizontal, Theme.Space.xxxlPlus)
-        .padding(.vertical, Theme.Space.xlPlus)
         .background {
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Rectangle().fill(Color.white.opacity(0.035))
-                Rectangle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.08), .clear],
-                            startPoint: .top, endPoint: .bottom
-                        )
-                    )
+            if showsHeroUnderChrome {
+                // Let the artwork run to the window edge behind the chrome.
+                // The gradient keeps the title and controls legible without
+                // turning the bar into a solid slab.
+                LinearGradient(
+                    colors: [
+                        Color.black.opacity(0.62),
+                        Color.black.opacity(0.28),
+                        .clear,
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .padding(.leading, sidebarCollapsed ? 0 : -260)
+            } else {
+                Theme.browserSurface
+                    .padding(.leading, sidebarCollapsed ? 0 : -260)
             }
-            .ignoresSafeArea(edges: .top)
         }
-        // ⌘F is now registered in the Playback menu. Both it and the command
+        .overlay(alignment: .bottom) {
+            if !showsHeroUnderChrome {
+                Rectangle()
+                    .fill(Theme.stroke)
+                    .frame(height: 0.5)
+                    .padding(.leading, sidebarCollapsed ? 0 : -260)
+            }
+        }
+        // ⌘F is registered in the Playback menu. Both it and the command
         // palette request focus through `focusSearchRequest`. The async hop
         // lets the palette leave the hierarchy before search claims focus.
         .onChange(of: state.focusSearchRequest) { _ in
             DispatchQueue.main.async { searchFocused = true }
         }
+    }
+
+    private var showsHeroUnderChrome: Bool {
+        BrowserChrome.showsHero(in: state)
+    }
+
+    @ViewBuilder
+    private var progressIndicators: some View {
+        if let lookup = state.metadataLookup {
+            toolbarStatus("Genres \(lookup.done)/\(lookup.total)")
+                .help("Reading genres and release years from your provider. Rows fill in as they arrive.")
+        }
+
+        if state.isBrowsingCollections,
+           let build = state.collectionBuild,
+           !build.isComplete {
+            toolbarStatus("Collections \(build.done)/\(build.total)")
+                .help("Matching your movies against TMDb. Cached matches are reused, so this only runs once per title.")
+        }
+
+        if state.section == .movies,
+           let build = state.castBuild,
+           !build.isComplete {
+            toolbarStatus("Cast \(build.done)/\(build.total)")
+                .help("Reading cast lists so actor names become searchable. Cached results are reused.")
+        }
+    }
+
+    private func toolbarStatus(_ text: String) -> some View {
+        HStack(spacing: Theme.Space.xsPlus) {
+            ProgressView()
+                .controlSize(.mini)
+            Text(text)
+                .font(.system(size: Theme.TextSize.caption, weight: .medium))
+                .foregroundStyle(Theme.textTertiary)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .fixedSize()
     }
 
     private var canSort: Bool {
@@ -747,7 +591,7 @@ private struct TopBarView: View {
         return DropdownMenu { hovering, open in
             HStack(spacing: Theme.Space.xsPlus) {
                 Image(systemName: "arrow.up.arrow.down")
-                    .font(.system(size: Theme.TextSize.meta, weight: .semibold))
+                    .font(.system(size: Theme.TextSize.micro, weight: .semibold))
                 Text(current.chipTitle)
                     .font(.system(size: Theme.TextSize.metaPlus, weight: .medium))
                     .lineLimit(1)
@@ -760,11 +604,14 @@ private struct TopBarView: View {
                     ? (hovering || open ? Theme.textPrimary : Theme.textSecondary)
                     : Theme.accentSoft
             )
-            .padding(.horizontal, Theme.Space.mdPlus)
-            .frame(height: 26)
-            .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous))
+            .padding(.horizontal, Theme.Space.md)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                    .fill(hovering || open ? Theme.fillHoverQuiet : Theme.fillControl)
+            )
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                     .stroke(hovering || open ? Theme.Cinematic.focusStroke : .clear, lineWidth: 0.5)
             )
             .contentShape(Rectangle())
@@ -798,6 +645,35 @@ private struct TopBarView: View {
             close()
             state.setSort(order, for: state.section)
         }
+    }
+
+    private var overflowMenu: some View {
+        DropdownMenu { hovering, open in
+            Image(systemName: "ellipsis")
+                .font(.system(size: Theme.TextSize.control, weight: .semibold))
+                .foregroundStyle(hovering || open ? Theme.textPrimary : Theme.textSecondary)
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                        .fill(hovering || open ? Theme.fillHoverQuiet : .clear)
+                )
+                .contentShape(Rectangle())
+        } content: { close in
+            VStack(alignment: .leading, spacing: 0) {
+                DropdownRow(title: "Commands…", icon: "command") {
+                    close()
+                    state.commandPalettePresented = true
+                }
+                DropdownRow(title: "Reload Section", icon: "arrow.clockwise") {
+                    close()
+                    state.reloadCurrentSection()
+                }
+            }
+            .frame(width: 220, alignment: .leading)
+        }
+        .fixedSize()
+        .help("More actions")
+        .accessibilityLabel("More actions")
     }
 
     private var subtitle: String {
@@ -879,14 +755,14 @@ private struct TopBarView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: Theme.Space.smPlus) {
+        HStack(spacing: Theme.Space.xsPlus) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: Theme.TextSize.body, weight: .semibold))
                 .foregroundStyle(Theme.textTertiary)
 
             TextField(searchPlaceholder, text: $searchDraft)
                 .textFieldStyle(.plain)
-                .font(.system(size: Theme.TextSize.control))
+                .font(.system(size: Theme.TextSize.body))
                 .foregroundStyle(Theme.textPrimary)
                 .focused($searchFocused)
                 .onSubmit {
@@ -924,10 +800,20 @@ private struct TopBarView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, Theme.Space.mdPlus)
-        .padding(.vertical, Theme.Space.smPlus)
-        .frame(width: 230)
-        .themeGlass(.control, shape: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        .padding(.horizontal, Theme.Space.smPlus)
+        .frame(width: 200, height: 28)
+        .background {
+            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                .fill(.ultraThinMaterial)
+            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                .fill(Color.black.opacity(0.18))
+            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                .stroke(searchFocused ? Theme.Cinematic.focusStroke : .clear, lineWidth: 0.5)
+        )
     }
 
     private var accountMenu: some View {
@@ -935,12 +821,12 @@ private struct TopBarView: View {
             Image(systemName: "person.crop.circle")
                 .font(.system(size: Theme.TextSize.titleLarge, weight: .regular))
                 .foregroundStyle(hovering || open ? Theme.textPrimary : Theme.textSecondary)
-                .frame(width: 28, height: 28)
+                .frame(width: 26, height: 26)
                 .background(
-                    Circle()
-                        .fill(hovering || open ? Theme.fillSelected : .clear)
+                    RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                        .fill(hovering || open ? Theme.fillHoverQuiet : .clear)
                 )
-                .contentShape(Circle())
+                .contentShape(Rectangle())
         } content: { close in
             VStack(alignment: .leading, spacing: 0) {
                 if let session = state.session {
@@ -1015,6 +901,34 @@ private struct TopBarView: View {
         let hours = Int(seconds / 3600)
         if hours < 24 { return "\(hours) h ago" }
         return "\(hours / 24) d ago"
+    }
+}
+
+private struct BrowserToolbarButton: View {
+    let systemName: String
+    let help: String
+    var hitHeight: CGFloat = 26
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: Theme.TextSize.control, weight: .semibold))
+                .foregroundStyle(hovering ? Theme.textPrimary : Theme.textSecondary)
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                        .fill(hovering ? Theme.fillHoverQuiet : .clear)
+                )
+                .frame(width: 26, height: hitHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -1109,6 +1023,10 @@ private struct CatalogContentView: View {
             && state.hasFolders(state.section)
     }
 
+    private var showsHeroUnderChrome: Bool {
+        BrowserChrome.showsHero(in: state)
+    }
+
     private var showsInlineDetail: Bool { state.detailTarget != nil || state.personTarget != nil }
 
     private var items: [CatalogItem] {
@@ -1135,8 +1053,9 @@ private struct CatalogContentView: View {
                 itemArea
             }
         }
+        .padding(.top, showsHeroUnderChrome ? 0 : BrowserChrome.height)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.background)
+        .background(Theme.browserSurface)
         .task(id: state.movieMetadataTrigger) {
             state.startMovieMetadataRefresh()
         }

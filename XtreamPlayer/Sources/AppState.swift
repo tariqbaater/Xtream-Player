@@ -370,8 +370,8 @@ final class AppState: ObservableObject {
     /// including the full-screen player where the top bar is not present.
     @Published var commandPalettePresented = false
     /// Incremented when a command asks the catalog search field to take focus.
-    /// TopBarView observes this, so neither the palette nor the app menu needs
-    /// to own the field's `FocusState`.
+    /// BrowserToolbar observes this, so neither the palette nor the app menu
+    /// needs to own the field's `FocusState`.
     @Published var focusSearchRequest = 0
 
     /// Close the palette (if open) before asking the catalog field for focus.

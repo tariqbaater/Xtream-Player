@@ -70,7 +70,7 @@ struct LiveBrowserView: View {
                 }
             }
         }
-        .background(Theme.background)
+        .background(Theme.browserSurface)
         .task(id: state.epgSourceURLs) { await state.loadEPGIfNeeded() }
         .onReceive(clock) { epgNow = $0 }
         // A muted preview nobody can see is still a full stream on the wire.
