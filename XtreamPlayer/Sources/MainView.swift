@@ -20,8 +20,8 @@ struct MainView: View {
                 HStack(spacing: 0) {
                     if !sidebarCollapsed {
                         SidebarView()
-                            .zIndex(2)
                             .transition(.move(edge: .leading).combined(with: .opacity))
+                            .zIndex(2)
                     }
                     ZStack(alignment: .top) {
                         CatalogContentView()
@@ -32,22 +32,14 @@ struct MainView: View {
                             .zIndex(100)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // The toolbar floats over the catalogue so a hero can run
-                    // under it. Aligning the column to the window top puts the
-                    // title next to the traffic lights.
+                    // Toolbar floats over this column so a hero can run under
+                    // it. Sidebar stays a separate column beside the content.
                     .ignoresSafeArea(edges: .top)
-                    // The sidebar card deliberately stops 8 pt short of the
-                    // catalogue. Carry the catalogue surface into that strip so
-                    // it reads as a seam, not a black hole between panels.
-                    .background {
-                        Theme.browserSurface
-                            .padding(.leading, sidebarCollapsed ? 0 : -8)
-                    }
-                    .zIndex(1)
+                    .background(Theme.browserSurface)
                 }
             }
         }
-        .background(Theme.background)
+        .background(Theme.browserSurface)
         .preferredColorScheme(.dark)
         // Details are rendered inline in CatalogContentView.
         .sheet(item: $state.categorySettingsSection) { section in
@@ -135,36 +127,32 @@ private struct SidebarView: View {
             footer
         }
         .frame(width: 248)
+        .frame(maxHeight: .infinity, alignment: .top)
         .clipShape(cardShape)
         .background {
-            cardShape
-                .fill(Theme.sidebarSurface)
-                .overlay {
-                    cardShape
-                        .fill(.ultraThinMaterial)
-                        .opacity(0.28)
-                }
-                .overlay {
-                    cardShape.fill(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.04), .clear],
-                            startPoint: .top, endPoint: .bottom
-                        )
+            ZStack {
+                // Floating glass panel. Keep it translucent so hero/content
+                // breathes through, with just enough tint for label contrast.
+                cardShape.fill(.ultraThinMaterial)
+                cardShape.fill(Color.black.opacity(0.08))
+                cardShape.fill(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.08), Color.white.opacity(0.015)],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                }
-                .overlay {
-                    cardShape.strokeBorder(Color.white.opacity(0.07), lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+                )
+            }
+            .overlay {
+                cardShape.strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
+            }
+            .shadow(color: .black.opacity(0.20), radius: 20, x: 0, y: 8)
         }
-        // Float the panel like a Finder sidebar instead of butting it against
-        // the window frame. The 4 pt top inset keeps the traffic lights inside
-        // the rounded card.
-        .padding(.leading, 4)
-        .padding(.top, 4)
-        .padding(.trailing, 8)
-        .padding(.bottom, 8)
+        // Float the panel like a Finder sidebar. Small uniform inset keeps the
+        // traffic lights inside the card while leaving a soft reveal around it.
+        .padding(6)
         .frame(width: 260)
+        .frame(maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(edges: .top)
     }
 
@@ -310,13 +298,15 @@ private struct SidebarGroupHeader: View {
                 Button(action: action) {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: Theme.TextSize.caption, weight: .semibold))
-                        .foregroundStyle(hovering ? Theme.textSecondary : .clear)
-                        .frame(width: 18, height: 16)
+                        .foregroundStyle(hovering ? Theme.textSecondary : Theme.textTertiary)
+                        .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .opacity(hovering ? 1 : 0)
-                .allowsHitTesting(hovering)
+                // Keep the action faintly visible and always hit-testable.
+                // Hover-only visibility made it vanish while pointer crossed
+                // empty header space on the way to the button.
+                .opacity(hovering ? 1 : 0.45)
                 .help(actionHelp ?? title)
                 .accessibilityLabel(actionHelp ?? title)
             }
@@ -324,6 +314,7 @@ private struct SidebarGroupHeader: View {
         .padding(.horizontal, Theme.Space.md)
         .padding(.top, Theme.Space.xxlPlus)
         .padding(.bottom, Theme.Space.xsPlus)
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
     }
 
@@ -448,7 +439,7 @@ private struct BrowserToolbar: View {
 
                 Spacer(minLength: 0)
             }
-            .padding(.leading, sidebarCollapsed ? 78 : Theme.Space.xxlPlus)
+            .padding(.leading, toolbarLeadingInset)
             .padding(.trailing, Theme.Space.xxlPlus)
             .frame(maxWidth: .infinity)
             .frame(height: 32)
@@ -501,38 +492,45 @@ private struct BrowserToolbar: View {
 
                 accountMenu
             }
-            .padding(.leading, sidebarCollapsed ? 78 : Theme.Space.xxlPlus)
+            .padding(.leading, toolbarLeadingInset)
             .padding(.trailing, Theme.Space.xxlPlus)
             .frame(maxWidth: .infinity)
             .frame(height: 52)
         }
         .background {
-            if showsHeroUnderChrome {
-                // Let the artwork run to the window edge behind the chrome.
-                // The gradient keeps the title and controls legible without
-                // turning the bar into a solid slab.
-                LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.62),
-                        Color.black.opacity(0.28),
-                        .clear,
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .padding(.leading, sidebarCollapsed ? 0 : -260)
-            } else {
-                Theme.browserSurface
-                    .padding(.leading, sidebarCollapsed ? 0 : -260)
+            Group {
+                if showsHeroUnderChrome {
+                    // Artwork runs edge-to-edge under this chrome. The gradient
+                    // keeps title/controls legible and blends into the hero.
+                    LinearGradient(
+                        colors: [
+                            Color.black.opacity(0.58),
+                            Color.black.opacity(0.22),
+                            .clear,
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                } else {
+                    // Non-hero panes use the same translucent chrome so the
+                    // floating sidebar never sits on a mismatched block.
+                    ZStack {
+                        Theme.browserSurface.opacity(0.92)
+                        Rectangle().fill(.ultraThinMaterial).opacity(0.35)
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.03), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                }
             }
+            .ignoresSafeArea(edges: .top)
         }
         .overlay(alignment: .bottom) {
-            if !showsHeroUnderChrome {
-                Rectangle()
-                    .fill(Theme.stroke)
-                    .frame(height: 0.5)
-                    .padding(.leading, sidebarCollapsed ? 0 : -260)
-            }
+            Rectangle()
+                .fill(Color.white.opacity(showsHeroUnderChrome ? 0.05 : 0.08))
+                .frame(height: 0.5)
         }
         // ⌘F is registered in the Playback menu. Both it and the command
         // palette request focus through `focusSearchRequest`. The async hop
@@ -544,6 +542,13 @@ private struct BrowserToolbar: View {
 
     private var showsHeroUnderChrome: Bool {
         BrowserChrome.showsHero(in: state)
+    }
+
+    /// Collapsed sidebar leaves traffic lights over this column. Expanded
+    /// sidebar owns them, so controls use the normal content inset.
+    private var toolbarLeadingInset: CGFloat {
+        if sidebarCollapsed { return 78 }
+        return Theme.Space.xxlPlus
     }
 
     @ViewBuilder
