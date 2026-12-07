@@ -415,8 +415,8 @@ private struct BrowserToolbar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // The title and sidebar toggle sit on the traffic-light line. The
-            // 32 pt strip matches the titlebar height, so the control row below
+            // The sidebar toggle sits on the traffic-light line. The 32 pt
+            // strip matches the titlebar height, so the control row below
             // stays exactly where it was.
             HStack(spacing: Theme.Space.smPlus) {
                 BrowserToolbarButton(
@@ -429,13 +429,6 @@ private struct BrowserToolbar: View {
                 ) {
                     withAnimation(.easeInOut(duration: 0.2)) { sidebarCollapsed.toggle() }
                 }
-
-                Text(topBarTitle)
-                    .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(topBarSubtitle)
 
                 Spacer(minLength: 0)
             }
@@ -454,6 +447,16 @@ private struct BrowserToolbar: View {
                         state.goBack()
                     }
                 }
+
+                // Library name stays on the search row, even while a detail
+                // page is open. It names the current library instead of the
+                // title being browsed.
+                Text(topBarTitle)
+                    .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(topBarSubtitle)
 
                 Spacer(minLength: Theme.Space.xs)
 
@@ -492,7 +495,7 @@ private struct BrowserToolbar: View {
 
                 accountMenu
             }
-            .padding(.leading, toolbarLeadingInset)
+            .padding(.leading, Theme.Space.xxlPlus)
             .padding(.trailing, Theme.Space.xxlPlus)
             .frame(maxWidth: .infinity)
             .frame(height: 52)
@@ -544,8 +547,9 @@ private struct BrowserToolbar: View {
         BrowserChrome.showsHero(in: state)
     }
 
-    /// Collapsed sidebar leaves traffic lights over this column. Expanded
-    /// sidebar owns them, so controls use the normal content inset.
+    /// Collapsed sidebar leaves traffic lights over the top strip. Only the
+    /// titlebar row needs the extra inset; the control row sits below the
+    /// lights and keeps the normal content inset.
     private var toolbarLeadingInset: CGFloat {
         if sidebarCollapsed { return 78 }
         return Theme.Space.xxlPlus
@@ -730,12 +734,9 @@ private struct BrowserToolbar: View {
     }
 
     private var topBarTitle: String {
-        if let person = state.personTarget { return person.name }
-        if let detail = state.detailTarget,
-           let item = state.catalogItem(kind: detail.kind, id: detail.itemID) {
-            return item.title
-        }
-        return state.browsingTitle(for: state.section) ?? state.section.title
+        // Name the library itself: Live TV, Movies or Series. Detail pages
+        // keep the library name here; the item's own title is in the page.
+        state.section.title
     }
 
     private var topBarSubtitle: String {

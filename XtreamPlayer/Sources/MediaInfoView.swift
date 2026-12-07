@@ -306,7 +306,10 @@ struct InlineDetailPage: View {
                     Theme.surfaceRaised
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Standard hero height lives on the artwork layer. Applying it to
+            // the outer ZStack moved the bottom-aligned copy after layout.
+            .frame(maxWidth: .infinity)
+            .frame(height: 480)
             .clipped()
             .overlay {
                 LinearGradient(
@@ -384,9 +387,6 @@ struct InlineDetailPage: View {
             }
             .padding(Theme.Space.xxxlPlus)
         }
-        // Keep one standard hero height for every title. Aspect-ratio sizing
-        // let unusually large artwork dictate a taller card.
-        .frame(height: 480)
         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
