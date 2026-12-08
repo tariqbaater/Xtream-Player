@@ -161,8 +161,8 @@ private struct CollectionCard: View {
                         .overlay {
                             RemoteImage(url: collection.posterURL ?? collection.backdropURL, contentMode: .fill, cacheScope: state.artworkCacheScope)
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                         .themeArtworkScrim(.card)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                         .overlay(alignment: .bottomLeading) {
                             Text("\(collection.movies.count) movies")
                                 .font(.system(size: Theme.TextSize.caption, weight: .bold))

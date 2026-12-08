@@ -53,8 +53,8 @@ struct SeriesDetailView: View {
                 .overlay {
                     RemoteImage(url: item.image, contentMode: .fill)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .themeArtworkScrim(.card)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous)
                         .stroke(Theme.stroke)

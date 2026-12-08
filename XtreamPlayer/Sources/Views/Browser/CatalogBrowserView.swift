@@ -506,8 +506,8 @@ struct PosterCard: View {
                 .overlay {
                     RemoteImage(url: item.image, contentMode: .fill, cacheScope: cacheScope)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .themeArtworkScrim(.card)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .overlay(alignment: .topLeading) {
                     if library.isWatched(item) && onRemoveFromResume == nil {
                         PosterWatchedBadge()
