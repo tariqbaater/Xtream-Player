@@ -36,6 +36,12 @@ pkill -f "XtreamPlayer.app/Contents/MacOS/XtreamPlayer" 2>/dev/null || true
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 
+# Collect sources across domain folders.
+SOURCES=()
+while IFS= read -r -d '' file; do
+    SOURCES+=("$file")
+done < <(find Sources -type f -name '*.swift' -print0 | sort -z)
+
 swiftc -parse-as-library -O \
     -swift-version 5 \
     -target arm64-apple-macos14.0 \
@@ -44,7 +50,7 @@ swiftc -parse-as-library -O \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
     -framework SwiftUI -framework AppKit -framework AVKit -framework AVFoundation \
     -framework WebKit -lz \
-    Sources/*.swift \
+    "${SOURCES[@]}" \
     -o "$BIN"
 
 cp Info.plist "$APP/Contents/Info.plist"

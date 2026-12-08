@@ -246,7 +246,7 @@ struct Session {
 /// Inputs for a source the user chose not to remember. Held only for the
 /// current session so switching away and back still works, and never written
 /// to disk — `SavedSource` intentionally omits these fields.
-private struct TransientSourceData {
+struct TransientSourceData {
     var password: String?
     var m3uURL: String?
     var m3uText: String?

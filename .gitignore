@@ -1,24 +1,3 @@
-# Build output
-build/
-.build/
-DerivedData/
-
-# macOS
 .DS_Store
-
-# Xcode user state
-*.xcuserstate
-xcuserdata/
-
-# Swift Package Manager
-.swiftpm/
-
-# Vendored playback engine (download per XtreamPlayer/README.md)
+XtreamPlayer/build/
 XtreamPlayer/Vendor/
-*.tar.xz
-
-# Artwork cache written next to the app bundle
-XtreamPlayer/XtreamArtwork/
-
-# Local agent instructions
-AGENTS.md
