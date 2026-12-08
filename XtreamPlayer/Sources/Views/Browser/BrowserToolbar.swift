@@ -1,8 +1,9 @@
 import SwiftUI
 
 enum BrowserChrome {
-    /// 32 pt title row on the traffic-light line plus the 52 pt control row.
-    static let height: CGFloat = 84
+    /// 56 pt title row on the traffic-light line plus the 52 pt control row.
+    /// The title row is taller so the sidebar toggle shares the lights' centre.
+    static let height: CGFloat = 108
 
     /// Movies/Series open on a hero. Only then can the catalogue run under the
     /// toolbar; every other pane starts below it.
@@ -26,7 +27,6 @@ struct BrowserToolbar: View {
     @EnvironmentObject private var state: AppState
     @FocusState private var searchFocused: Bool
     @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
-    @AppStorage("livePreviewAutoplay") private var livePreviewAutoplay = true
     /// Raw keystrokes stay in this leaf view. Writing every character into
     /// `AppState.searchText` broadcast `objectWillChange` to the whole app —
     /// sidebar, live guide and every visible card rebuilt before the debounce
@@ -36,17 +36,17 @@ struct BrowserToolbar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // The sidebar toggle sits on the traffic-light line. The 32 pt
-            // strip matches the titlebar height, so the control row below
-            // stays exactly where it was.
+            // The sidebar toggle sits on the traffic-light line. The 56 pt
+            // strip centres it with the lights, so the control row below
+            // stays clear of both.
             HStack(spacing: Theme.Space.smPlus) {
                 BrowserToolbarButton(
                     systemName: "sidebar.left",
                     help: sidebarCollapsed ? "Show sidebar" : "Hide sidebar",
                     // The titlebar overlay can swallow the outer edge of the
-                    // strip. Give the button the full 32 pt height so the
+                    // strip. Give the button the full strip height so the
                     // centre stays clickable like the traffic lights.
-                    hitHeight: 32
+                    hitHeight: 56
                 ) {
                     withAnimation(.easeInOut(duration: 0.2)) { sidebarCollapsed.toggle() }
                 }
@@ -56,7 +56,7 @@ struct BrowserToolbar: View {
             .padding(.leading, toolbarLeadingInset)
             .padding(.trailing, Theme.Space.xxlPlus)
             .frame(maxWidth: .infinity)
-            .frame(height: 32)
+            .frame(height: 56)
 
             HStack(spacing: Theme.Space.smPlus) {
                 if state.detailTarget != nil || state.personTarget != nil {
@@ -113,8 +113,6 @@ struct BrowserToolbar: View {
                 searchField
 
                 overflowMenu
-
-                accountMenu
             }
             .padding(.leading, Theme.Space.xxlPlus)
             .padding(.trailing, Theme.Space.xxlPlus)
@@ -172,7 +170,7 @@ struct BrowserToolbar: View {
     /// titlebar row needs the extra inset; the control row sits below the
     /// lights and keeps the normal content inset.
     private var toolbarLeadingInset: CGFloat {
-        if sidebarCollapsed { return 78 }
+        if sidebarCollapsed { return 92 }
         return Theme.Space.xxlPlus
     }
 
@@ -443,92 +441,6 @@ struct BrowserToolbar: View {
         )
     }
 
-    private var accountMenu: some View {
-        DropdownMenu { hovering, open in
-            Image(systemName: "person.crop.circle")
-                .font(.system(size: Theme.TextSize.titleLarge, weight: .regular))
-                .foregroundStyle(hovering || open ? Theme.textPrimary : Theme.textSecondary)
-                .frame(width: 26, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                        .fill(hovering || open ? Theme.fillHoverQuiet : .clear)
-                )
-                .contentShape(Rectangle())
-        } content: { close in
-            VStack(alignment: .leading, spacing: 0) {
-                if let session = state.session {
-                    DropdownHeader(
-                        title: session.username,
-                        detail: session.sourceKind == .m3u
-                            ? "M3U source · \(session.host)"
-                                + (catalogStatus.isEmpty ? "" : "\nLists: \(catalogStatus)")
-                            : "Expires \(session.expiry) · \(session.activeConnections)/\(session.maxConnections) connections"
-                                + (catalogStatus.isEmpty ? "" : "\nLists: \(catalogStatus)")
-                    )
-                    DropdownSeparator()
-                }
-                DropdownRow(title: "Switch Sources…", icon: "network") {
-                    close()
-                    state.openSources()
-                }
-                DropdownRow(
-                    title: state.hasTMDbKey ? "Movie Collections…" : "Movie Collections (TMDb)…",
-                    icon: "rectangle.stack.fill"
-                ) {
-                    close()
-                    if state.hasTMDbKey {
-                        state.showCollections()
-                    } else {
-                        state.openSources(tab: .tmdb)
-                    }
-                }
-                DropdownRow(title: "Manage Categories…", icon: "slider.horizontal.3") {
-                    close()
-                    state.categorySettingsSection = state.section
-                }
-                DropdownRow(title: "Reload Section", icon: "arrow.clockwise") {
-                    close()
-                    state.reloadCurrentSection()
-                }
-                DropdownSeparator()
-                DropdownToggleRow(title: "Sign in automatically", isOn: $state.staySignedIn)
-                DropdownToggleRow(title: "Auto-play live preview", isOn: $livePreviewAutoplay)
-                DropdownSeparator()
-                DropdownRow(
-                    title: "Sign Out",
-                    icon: "rectangle.portrait.and.arrow.right",
-                    destructive: true
-                ) {
-                    close()
-                    state.logout()
-                }
-            }
-            .frame(width: 290, alignment: .leading)
-        }
-        .fixedSize()
-        .help("Account")
-        .accessibilityLabel("Account")
-    }
-
-    /// "Live 2 h ago · Movies 1 d ago" — which listings are stored on disk and
-    /// how old they are, so a stale grid is never a mystery.
-    private var catalogStatus: String {
-        AppState.Section.allCases.compactMap { section -> String? in
-            guard let date = state.catalogUpdatedAt[section] else { return nil }
-            return "\(section.shortTitle) \(Self.ageLabel(date))"
-        }
-        .joined(separator: " · ")
-    }
-
-    private static func ageLabel(_ date: Date) -> String {
-        let seconds = max(0, Date().timeIntervalSince(date))
-        if seconds < 90 { return "just now" }
-        let minutes = Int(seconds / 60)
-        if minutes < 60 { return "\(minutes) min ago" }
-        let hours = Int(seconds / 3600)
-        if hours < 24 { return "\(hours) h ago" }
-        return "\(hours / 24) d ago"
-    }
 }
 
 struct BrowserToolbarButton: View {

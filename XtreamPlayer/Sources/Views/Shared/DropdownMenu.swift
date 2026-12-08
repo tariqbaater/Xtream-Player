@@ -53,17 +53,22 @@ struct DropdownMenu<Label: View, Content: View>: View {
     /// the panel below the toolbar row means it never covers neighbouring
     /// buttons, while the caller still gets a small visual gap.
     private let panelTopOffset: CGFloat
+    /// For triggers near the bottom of a panel: pushes the popover above the
+    /// trigger instead of letting it run off the window.
+    private let panelBottomOffset: CGFloat
     private let label: (Bool, Bool) -> Label
     private let content: (@escaping () -> Void) -> Content
 
     init(
         alignment: Alignment = .topTrailing,
         panelTopOffset: CGFloat = 32,
+        panelBottomOffset: CGFloat = 0,
         @ViewBuilder label: @escaping (Bool, Bool) -> Label,
         @ViewBuilder content: @escaping (@escaping () -> Void) -> Content
     ) {
         self.alignment = alignment
         self.panelTopOffset = panelTopOffset
+        self.panelBottomOffset = panelBottomOffset
         self.label = label
         self.content = content
     }
@@ -91,6 +96,7 @@ struct DropdownMenu<Label: View, Content: View>: View {
                 .themeShadow(.dropdown)
                 .fixedSize()
                 .padding(.top, panelTopOffset)
+                .padding(.bottom, panelBottomOffset)
                 .onHover { hovering in
                     controller.overPanel = hovering
                 }

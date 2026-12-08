@@ -161,6 +161,33 @@ private struct WindowChromeConfigurator: NSViewRepresentable {
             window.titlebarSeparatorStyle = .none
             window.isMovableByWindowBackground = false
             showTrafficLights()
+            positionTrafficLights()
+        }
+
+        /// AppKit pins the standard buttons to the very corner, which puts them
+        /// hard against the sidebar panel's rim. Move the whole group inwards so
+        /// the lights sit inside the panel with Finder-like breathing room.
+        private func positionTrafficLights() {
+            guard let window,
+                  let closeButton = window.standardWindowButton(.closeButton),
+                  let group = closeButton.superview,
+                  let host = group.superview else { return }
+
+            let inset: CGFloat = 28
+            let desiredInWindow = NSPoint(x: inset, y: window.frame.height - inset)
+            let desired = host.convert(desiredInWindow, from: nil)
+            let current = host.convert(
+                NSPoint(x: closeButton.frame.midX, y: closeButton.frame.midY),
+                from: group
+            )
+            let dx = desired.x - current.x
+            let dy = desired.y - current.y
+            // Re-applied on key/resize; skip no-op passes so AppKit's own
+            // layout does not fight a same-value frame write.
+            guard abs(dx) > 0.5 || abs(dy) > 0.5 else { return }
+            group.setFrameOrigin(
+                NSPoint(x: group.frame.origin.x + dx, y: group.frame.origin.y + dy)
+            )
         }
 
         /// AppKit can reset alpha after the window changes key or resizes.

@@ -4,15 +4,13 @@ struct SidebarView: View {
     @EnvironmentObject private var state: AppState
     @AppStorage("sidebarCategoriesExpanded") private var categoriesExpanded = true
     @AppStorage("sidebarGenresExpanded") private var genresExpanded = true
-    @State private var signOutHovering = false
-    @State private var showingSignOutConfirmation = false
 
     var body: some View {
         VStack(spacing: 0) {
             // The card reaches up into the titlebar so the traffic lights sit
             // inside it. This spacer keeps the first header below the lights
             // and outside the titlebar's hit zone.
-            Color.clear.frame(height: 20)
+            Color.clear.frame(height: 28)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -164,45 +162,9 @@ struct SidebarView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: Theme.Space.lg) {
-            Button {
-                showingSignOutConfirmation = true
-            } label: {
-                HStack(spacing: Theme.Space.xsPlus) {
-                    Image(systemName: "rectangle.portrait.and.arrow.right")
-                        .font(.system(size: Theme.TextSize.caption, weight: .semibold))
-                    Text("Sign out")
-                        .font(.system(size: Theme.TextSize.body, weight: .medium))
-                }
-                .foregroundStyle(signOutHovering ? Theme.textPrimary : Theme.textSecondary)
-                .padding(.horizontal, Theme.Space.sm)
-                .padding(.vertical, Theme.Space.xsPlus)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.xsPlus, style: .continuous)
-                        .fill(signOutHovering ? Theme.sidebarHover : .clear)
-                )
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { signOutHovering = $0 }
-            .help("Sign out of the current source")
-            .confirmationDialog(
-                "Sign out of Xtream Player?",
-                isPresented: $showingSignOutConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button("Sign Out", role: .destructive) { state.logout() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(state.session?.sourceKind == .m3u
-                     ? "All saved sources and their cached listings will be removed from this Mac. You'll need to add them again."
-                     : "All saved sources and credentials will be removed from this Mac. You'll need to sign in again.")
-            }
-
-            Spacer()
-        }
-        .padding(.horizontal, Theme.Space.xl)
-        .padding(.vertical, Theme.Space.sm)
+        AccountMenu()
+            .padding(.horizontal, Theme.Space.md)
+            .padding(.vertical, Theme.Space.sm)
     }
 }
 
