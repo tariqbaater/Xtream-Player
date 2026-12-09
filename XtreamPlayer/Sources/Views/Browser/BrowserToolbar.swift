@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 
 enum BrowserChrome {
-    /// 56 pt title row on the traffic-light line plus the 52 pt control row.
-    /// The title row is taller so the sidebar toggle shares the lights' centre.
+    /// 56 pt window-controls strip plus the 52 pt control row. The strip keeps
+    /// the same height as the traffic-light line so hover controls never shift
+    /// the catalogue below it.
     static let height: CGFloat = 108
 
     /// Movies/Series open on a hero. Only then can the catalogue run under the
@@ -21,13 +22,12 @@ enum BrowserChrome {
 }
 
 /// Finder-style content toolbar. Compact height, plain glyph buttons, a quiet
-/// title and a search pill on the trailing side. The sidebar owns the traffic
-/// lights, so this row starts inside the content column.
+/// title and a search pill on the trailing side. Window controls (traffic
+/// lights and sidebar toggle) float above the first strip from RootView.
 
 struct BrowserToolbar: View {
     @EnvironmentObject private var state: AppState
     @FocusState private var searchFocused: Bool
-    @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
     /// Raw keystrokes stay in this leaf view. Writing every character into
     /// `AppState.searchText` broadcast `objectWillChange` to the whole app —
     /// sidebar, live guide and every visible card rebuilt before the debounce
@@ -37,27 +37,12 @@ struct BrowserToolbar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // The sidebar toggle sits on the traffic-light line. The 56 pt
-            // strip centres it with the lights, so the control row below
-            // stays clear of both.
-            HStack(spacing: Theme.Space.smPlus) {
-                BrowserToolbarButton(
-                    systemName: "sidebar.left",
-                    help: sidebarCollapsed ? "Show sidebar" : "Hide sidebar",
-                    // The titlebar overlay can swallow the outer edge of the
-                    // strip. Give the button the full strip height so the
-                    // centre stays clickable like the traffic lights.
-                    hitHeight: 56
-                ) {
-                    withAnimation(.easeInOut(duration: 0.2)) { sidebarCollapsed.toggle() }
-                }
-
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, toolbarLeadingInset)
-            .padding(.trailing, Theme.Space.xxlPlus)
-            .frame(maxWidth: .infinity)
-            .frame(height: 56)
+            // Reserved strip on the window-controls line. The traffic-light
+            // pill and its sidebar toggle float above this row from RootView,
+            // switching between hover chrome and pinned sidebar chrome.
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: 56)
 
             HStack(spacing: Theme.Space.smPlus) {
                 if state.detailTarget != nil || state.personTarget != nil {
@@ -168,14 +153,6 @@ struct BrowserToolbar: View {
 
     private var showsHeroUnderChrome: Bool {
         BrowserChrome.showsHero(in: state)
-    }
-
-    /// Collapsed sidebar leaves traffic lights over the top strip. Only the
-    /// titlebar row needs the extra inset; the control row sits below the
-    /// lights and keeps the normal content inset.
-    private var toolbarLeadingInset: CGFloat {
-        if sidebarCollapsed { return 92 }
-        return Theme.Space.xxlPlus
     }
 
     @ViewBuilder
