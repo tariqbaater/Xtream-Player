@@ -259,7 +259,7 @@ struct FinderSidebarRow: View {
                     .frame(width: 18)
                 Text(title)
                     .font(.system(size: Theme.TextSize.subhead, weight: selected ? .medium : .regular))
-                    .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
+                    .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 0)

@@ -8,13 +8,15 @@ import SwiftUI
 enum Theme {
     // MARK: Core palette
 
-    static let background = Color(red: 0.043, green: 0.047, blue: 0.058)
+    /// #1D1C1F — window and content backdrop.
+    static let background = Color(red: 0.11373, green: 0.10980, blue: 0.12157)
     static let surface = Color(red: 0.070, green: 0.077, blue: 0.093)
     static let surfaceRaised = Color(red: 0.110, green: 0.120, blue: 0.145)
     /// Finder-style browser split: the sidebar reads one step darker than the
     /// content pane, so the traffic lights sit on a clearly defined panel.
     static let sidebarSurface = Color(red: 0.105, green: 0.107, blue: 0.113)
-    static let browserSurface = Color(red: 0.150, green: 0.152, blue: 0.160)
+    /// Matches the window backdrop so artwork sits on one continuous dark field.
+    static let browserSurface = Color(red: 0.11373, green: 0.10980, blue: 0.12157)
     static let sidebarSelection = Color.white.opacity(0.11)
     static let sidebarHover = Color.white.opacity(0.055)
     /// Apple Action Blue. Used for focus, selection, progress and primary CTAs.
@@ -29,7 +31,8 @@ enum Theme {
 
     // MARK: Text
 
-    static let textPrimary = Color.white.opacity(0.94)
+    /// #EFFFF1 — warm white for titles and primary copy.
+    static let textPrimary = Color(red: 0.93725, green: 1.0, blue: 0.94510)
     static let textSecondary = Color.white.opacity(0.55)
     /// 0.35 on this background is below WCAG AA for small text; 0.58 keeps the
     /// quiet hierarchy while staying legible at 10–11 pt.

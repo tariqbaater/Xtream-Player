@@ -138,15 +138,15 @@ struct ForYouHero: View {
         ZStack {
             LinearGradient(
                 colors: [
-                    Color.black.opacity(0.88),
-                    Color.black.opacity(0.46),
-                    Color.black.opacity(0.06)
+                    Color.black.opacity(0.62),
+                    Color.black.opacity(0.26),
+                    Color.black.opacity(0.02)
                 ],
                 startPoint: .leading,
                 endPoint: .trailing
             )
             LinearGradient(
-                colors: [.clear, .clear, Theme.background.opacity(0.94)],
+                colors: [.clear, .clear, Theme.background.opacity(0.82)],
                 startPoint: .top,
                 endPoint: .bottom
             )
