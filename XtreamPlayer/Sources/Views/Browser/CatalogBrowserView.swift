@@ -344,7 +344,7 @@ struct RecommendationFeed: View {
     }
 
     private var picks: [CatalogItem] {
-        state.suggestions(for: state.section)
+        state.heroPicks(for: state.section)
     }
 }
 

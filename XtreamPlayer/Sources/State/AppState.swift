@@ -723,6 +723,9 @@ final class AppState: ObservableObject {
     /// user enters it again so switching sections does not show the same shelf.
     private var suggestionsCache: [Section: (signature: String, items: [CatalogItem])] = [:]
     private var suggestionsRotation: [Section: UInt64] = [:]
+    /// The hero shelf draws from the whole visible catalog instead of the
+    /// taste-based shortlist. It reshuffles on each visit to the section.
+    private var heroCache: [Section: (signature: String, items: [CatalogItem])] = [:]
     private let suggestionsSessionSeed = UInt64.random(in: 0 ... .max)
     /// Item totals after hidden categories are removed, rebuilt when either the
     /// catalog or the hidden set changes.
@@ -1061,6 +1064,7 @@ final class AppState: ObservableObject {
             guard let self else { return }
             self.itemsCache.removeAll()
             self.suggestionsCache.removeAll()
+            self.heroCache.removeAll()
             self.objectWillChange.send()
         }
 
@@ -1430,6 +1434,7 @@ final class AppState: ObservableObject {
         itemsCache.removeAll()
         visibleItemCountCache.removeAll()
         suggestionsCache.removeAll()
+        heroCache.removeAll()
         suggestionsRotation.removeAll()
         sourcePickerPresented = false
         sourcesViewPresented = false
@@ -1492,6 +1497,7 @@ final class AppState: ObservableObject {
         itemsCache.removeAll()
         visibleItemCountCache.removeAll()
         suggestionsCache.removeAll()
+        heroCache.removeAll()
         suggestionsRotation.removeAll()
         categorySettingsSection = nil
         sourcePickerPresented = false
@@ -1546,6 +1552,7 @@ final class AppState: ObservableObject {
             suggestionsRotation[section, default: 0] &+= 1
         }
         suggestionsCache.removeValue(forKey: section)
+        heroCache.removeValue(forKey: section)
         self.section = section
         searchText = ""
         detailTarget = nil
@@ -1897,6 +1904,47 @@ final class AppState: ObservableObject {
         }
 
         suggestionsCache[section] = (signature, picks)
+        return picks
+    }
+
+    /// Hero shelf source: the whole visible library, not the taste shortlist.
+    /// A per-visit deterministic shuffle keeps the opening frame fresh while
+    /// staying stable for every render until the section is entered again.
+    func heroPicks(for section: Section, limit: Int = 8) -> [CatalogItem] {
+        let all = catalog[section] ?? []
+        guard !all.isEmpty else { return [] }
+
+        let rotation = suggestionsRotation[section, default: 0]
+        let hidden = (hiddenCategories[section] ?? []).sorted().map { String($0) }.joined(separator: ",")
+        let stamp = catalogUpdatedAt[section]?.timeIntervalSince1970 ?? 0
+        let signature = "\(stamp)|\(sortOrder(for: section).rawValue)|\(hidden)|\(suggestionsSessionSeed)|\(rotation)|\(all.count)"
+        if let cached = heroCache[section], cached.signature == signature {
+            return cached.items
+        }
+
+        let seed = suggestionsSessionSeed &* 31 &+ rotation &* 1_000_003
+        func stableOrder(_ id: String) -> UInt64 {
+            var hash = seed
+            hash ^= 1469598103934665603
+            hash &*= 1099511628211
+            for byte in id.utf8 {
+                hash ^= UInt64(byte)
+                hash &*= 1099511628211
+            }
+            return hash
+        }
+
+        let shuffled = all
+            .filter { isItemVisible($0, in: section) }
+            .sorted { lhs, rhs in
+                let left = stableOrder(lhs.id)
+                let right = stableOrder(rhs.id)
+                if left != right { return left < right }
+                return lhs.id < rhs.id
+            }
+
+        let picks = Array(shuffled.prefix(limit))
+        heroCache[section] = (signature, picks)
         return picks
     }
 
