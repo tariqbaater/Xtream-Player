@@ -288,6 +288,16 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// One genre card in the Search pane's Browse grid, merged across the two
+    /// VOD libraries and backed by real library artwork.
+    struct BrowseGenreTile: Identifiable, Hashable {
+        let id: String
+        let name: String
+        let section: Section
+        let count: Int
+        let image: URL?
+    }
+
     // Login form
     @Published var sourceKind: SourceKind
     /// User-defined label for the connection being added.
@@ -323,6 +333,8 @@ final class AppState: ObservableObject {
         didSet { scheduleSearchDebounce() }
     }
     @Published private(set) var activeSearchQuery = ""
+    /// Apple TV-style Search pane, independent of the three library sections.
+    @Published private(set) var isGlobalSearchActive = false
     @Published private(set) var categorySelection: [Section: CategorySelection] = [:]
     @Published private(set) var categories: [Section: [Category]] = [:]
     @Published private(set) var categoryCounts: [Section: [String: Int]] = [:]
@@ -379,6 +391,12 @@ final class AppState: ObservableObject {
     /// own key handling; closing here keeps both paths consistent.
     func focusCatalogSearch() {
         commandPalettePresented = false
+        // Landing pages hide the inline field; ⌘F opens the cross-library
+        // search pane there instead of focusing a view that is not mounted.
+        if !isGlobalSearchActive, section != .live, isCategoryOverview(section) {
+            showGlobalSearch()
+            return
+        }
         focusSearchRequest += 1
     }
 
@@ -410,16 +428,14 @@ final class AppState: ObservableObject {
             guard query != activeSearchQuery else { return }
             activeSearchQuery = query
             itemsCache.removeAll()
-            genreItemsCache.removeAll()
             return
         }
         searchDebounceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 180_000_000)
+            try? await Task.sleep(nanoseconds: 90_000_000)
             guard let self, !Task.isCancelled else { return }
             guard self.activeSearchQuery != query else { return }
             self.activeSearchQuery = query
             self.itemsCache.removeAll()
-            self.genreItemsCache.removeAll()
         }
     }
 
@@ -431,8 +447,9 @@ final class AppState: ObservableObject {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if activeSearchQuery != query {
             activeSearchQuery = query
+            // Genre slices are query-independent, so keep them warm; only the
+            // section listings carry the query in their cache key.
             itemsCache.removeAll()
-            genreItemsCache.removeAll()
         }
         // Assign last: `searchText`'s didSet then sees the query already
         // applied and skips scheduling a duplicate debounce task.
@@ -726,6 +743,20 @@ final class AppState: ObservableObject {
     /// The hero shelf draws from the whole visible catalog instead of the
     /// taste-based shortlist. It reshuffles on each visit to the section.
     private var heroCache: [Section: (signature: String, items: [CatalogItem])] = [:]
+    /// Lower-cased titles per section, rebuilt only when that catalog or the
+    /// hidden-folder set changes. Searching then avoids re-folding 20k titles
+    /// on every keystroke.
+    private struct SearchIndexEntry {
+        let item: CatalogItem
+        let title: String
+    }
+    private var searchIndexCache: [Section: (signature: String, entries: [SearchIndexEntry])] = [:]
+    /// Cross-library results, keyed by the exact query so deleting characters
+    /// back to a previous query is an immediate dictionary hit.
+    private var globalSearchResultsCache: [String: (signature: String, items: [CatalogItem])] = [:]
+    /// Browse tiles for the Search pane. They depend on the library, not the
+    /// query, so typing never rebuilds them.
+    private var browseGenreCache: [BrowseGenreTile]?
     private let suggestionsSessionSeed = UInt64.random(in: 0 ... .max)
     /// Item totals after hidden categories are removed, rebuilt when either the
     /// catalog or the hidden set changes.
@@ -742,6 +773,8 @@ final class AppState: ObservableObject {
     /// Synthetic folder for streams the panel shipped without a category.
     /// `nonisolated` because the detached normaliser builds this folder too.
     nonisolated static let uncategorizedID = "xtream:uncategorized"
+    /// Upper bound for the Search pane's result grid.
+    nonisolated static let maxGlobalSearchResults = 180
 
     private let defaults = UserDefaults.standard
     private var libraryObserver: AnyCancellable?
@@ -1423,7 +1456,11 @@ final class AppState: ObservableObject {
         livePreviewID = nil
         liveQueue = []
         section = .live
+        isGlobalSearchActive = false
         resetSearch()
+        searchIndexCache.removeAll()
+        globalSearchResultsCache.removeAll()
+        browseGenreCache = nil
         categorySelection = [:]
         categoryCounts = [:]
         categories = [:]
@@ -1479,7 +1516,11 @@ final class AppState: ObservableObject {
         personTarget = nil
         livePreviewID = nil
         liveQueue = []
+        isGlobalSearchActive = false
         resetSearch()
+        searchIndexCache.removeAll()
+        globalSearchResultsCache.removeAll()
+        browseGenreCache = nil
         categorySelection = [:]
         categoryCounts = [:]
         categories = [:]
@@ -1541,7 +1582,18 @@ final class AppState: ObservableObject {
     }
 
     func select(_ section: Section) {
-        guard supports(section), self.section != section else { return }
+        guard supports(section) else { return }
+        if isGlobalSearchActive {
+            if self.section == section {
+                isGlobalSearchActive = false
+                resetSearch()
+                detailTarget = nil
+                personTarget = nil
+                return
+            }
+            isGlobalSearchActive = false
+        }
+        guard self.section != section else { return }
         cancelHeroMetadataWork()
         // Entering a section again is a new visit: let For You reshuffle its
         // pool instead of restoring the previous shortlist. The first visit
@@ -1568,6 +1620,7 @@ final class AppState: ObservableObject {
 
     /// Open a provider folder.
     func openCategory(_ id: String) {
+        isGlobalSearchActive = false
         categorySelection[section] = .category(id)
         itemsCache.removeAll()
         searchText = ""
@@ -1578,6 +1631,7 @@ final class AppState: ObservableObject {
 
     /// Show every item in the section, ignoring folders.
     func showAllItems() {
+        isGlobalSearchActive = false
         categorySelection[section] = .all
         itemsCache.removeAll()
         searchText = ""
@@ -1588,6 +1642,7 @@ final class AppState: ObservableObject {
 
     /// Back to the folder grid.
     func backToCategories() {
+        isGlobalSearchActive = false
         categorySelection.removeValue(forKey: section)
         itemsCache.removeAll()
         searchText = ""
@@ -1597,6 +1652,7 @@ final class AppState: ObservableObject {
     }
 
     func showFavorites() {
+        isGlobalSearchActive = false
         categorySelection[section] = .favorites
         itemsCache.removeAll()
         searchText = ""
@@ -1612,6 +1668,7 @@ final class AppState: ObservableObject {
     }
 
     func showContinueWatching() {
+        isGlobalSearchActive = false
         categorySelection[section] = .continueWatching
         itemsCache.removeAll()
         searchText = ""
@@ -1620,11 +1677,51 @@ final class AppState: ObservableObject {
     }
 
     func showSuggested() {
+        isGlobalSearchActive = false
         categorySelection[section] = .suggested
         itemsCache.removeAll()
         searchText = ""
         detailTarget = nil
         personTarget = nil
+    }
+
+    /// Open the dedicated cross-library search pane. Both VOD catalogs are
+    /// needed, so kick off any missing loads and focus the field.
+    func showGlobalSearch() {
+        if isGlobalSearchActive {
+            // Returning from a title opened out of search: drop the detail page
+            // first, then put the cursor back in the field.
+            detailTarget = nil
+            personTarget = nil
+            focusSearchRequest += 1
+            return
+        }
+        cancelHeroMetadataWork()
+        isGlobalSearchActive = true
+        detailTarget = nil
+        personTarget = nil
+        resetSearch()
+        resetLivePreview()
+        for section in [Section.movies, .series] where supports(section) {
+            if catalog[section] == nil, errors[section] == nil, !loading.contains(section) {
+                Task { await load(section) }
+            }
+        }
+        focusSearchRequest += 1
+    }
+
+    /// Open a genre from the search pane's Browse grid, switching into the
+    /// library that owns it.
+    func showGenre(_ key: String, in section: Section) {
+        guard section != .live, supports(section) else { return }
+        isGlobalSearchActive = false
+        if self.section != section { select(section) }
+        categorySelection[section] = .genre(key)
+        itemsCache.removeAll()
+        searchText = ""
+        detailTarget = nil
+        personTarget = nil
+        resetLivePreview()
     }
 
     /// Remember the collection the user was on so returning from its detail
@@ -1637,6 +1734,7 @@ final class AppState: ObservableObject {
     /// Movies-only collection view. Without a key it opens the TMDb settings
     /// tab instead of showing an empty feature.
     func showCollections() {
+        isGlobalSearchActive = false
         guard supports(.movies) else { return }
         guard hasTMDbKey else {
             openSources(tab: .tmdb)
@@ -1656,6 +1754,7 @@ final class AppState: ObservableObject {
     }
 
     func openCollection(_ id: String) {
+        isGlobalSearchActive = false
         guard section == .movies else { return }
         lastFocusedCollectionID = id
         categorySelection[.movies] = .collection(id)
@@ -1685,6 +1784,7 @@ final class AppState: ObservableObject {
 
     /// Open the full poster grid for one provider-derived genre.
     func showGenre(_ key: String) {
+        isGlobalSearchActive = false
         categorySelection[section] = .genre(key)
         itemsCache.removeAll()
         searchText = ""
@@ -2063,11 +2163,67 @@ final class AppState: ObservableObject {
         genreRows[section] ?? []
     }
 
+    /// Search pane Browse tiles. Built once per catalog/genre rebuild, so
+    /// opening Search does not rescan every genre over the whole library.
+    func browseGenres() -> [BrowseGenreTile] {
+        if let cached = browseGenreCache { return cached }
+
+        var order: [String] = []
+        var names: [String: String] = [:]
+        var movieCounts: [String: Int] = [:]
+        var seriesCounts: [String: Int] = [:]
+
+        for section in [Section.movies, .series] {
+            for row in genres(for: section) {
+                if names[row.id] == nil {
+                    names[row.id] = row.name
+                    order.append(row.id)
+                }
+                if section == .movies {
+                    movieCounts[row.id, default: 0] += row.count
+                } else {
+                    seriesCounts[row.id, default: 0] += row.count
+                }
+            }
+        }
+
+        let tiles = order.map { id -> BrowseGenreTile in
+            let movies = movieCounts[id, default: 0]
+            let series = seriesCounts[id, default: 0]
+            let preferred: Section = movies >= series ? .movies : .series
+            return BrowseGenreTile(
+                id: id,
+                name: names[id] ?? id,
+                section: preferred,
+                count: movies + series,
+                image: genrePreviewArtwork(for: id, preferred: preferred)
+            )
+        }
+        browseGenreCache = tiles
+        return tiles
+    }
+
+    /// First title with artwork in the genre. Scans unsorted and stops early:
+    /// the Browse grid only needs a recognisable poster, not a ranked slice.
+    private func genrePreviewArtwork(for key: String, preferred: Section) -> URL? {
+        let fallback: Section = preferred == .movies ? .series : .movies
+        for candidate in [preferred, fallback] {
+            for item in catalog[candidate] ?? [] where item.image != nil {
+                guard isItemVisible(item, in: candidate) else { continue }
+                if genres(for: item, in: candidate).contains(key) {
+                    return item.image
+                }
+            }
+        }
+        return nil
+    }
+
     /// Rebuilds the genre shelves from the current catalog. This is cheap
     /// enough to run when a batch of movie details arrives — it only walks the
     /// two VOD catalogs and the small hidden-folder set.
     private func rebuildGenreRows() {
         genreItemsCache.removeAll()
+        browseGenreCache = nil
         var next: [Section: [GenreRowData]] = [:]
         for section in [Section.movies, .series] {
             // `GenreCatalog.key(for:)` folds each string and scans every genre
@@ -2111,6 +2267,12 @@ final class AppState: ObservableObject {
             }
         }
         genreRows = next
+        // Fold the titles now, while the catalog pass is already running, so
+        // the first keystroke in Search is a pure scan. The signature check
+        // makes this a no-op on later metadata batches.
+        for section in [Section.movies, .series] {
+            _ = searchIndex(for: section)
+        }
     }
 
     func clearFilters() {
@@ -2541,6 +2703,89 @@ final class AppState: ObservableObject {
     private func visibleOnly(_ items: [CatalogItem], in section: Section) -> [CatalogItem] {
         guard let hidden = hiddenCategories[section], !hidden.isEmpty else { return items }
         return items.filter { isItemVisible($0, in: section) }
+    }
+
+    /// Lower-cased, visibility-filtered titles for one section. Rebuilt only
+    /// when the catalog or hidden-folder set changes, so a keystroke is a
+    /// string scan instead of 20k `lowercased()` calls plus folder checks.
+    private func searchIndex(for section: Section) -> [SearchIndexEntry] {
+        let stamp = catalogUpdatedAt[section]?.timeIntervalSince1970 ?? 0
+        let signature = "\(catalog[section]?.count ?? 0)|\(stamp)|\(hiddenCategoriesRevision)"
+        if let cached = searchIndexCache[section], cached.signature == signature {
+            return cached.entries
+        }
+        let entries = (catalog[section] ?? []).compactMap { item -> SearchIndexEntry? in
+            guard isItemVisible(item, in: section) else { return nil }
+            return SearchIndexEntry(item: item, title: item.title.lowercased())
+        }
+        searchIndexCache[section] = (signature, entries)
+        return entries
+    }
+
+    /// Cross-library search for the Search pane. Movies and Series are matched
+    /// together against title and cast, whose folder visibility still applies.
+    /// Title matches rank above cast-only matches; ties use rating and year.
+    func globalSearchResults() -> [CatalogItem] {
+        let query = activeSearchQuery
+        guard !query.isEmpty else { return [] }
+        let sections: [Section] = [.movies, .series].filter { supports($0) }
+
+        let hiddenStamp = String(hiddenCategoriesRevision)
+        let movieStamp = catalogUpdatedAt[.movies]?.timeIntervalSince1970 ?? 0
+        let seriesStamp = catalogUpdatedAt[.series]?.timeIntervalSince1970 ?? 0
+        let signature = "\(query)|\(hiddenStamp)|\(castIndex.generation)|\(catalog[.movies]?.count ?? 0)|\(catalog[.series]?.count ?? 0)|\(movieStamp)|\(seriesStamp)"
+        if let cached = globalSearchResultsCache[query], cached.signature == signature {
+            return cached.items
+        }
+
+        struct Ranked {
+            let item: CatalogItem
+            let title: String
+            let tier: Int
+            let rating: Double
+            let year: Int
+        }
+
+        var ranked: [Ranked] = []
+        for section in sections {
+            let kind: CatalogItem.Kind = section == .movies ? .movie : .series
+            let actorIDs = castIndex.itemIDs(matching: query, kind: kind)
+            for entry in searchIndex(for: section) {
+                let titleHit = entry.title.contains(query)
+                guard titleHit || actorIDs.contains(entry.item.id) else { continue }
+                let tier: Int
+                if entry.title == query {
+                    tier = 0
+                } else if entry.title.hasPrefix(query) {
+                    tier = 1
+                } else if titleHit {
+                    tier = 2
+                } else {
+                    tier = 3
+                }
+                ranked.append(Ranked(
+                    item: entry.item,
+                    title: entry.title,
+                    tier: tier,
+                    rating: entry.item.rating ?? 0,
+                    year: entry.item.year ?? 0
+                ))
+            }
+        }
+
+        ranked.sort { lhs, rhs in
+            if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
+            if lhs.rating != rhs.rating { return lhs.rating > rhs.rating }
+            if lhs.year != rhs.year { return lhs.year > rhs.year }
+            return lhs.title < rhs.title
+        }
+
+        // The pane is a "Top Results" shelf, not a full catalog dump. Keeping
+        // the list bounded keeps rebuilds cheap on broad queries.
+        let items = ranked.prefix(Self.maxGlobalSearchResults).map(\.item)
+        if globalSearchResultsCache.count > 12 { globalSearchResultsCache.removeAll() }
+        globalSearchResultsCache[query] = (signature, items)
+        return items
     }
 
     // MARK: Sorting

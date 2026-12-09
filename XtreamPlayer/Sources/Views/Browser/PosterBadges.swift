@@ -14,6 +14,22 @@ struct PosterWatchedBadge: View {
     }
 }
 
+/// Shared compact text badge for artwork metadata (rating, release year).
+struct PosterTextBadge: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: Theme.TextSize.microPlus, weight: .semibold))
+            .foregroundStyle(Theme.Cinematic.textOnArtwork)
+            .monospacedDigit()
+            .padding(.horizontal, Theme.Space.xs)
+            .frame(minWidth: 22, minHeight: 22)
+            .background(Theme.Cinematic.scrimControl, in: Capsule())
+            .overlay(Capsule().stroke(Theme.overlayStrong, lineWidth: 1))
+    }
+}
+
 /// Vertical stack of poster metadata badges. Year/rating and genre marks stay
 /// together on the trailing edge, clear of the top-left completed marker.
 struct PosterStatusStack: View {
@@ -24,14 +40,7 @@ struct PosterStatusStack: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: Theme.Space.xs) {
             if let badgeText {
-                Text(badgeText)
-                    .font(.system(size: Theme.TextSize.microPlus, weight: .semibold))
-                    .foregroundStyle(Theme.Cinematic.textOnArtwork)
-                    .monospacedDigit()
-                    .padding(.horizontal, Theme.Space.xs)
-                    .frame(minWidth: 22, minHeight: 22)
-                    .background(Theme.Cinematic.scrimControl, in: Capsule())
-                    .overlay(Capsule().stroke(Theme.overlayStrong, lineWidth: 1))
+                PosterTextBadge(text: badgeText)
             }
 
             ForEach(Array(genreKeys.prefix(maxGenres)), id: \.self) { key in

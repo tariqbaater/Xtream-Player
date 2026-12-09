@@ -84,13 +84,20 @@ struct RootView: View {
         .frame(minWidth: 960, minHeight: 620)
         .preferredColorScheme(.dark)
         .animation(.easeInOut(duration: 0.22), value: state.session == nil)
-        .background(WindowChromeConfigurator { showsTrafficLights = $0 })
+        .background(WindowChromeConfigurator { visible in
+            // Playback owns the frame; window chrome must not fade in over the
+            // video while the pointer crosses the top-left corner.
+            guard state.playerItem == nil else { return }
+            showsTrafficLights = visible
+        })
         .overlay(alignment: .topLeading) {
-            TrafficLightsOverlay(isVisible: showsTrafficLights, isPinned: !sidebarCollapsed)
-                .allowsHitTesting(!sidebarCollapsed || showsTrafficLights)
-                // The browser chrome runs under the titlebar; keep the pill on
-                // that same line instead of below SwiftUI's top safe area.
-                .ignoresSafeArea(edges: .top)
+            if state.playerItem == nil {
+                TrafficLightsOverlay(isVisible: showsTrafficLights, isPinned: !sidebarCollapsed)
+                    .allowsHitTesting(!sidebarCollapsed || showsTrafficLights)
+                    // The browser chrome runs under the titlebar; keep the pill
+                    // on that same line instead of below SwiftUI's top safe area.
+                    .ignoresSafeArea(edges: .top)
+            }
         }
         .overlay {
             if state.commandPalettePresented, state.session != nil, state.playerItem == nil {
@@ -99,7 +106,10 @@ struct RootView: View {
             }
         }
         .onChange(of: state.playerItem != nil) { _, streaming in
-            if streaming { state.commandPalettePresented = false }
+            if streaming {
+                state.commandPalettePresented = false
+                showsTrafficLights = false
+            }
         }
         // Saved credentials are checked once per launch; Sign Out turns this
         // off, so the form still appears when the user asks for it.

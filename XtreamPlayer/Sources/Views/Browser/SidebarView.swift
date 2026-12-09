@@ -8,9 +8,19 @@ struct SidebarView: View {
     var body: some View {
         VStack(spacing: 0) {
             // The card reaches up into the titlebar so the traffic lights sit
-            // inside it. This spacer keeps the first header below the lights
-            // and outside the titlebar's hit zone.
-            Color.clear.frame(height: 28)
+            // inside it. This spacer keeps the Search row and the first header
+            // below the lights and outside the titlebar's hit zone.
+            Color.clear.frame(height: 56)
+
+            FinderSidebarRow(
+                title: "Search",
+                icon: "magnifyingglass",
+                selected: state.isGlobalSearchActive
+            ) {
+                state.showGlobalSearch()
+            }
+            .padding(.horizontal, Theme.Space.lg)
+            .padding(.bottom, Theme.Space.xs)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -20,8 +30,9 @@ struct SidebarView: View {
                         FinderSidebarRow(
                             title: section.title,
                             icon: section.icon.replacingOccurrences(of: ".fill", with: ""),
-                            selected: state.section == section,
-                            onReload: { state.reload(section) }
+                            selected: !state.isGlobalSearchActive && state.section == section,
+                            onReload: { state.reload(section) },
+                            isReloading: state.isLoading(section)
                         ) {
                             state.select(section)
                         }
@@ -50,7 +61,7 @@ struct SidebarView: View {
                                 FinderSidebarRow(
                                     title: genre.name,
                                     icon: genre.icon ?? "tag",
-                                    selected: state.selection(for: state.section) == .genre(genre.id)
+                                    selected: !state.isGlobalSearchActive && state.selection(for: state.section) == .genre(genre.id)
                                 ) {
                                     state.showGenre(genre.id)
                                 }
@@ -103,7 +114,7 @@ struct SidebarView: View {
         FinderSidebarRow(
             title: "Favorites",
             icon: "heart",
-            selected: state.selection(for: state.section) == .favorites
+            selected: !state.isGlobalSearchActive && state.selection(for: state.section) == .favorites
         ) {
             state.showFavorites()
         }
@@ -112,7 +123,7 @@ struct SidebarView: View {
             FinderSidebarRow(
                 title: "Collections",
                 icon: "rectangle.stack",
-                selected: state.selection(for: state.section) == .collections
+                selected: !state.isGlobalSearchActive && state.selection(for: state.section) == .collections
             ) {
                 state.showCollections()
             }
@@ -123,7 +134,7 @@ struct SidebarView: View {
                 FinderSidebarRow(
                     title: "Continue Watching",
                     icon: "play.circle",
-                    selected: state.selection(for: state.section) == .continueWatching
+                    selected: !state.isGlobalSearchActive && state.selection(for: state.section) == .continueWatching
                 ) {
                     state.showContinueWatching()
                 }
@@ -133,7 +144,7 @@ struct SidebarView: View {
                 FinderSidebarRow(
                     title: "For You",
                     icon: "sparkles",
-                    selected: state.selection(for: state.section) == .suggested
+                    selected: !state.isGlobalSearchActive && state.selection(for: state.section) == .suggested
                 ) {
                     state.showSuggested()
                 }
@@ -146,7 +157,7 @@ struct SidebarView: View {
         FinderSidebarRow(
             title: "All \(state.section.shortTitle.lowercased())",
             icon: "square.grid.2x2",
-            selected: state.selection(for: state.section) == .all
+            selected: !state.isGlobalSearchActive && state.selection(for: state.section) == .all
         ) {
             state.showAllItems()
         }
@@ -155,7 +166,7 @@ struct SidebarView: View {
             FinderSidebarRow(
                 title: category.name,
                 icon: "folder",
-                selected: state.selection(for: state.section) == .category(category.id)
+                selected: !state.isGlobalSearchActive && state.selection(for: state.section) == .category(category.id)
             ) {
                 state.openCategory(category.id)
             }
@@ -249,6 +260,8 @@ struct FinderSidebarRow: View {
     let selected: Bool
     /// Sections get a hover-revealed reload control; plain rows leave it nil.
     var onReload: (() -> Void)? = nil
+    /// Swaps the reload glyph for a spinner while a provider fetch is running.
+    var isReloading = false
     let action: () -> Void
 
     @State private var hovering = false
@@ -276,16 +289,26 @@ struct FinderSidebarRow: View {
 
             if let onReload {
                 Button(action: onReload) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: Theme.TextSize.caption, weight: .semibold))
-                        .foregroundStyle(hovering ? Theme.textSecondary : Theme.textTertiary)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
+                    Group {
+                        if isReloading {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(Theme.textSecondary)
+                                .scaleEffect(0.8)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                                .foregroundStyle(hovering ? Theme.textSecondary : Theme.textTertiary)
+                        }
+                    }
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .opacity(hovering ? 1 : 0.4)
-                .help("Reload \(title)")
-                .accessibilityLabel("Reload \(title)")
+                .disabled(isReloading)
+                .opacity(isReloading || hovering ? 1 : 0.4)
+                .help(isReloading ? "Reloading \(title)" : "Reload \(title)")
+                .accessibilityLabel(isReloading ? "Reloading \(title)" : "Reload \(title)")
             }
         }
         .padding(.horizontal, Theme.Space.md)

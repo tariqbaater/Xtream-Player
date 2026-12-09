@@ -2,10 +2,12 @@ import AppKit
 import SwiftUI
 
 enum BrowserChrome {
-    /// 56 pt window-controls strip plus the 52 pt control row. The strip keeps
-    /// the same height as the traffic-light line so hover controls never shift
-    /// the catalogue below it.
-    static let height: CGFloat = 108
+    /// Height of the control row. Only panes that draw a hero put artwork
+    /// under the chrome; every other pane starts directly at this row, with no
+    /// empty window-controls strip above it.
+    static let height: CGFloat = 52
+    /// Window-controls strip used by the hero, which runs under the toolbar.
+    static let heroStrip: CGFloat = 56
 
     /// Movies/Series open on a hero. Only then can the catalogue run under the
     /// toolbar; every other pane starts below it.
@@ -17,7 +19,7 @@ enum BrowserChrome {
             && state.isCategoryOverview(state.section)
             && state.searchText.isEmpty
             && state.hasFolders(state.section)
-            && !state.suggestions(for: state.section).isEmpty
+            && !state.heroPicks(for: state.section).isEmpty
     }
 }
 
@@ -27,6 +29,7 @@ enum BrowserChrome {
 
 struct BrowserToolbar: View {
     @EnvironmentObject private var state: AppState
+    @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
     @FocusState private var searchFocused: Bool
     /// Raw keystrokes stay in this leaf view. Writing every character into
     /// `AppState.searchText` broadcast `objectWillChange` to the whole app —
@@ -37,16 +40,21 @@ struct BrowserToolbar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Reserved strip on the window-controls line. The traffic-light
-            // pill and its sidebar toggle float above this row from RootView,
-            // switching between hover chrome and pinned sidebar chrome.
-            Color.clear
-                .frame(maxWidth: .infinity)
-                .frame(height: 56)
+            // Only the hero needs the window-controls line reserved: its
+            // artwork runs edge-to-edge beneath the chrome. Other panes start
+            // at the control row, so no dead strip sits above the content.
+            if showsHeroUnderChrome {
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: BrowserChrome.heroStrip)
+            }
 
             HStack(spacing: Theme.Space.smPlus) {
                 if state.detailTarget != nil || state.personTarget != nil {
-                    BrowserToolbarButton(systemName: "chevron.left", help: "Back to browsing") {
+                    BrowserToolbarButton(
+                        systemName: "chevron.left",
+                        help: state.isGlobalSearchActive ? "Back to search" : "Back to browsing"
+                    ) {
                         state.closeDetailPage()
                     }
                 } else if state.section != .live, state.browsingTitle(for: state.section) != nil {
@@ -57,13 +65,16 @@ struct BrowserToolbar: View {
 
                 // Library name stays on the search row, even while a detail
                 // page is open. It names the current library instead of the
-                // title being browsed.
-                Text(topBarTitle)
-                    .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(topBarSubtitle)
+                // title being browsed. The hero owns its own title, so avoid
+                // repeating the section name above it.
+                if !showsHeroUnderChrome {
+                    Text(topBarTitle)
+                        .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(topBarSubtitle)
+                }
 
                 Spacer(minLength: Theme.Space.xs)
 
@@ -96,13 +107,18 @@ struct BrowserToolbar: View {
                     sortMenu
                 }
 
-                BrowserToolbarButton(systemName: "command", help: "Commands") {
-                    state.commandPalettePresented = true
-                }
+                if !showsHeroUnderChrome,
+                   !state.isGlobalSearchActive,
+                   state.detailTarget == nil,
+                   state.personTarget == nil {
+                    BrowserToolbarButton(systemName: "command", help: "Commands") {
+                        state.commandPalettePresented = true
+                    }
 
-                searchField
+                    searchField
+                }
             }
-            .padding(.leading, Theme.Space.xxlPlus)
+            .padding(.leading, controlRowLeadingPadding)
             // Clear the overlay scrollbar that hugs the content edge.
             .padding(.trailing, Theme.Space.jumboPlus)
             .frame(maxWidth: .infinity)
@@ -153,6 +169,13 @@ struct BrowserToolbar: View {
 
     private var showsHeroUnderChrome: Bool {
         BrowserChrome.showsHero(in: state)
+    }
+
+    /// The collapsed sidebar leaves the traffic-light pill floating over the
+    /// content column. Keep the first control clear of its hit area.
+    private var controlRowLeadingPadding: CGFloat {
+        guard sidebarCollapsed, !showsHeroUnderChrome else { return Theme.Space.xxlPlus }
+        return 164
     }
 
     @ViewBuilder
@@ -305,12 +328,16 @@ struct BrowserToolbar: View {
     }
 
     private var topBarTitle: String {
+        // A title opened from the Search pane returns there, not to the
+        // library section it happens to belong to.
+        if state.isGlobalSearchActive { return "Search" }
         // Name the library itself: Live TV, Movies or Series. Detail pages
         // keep the library name here; the item's own title is in the page.
-        state.section.title
+        return state.section.title
     }
 
     private var topBarSubtitle: String {
+        if state.isGlobalSearchActive { return "Search results" }
         if state.personTarget != nil { return "Cast" }
         if let detail = state.detailTarget {
             return detail.kind == .series ? "Series details" : "Movie details"

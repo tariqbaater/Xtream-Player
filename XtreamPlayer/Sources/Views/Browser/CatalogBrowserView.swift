@@ -94,6 +94,10 @@ struct CatalogContentView: View {
         BrowserChrome.showsHero(in: state)
     }
 
+    private var showsSearchPane: Bool {
+        state.isGlobalSearchActive && !showsInlineDetail
+    }
+
     private var showsInlineDetail: Bool { state.detailTarget != nil || state.personTarget != nil }
 
     private var items: [CatalogItem] {
@@ -110,6 +114,8 @@ struct CatalogContentView: View {
                 PersonDetailPage(target: person)
             } else if let detail = state.detailTarget {
                 InlineDetailPage(target: detail)
+            } else if state.isGlobalSearchActive {
+                GlobalSearchView()
             } else if state.section == .live {
                 LiveBrowserView()
             } else if state.section == .movies, case .collections = state.selection(for: .movies) {
@@ -120,7 +126,7 @@ struct CatalogContentView: View {
                 itemArea
             }
         }
-        .padding(.top, showsHeroUnderChrome ? 0 : BrowserChrome.height)
+        .padding(.top, (showsHeroUnderChrome || showsSearchPane) ? 0 : BrowserChrome.height)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.browserSurface)
         .task(id: state.movieMetadataTrigger) {
@@ -468,7 +474,9 @@ struct PosterCard: View {
         // identifies the entry, so the "Up Next · S1E6" shelf text (and the
         // provider subtitle on movies) is noise inside the artwork.
         guard onRemoveFromResume == nil else { return nil }
-        if let yearBadge { return String(yearBadge) }
+        // Release years live in the leading corner on collection cards, away
+        // from the genre icon stack.
+        if yearBadge != nil { return nil }
         // Genres are rendered as icon badges for series. Only fall back to the
         // raw subtitle when there is no mapped genre icon to show.
         if item.kind == .series, !genreKeys.isEmpty { return nil }
@@ -509,10 +517,15 @@ struct PosterCard: View {
                 .themeArtworkScrim(.card)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
                 .overlay(alignment: .topLeading) {
-                    if library.isWatched(item) && onRemoveFromResume == nil {
-                        PosterWatchedBadge()
-                            .padding(Theme.Space.sm)
+                    HStack(spacing: Theme.Space.xs) {
+                        if let yearBadge {
+                            PosterTextBadge(text: String(yearBadge))
+                        }
+                        if library.isWatched(item) && onRemoveFromResume == nil {
+                            PosterWatchedBadge()
+                        }
                     }
+                    .padding(Theme.Space.sm)
                 }
                 .overlay(alignment: .bottom) {
                     ProgressBar(progress: item.progress)

@@ -25,11 +25,15 @@ struct MainView: View {
                     }
                     ZStack(alignment: .top) {
                         CatalogContentView()
-                        BrowserToolbar()
-                            // Dropdown panels extend below the toolbar. Without
-                            // this they are painted under CatalogContentView,
-                            // so the cards hide the lower part of the menu.
-                            .zIndex(100)
+                        if !state.isGlobalSearchActive
+                            || state.detailTarget != nil
+                            || state.personTarget != nil {
+                            BrowserToolbar()
+                                // Dropdown panels extend below the toolbar. Without
+                                // this they are painted under CatalogContentView,
+                                // so the cards hide the lower part of the menu.
+                                .zIndex(100)
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     // Toolbar floats over this column so a hero can run under
