@@ -97,7 +97,10 @@ extension PlayerView {
         .padding(.horizontal, Theme.Space.xxl)
         .padding(.top, Theme.Space.xl)
         .padding(.bottom, Theme.Space.jumboPlus)
-        .background(Theme.Cinematic.Scrim.playerTop.gradient)
+        // The video runs under the titlebar, so the top scrim has to reach the
+        // window edge too; otherwise the dark gradient starts one strip below
+        // it and leaves a visible step.
+        .background(Theme.Cinematic.Scrim.playerTop.gradient.ignoresSafeArea(edges: .top))
         .themeGlass(.subtle, shape: Rectangle())
     }
 

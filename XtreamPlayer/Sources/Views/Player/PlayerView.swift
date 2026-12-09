@@ -98,19 +98,12 @@ struct PlayerView: View {
         ZStack {
             Color.black
 
-            switch model.engine {
-            case .av:
-                if let player = model.avPlayer {
-                    // Keep AVKit's QuickTime-style bar out of the player even if
-                    // this engine is ever selected again; the app's transport
-                    // below is the single source of controls.
-                    AVPlayerSurface(player: player, showsControls: false)
-                }
-            case .vlc:
-                if let player = model.vlcPlayer {
-                    VLCVideoSurface(player: player)
-                }
-            }
+            // The window uses `fullSizeContentView`, so the titlebar line still
+            // belongs to the content. Without ignoring it here the player starts
+            // one titlebar below the window edge and leaves a black strip above
+            // the video until full screen. Chrome keeps its own inset.
+            videoSurface
+                .ignoresSafeArea()
 
             chrome
                 .opacity(chromeVisible ? 1 : 0)
@@ -226,6 +219,25 @@ struct PlayerView: View {
         .animation(.easeInOut(duration: 0.2), value: showChannels)
         .animation(.easeInOut(duration: 0.16), value: showInfo)
         .animation(.easeInOut(duration: 0.22), value: shouldOfferUpNext)
+    }
+
+    /// The engine's drawable, edge to edge. Chrome is laid out separately so
+    /// the video can run under the titlebar without moving the controls.
+    @ViewBuilder
+    private var videoSurface: some View {
+        switch model.engine {
+        case .av:
+            if let player = model.avPlayer {
+                // Keep AVKit's QuickTime-style bar out of the player even if
+                // this engine is ever selected again; the app's transport
+                // below is the single source of controls.
+                AVPlayerSurface(player: player, showsControls: false)
+            }
+        case .vlc:
+            if let player = model.vlcPlayer {
+                VLCVideoSurface(player: player)
+            }
+        }
     }
 
     /// Everything that floats over the video, grouped so it can fade as a unit.
