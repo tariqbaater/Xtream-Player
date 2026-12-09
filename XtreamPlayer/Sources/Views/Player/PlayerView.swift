@@ -91,6 +91,11 @@ struct PlayerView: View {
         ))
     }
 
+    /// Height of the window's titlebar line. The window keeps
+    /// `fullSizeContentView`, so the player draws over it and the top bar adds
+    /// this back as padding to keep its controls clear of the edge.
+    static let titlebarStrip: CGFloat = 28
+
     var isSeriesEpisode: Bool { item.seriesID != nil }
     var isCollectionMovie: Bool { item.collectionID != nil }
 

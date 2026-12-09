@@ -16,6 +16,10 @@ struct MainView: View {
                 }
                 .id(item.id)
                 .transition(.opacity)
+                // Cover the window's titlebar line as well. Without this the
+                // player starts one titlebar below the edge and leaves a black
+                // strip above the video until full screen.
+                .ignoresSafeArea()
             } else {
                 HStack(spacing: 0) {
                     if !sidebarCollapsed {
