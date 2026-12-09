@@ -45,9 +45,9 @@ struct XtreamPlayerApp: App {
                 Button("Reload Section") { state.reloadCurrentSection() }
                     .keyboardShortcut("r", modifiers: .command)
                 Button("Favorites") { state.showFavorites() }
-                    .keyboardShortcut("d", modifiers: .command)
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("Continue Watching") { state.showContinueWatching() }
-                    .keyboardShortcut("l", modifiers: [.command, .shift])
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
                     .disabled(state.section == .live)
                 Button("Close Player") { state.playerItem = nil }
                     .keyboardShortcut("w", modifiers: .command)

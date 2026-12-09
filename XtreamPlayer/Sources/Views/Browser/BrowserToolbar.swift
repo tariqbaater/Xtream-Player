@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum BrowserChrome {
@@ -110,12 +111,15 @@ struct BrowserToolbar: View {
                     sortMenu
                 }
 
-                searchField
+                BrowserToolbarButton(systemName: "command", help: "Commands") {
+                    state.commandPalettePresented = true
+                }
 
-                overflowMenu
+                searchField
             }
             .padding(.leading, Theme.Space.xxlPlus)
-            .padding(.trailing, Theme.Space.xxlPlus)
+            // Clear the overlay scrollbar that hugs the content edge.
+            .padding(.trailing, Theme.Space.jumboPlus)
             .frame(maxWidth: .infinity)
             .frame(height: 52)
         }
@@ -275,35 +279,6 @@ struct BrowserToolbar: View {
         }
     }
 
-    private var overflowMenu: some View {
-        DropdownMenu { hovering, open in
-            Image(systemName: "ellipsis")
-                .font(.system(size: Theme.TextSize.control, weight: .semibold))
-                .foregroundStyle(hovering || open ? Theme.textPrimary : Theme.textSecondary)
-                .frame(width: 26, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                        .fill(hovering || open ? Theme.fillHoverQuiet : .clear)
-                )
-                .contentShape(Rectangle())
-        } content: { close in
-            VStack(alignment: .leading, spacing: 0) {
-                DropdownRow(title: "Commands…", icon: "command") {
-                    close()
-                    state.commandPalettePresented = true
-                }
-                DropdownRow(title: "Reload Section", icon: "arrow.clockwise") {
-                    close()
-                    state.reloadCurrentSection()
-                }
-            }
-            .frame(width: 220, alignment: .leading)
-        }
-        .fixedSize()
-        .help("More actions")
-        .accessibilityLabel("More actions")
-    }
-
     private var subtitle: String {
         if state.section == .live {
             let count = state.liveChannels().count
@@ -379,6 +354,15 @@ struct BrowserToolbar: View {
         return "Search \(state.section.shortTitle.lowercased())"
     }
 
+    /// Width tracks the prompt instead of a fixed 200 pt slab: the field
+    /// should end where the placeholder does, not run to the window edge.
+    private var searchFieldWidth: CGFloat {
+        let font = NSFont.systemFont(ofSize: Theme.TextSize.body)
+        let text = (searchPlaceholder as NSString).size(withAttributes: [.font: font]).width
+        // Glyph + gap + horizontal padding, plus a little slack.
+        return ceil(text) + 11 + Theme.Space.xsPlus + Theme.Space.smPlus * 2 + 6
+    }
+
     private var searchField: some View {
         HStack(spacing: Theme.Space.xsPlus) {
             Image(systemName: "magnifyingglass")
@@ -426,7 +410,7 @@ struct BrowserToolbar: View {
             }
         }
         .padding(.horizontal, Theme.Space.smPlus)
-        .frame(width: 200, height: 28)
+        .frame(width: searchFieldWidth, height: 28)
         .background {
             RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                 .fill(.ultraThinMaterial)

@@ -62,7 +62,7 @@ struct CommandPaletteView: View {
                 "Navigate", "⌘3", "series shows tv seasons") { state.select(.series) }
         }
         add("favorites", "Favorites", "Saved items in this section", "heart.fill",
-            "Navigate", "⌘D", "favorites favourites saved liked") { state.showFavorites() }
+            "Navigate", "⇧⌘F", "favorites favourites saved liked") { state.showFavorites() }
         // The browser's search field is gone while the full-screen player is
         // up, so don't offer a command that can't do anything.
         if state.playerItem == nil {
@@ -73,7 +73,7 @@ struct CommandPaletteView: View {
         }
         if state.section != .live {
             add("continue", "Continue Watching", "Resume unfinished items", "play.circle",
-                "Navigate", "⇧⌘L", "continue watching resume unfinished") {
+                "Navigate", "⇧⌘C", "continue watching resume unfinished") {
                 state.showContinueWatching()
             }
         }

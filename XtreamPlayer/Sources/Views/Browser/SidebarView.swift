@@ -20,7 +20,8 @@ struct SidebarView: View {
                         FinderSidebarRow(
                             title: section.title,
                             icon: section.icon.replacingOccurrences(of: ".fill", with: ""),
-                            selected: state.section == section
+                            selected: state.section == section,
+                            onReload: { state.reload(section) }
                         ) {
                             state.select(section)
                         }
@@ -246,37 +247,55 @@ struct FinderSidebarRow: View {
     let title: String
     let icon: String
     let selected: Bool
+    /// Sections get a hover-revealed reload control; plain rows leave it nil.
+    var onReload: (() -> Void)? = nil
     let action: () -> Void
 
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: Theme.Space.md) {
-                Image(systemName: icon)
-                    .font(.system(size: Theme.TextSize.subhead, weight: .regular))
-                    .foregroundStyle(selected ? Theme.accentSoft : Theme.textTertiary)
-                    .frame(width: 18)
-                Text(title)
-                    .font(.system(size: Theme.TextSize.subhead, weight: selected ? .medium : .regular))
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 0)
+        HStack(spacing: 0) {
+            Button(action: action) {
+                HStack(spacing: Theme.Space.md) {
+                    Image(systemName: icon)
+                        .font(.system(size: Theme.TextSize.subhead, weight: .regular))
+                        .foregroundStyle(selected ? Theme.accentSoft : Theme.textTertiary)
+                        .frame(width: 18)
+                    Text(title)
+                        .font(.system(size: Theme.TextSize.subhead, weight: selected ? .medium : .regular))
+                        .foregroundStyle(Theme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, Theme.Space.md)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                    .fill(selected ? Theme.sidebarSelection
-                          : (hovering ? Theme.sidebarHover : .clear))
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(selected ? [.isSelected] : [])
+
+            if let onReload {
+                Button(action: onReload) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+                        .foregroundStyle(hovering ? Theme.textSecondary : Theme.textTertiary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(hovering ? 1 : 0.4)
+                .help("Reload \(title)")
+                .accessibilityLabel("Reload \(title)")
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, Theme.Space.md)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                .fill(selected ? Theme.sidebarSelection
+                      : (hovering ? Theme.sidebarHover : .clear))
+        )
         .onHover { hovering = $0 }
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
 

@@ -2071,6 +2071,10 @@ final class AppState: ObservableObject {
     }
 
     func reloadCurrentSection() {
+        reload(section)
+    }
+
+    func reload(_ section: Section) {
         Task { await load(section, force: true) }
     }
 
