@@ -43,6 +43,6 @@ EOF
 
 swiftc -target arm64-apple-macos14.0 \
     -sdk "$(xcrun --show-sdk-path)" \
-    Sources/HeroPager.swift "$TMP/main.swift" \
+    Sources/Views/Browser/HeroPager.swift "$TMP/main.swift" \
     -o "$TMP/bin/check"
 "$TMP/bin/check"

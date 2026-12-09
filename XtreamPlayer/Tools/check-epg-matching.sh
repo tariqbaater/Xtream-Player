@@ -66,5 +66,5 @@ exit(Int32(failed))
 EOF
 
 swiftc -target arm64-apple-macos14.0 \
-    Sources/EPGModels.swift "$TMP/main.swift" -o "$TMP/bin/check"
+    Sources/Models/EPGModels.swift "$TMP/main.swift" -o "$TMP/bin/check"
 "$TMP/bin/check"

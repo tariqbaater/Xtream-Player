@@ -214,6 +214,6 @@ print("PASS: OpenSubtitles auto-load matches the stream, not just popularity")
 EOF
 
 swiftc -target arm64-apple-macos14.0 \
-    Sources/Models.swift Sources/OpenSubtitlesService.swift "$TMP/main.swift" \
+    Sources/Models/Models.swift Sources/Services/OpenSubtitlesService.swift "$TMP/main.swift" \
     -o "$TMP/bin/check"
 "$TMP/bin/check"

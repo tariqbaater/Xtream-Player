@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-SOURCE="Sources/ForYouHero.swift"
+SOURCE="Sources/Views/Browser/ForYouHero.swift"
 failures=0
 
 check() {

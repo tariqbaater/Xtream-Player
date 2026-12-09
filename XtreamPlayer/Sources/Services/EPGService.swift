@@ -164,6 +164,7 @@ private final class XMLTVParser: NSObject, XMLParserDelegate {
         let channelID: String
         let start: Date
         let end: Date
+        let declaredOffset: Int?
         var title = ""
         var subtitle: String?
         var summary: String?
@@ -186,47 +187,6 @@ private final class XMLTVParser: NSObject, XMLParserDelegate {
     private init(sourceURL: String) {
         self.sourceURL = sourceURL
         super.init()
-    }
-
-    /// XMLTV timestamps are a fixed `yyyyMMddHHmmss ±HHMM` shape. DateFormatter
-    /// is general-purpose and costs orders of magnitude more per call; a large
-    /// feed parses two of these for every programme, so read the digits directly.
-    private static func parseDate(_ text: String) -> Date? {
-        let b = Array(text.utf8)
-        guard b.count >= 14 else { return nil }
-        func number(_ at: Int, _ count: Int) -> Int? {
-            guard at + count <= b.count else { return nil }
-            var value = 0
-            for index in at..<(at + count) {
-                let digit = Int(b[index] - 48)
-                guard digit >= 0, digit <= 9 else { return nil }
-                value = value * 10 + digit
-            }
-            return value
-        }
-        guard let year = number(0, 4), let month = number(4, 2),
-              let day = number(6, 2), let hour = number(8, 2),
-              let minute = number(10, 2), let second = number(12, 2),
-              (1...12).contains(month), (1...31).contains(day),
-              hour <= 23, minute <= 59, second <= 59 else { return nil }
-
-        // Days from 1970-01-01 (Howard Hinnant's civil-date algorithm).
-        let adjustedYear = year - (month <= 2 ? 1 : 0)
-        let era = (adjustedYear >= 0 ? adjustedYear : adjustedYear - 399) / 400
-        let yearOfEra = adjustedYear - era * 400
-        let monthPrime = month + (month > 2 ? -3 : 9)
-        let dayOfYear = (153 * monthPrime + 2) / 5 + day - 1
-        let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
-        let days = era * 146_097 + dayOfEra - 719_468
-        var epoch = days * 86_400 + hour * 3_600 + minute * 60 + second
-
-        if b.count >= 20, b[14] == 0x20 {
-            let sign = b[15] == 0x2d ? -1 : 1 // '-'
-            guard let offsetHour = number(16, 2), let offsetMinute = number(18, 2),
-                  offsetHour <= 23, offsetMinute <= 59 else { return nil }
-            epoch -= sign * (offsetHour * 3_600 + offsetMinute * 60)
-        }
-        return Date(timeIntervalSince1970: Double(epoch))
     }
 
     static func parse(_ data: Data, sourceURL: String) throws -> EPGFeed {
@@ -267,10 +227,15 @@ private final class XMLTVParser: NSObject, XMLParserDelegate {
             channelImage = nil
         case "programme":
             guard let channel = attributeDict["channel"],
-                  let start = attributeDict["start"].flatMap(Self.parseDate),
-                  let end = attributeDict["stop"].flatMap(Self.parseDate),
-                  end > start else { break }
-            program = ProgramDraft(channelID: channel, start: start, end: end)
+                  let start = attributeDict["start"].flatMap(XMLTVTime.parse),
+                  let end = attributeDict["stop"].flatMap(XMLTVTime.parse),
+                  end.date > start.date else { break }
+            program = ProgramDraft(
+                channelID: channel,
+                start: start.date,
+                end: end.date,
+                declaredOffset: start.declaredOffset
+            )
         case "icon":
             guard let src = attributeDict["src"], let url = URL(string: src) else { break }
             if program != nil {
@@ -336,7 +301,8 @@ private final class XMLTVParser: NSObject, XMLParserDelegate {
                                             category: draft.category,
                                             image: draft.image,
                                             start: draft.start,
-                                            end: draft.end))
+                                            end: draft.end,
+                                            declaredOffset: draft.declaredOffset))
             }
             program = nil
         default:

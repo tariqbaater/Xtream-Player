@@ -42,6 +42,11 @@ assets.
 - XMLTV feeds matched by provider EPG id first, then channel name.
   The default guide is epgshare01's beIN feed; more feeds can be added and
   merged under Account → Switch Sources… → EPG.
+- **Guide time correction**: each feed can read its printed clock either in the
+  feed's own offset or in this Mac's timezone, with a ±30 min nudge. Ripper
+  feeds often stamp one offset for every channel, which is why a schedule can
+  read hours late; the EPG tab flags that mismatch and the fix applies without
+  downloading the feed again.
 - Previous/next channel stepping inside the folder the channel came from.
 - Optional preview autoplay; preview stops when the app is hidden or minimised.
 

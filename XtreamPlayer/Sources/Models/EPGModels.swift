@@ -20,12 +20,149 @@ struct EPGProgram: Codable, Hashable, Identifiable {
     let image: URL?
     let start: Date
     let end: Date
+    /// Offset the feed printed with this row (seconds east of UTC), or nil when
+    /// the timestamp had none. Kept so the schedule can be re-anchored later
+    /// without downloading the feed again.
+    var declaredOffset: Int? = nil
 
     func isLive(at date: Date) -> Bool {
         date >= start && date < end
     }
 
     var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }
+
+    func shifted(by seconds: TimeInterval) -> EPGProgram {
+        guard seconds != 0 else { return self }
+        return EPGProgram(
+            id: id,
+            channelID: channelID,
+            title: title,
+            subtitle: subtitle,
+            summary: summary,
+            category: category,
+            image: image,
+            start: start.addingTimeInterval(seconds),
+            end: end.addingTimeInterval(seconds),
+            declaredOffset: declaredOffset
+        )
+    }
+}
+
+/// How a feed's printed clock times should be read.
+///
+/// XMLTV stores an instant plus the offset it was written in, so the maths is
+/// unambiguous *when the offset is right*. Many ripper feeds label every row
+/// with one fixed offset (epgshare01's beIN file is always `+0100`) even though
+/// the schedule is in the channel's own zone, and a viewer elsewhere therefore
+/// sees the guide hours off. Re-reading the printed wall clock in the viewer's
+/// zone corrects those feeds; the residual shift handles the rest.
+enum EPGTimeMode: String, CaseIterable, Hashable, Sendable {
+    /// Trust the offset printed in the file (spec behaviour, the default).
+    case feed
+    /// Read the printed wall clock as the viewer's own timezone.
+    case local
+
+    var title: String {
+        switch self {
+        case .feed: return "Feed timezone"
+        case .local: return "My timezone"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .feed:
+            return "Use the UTC offset printed in the feed."
+        case .local:
+            return "Read the printed clock times in this Mac's timezone. Fixes feeds that stamp one fixed offset for every channel."
+        }
+    }
+}
+
+/// XMLTV timestamp parsing, kept out of the parser delegate so it can be tested
+/// without touching the network.
+enum XMLTVTime {
+    struct ParsedTime {
+        let date: Date
+        /// Seconds east of UTC when the feed printed an offset, nil otherwise.
+        let declaredOffset: Int?
+    }
+
+    /// XMLTV timestamps are a fixed `yyyyMMddHHmmss ±HHMM` shape. DateFormatter
+    /// is general-purpose and costs orders of magnitude more per call; a large
+    /// feed parses two of these for every programme, so read the digits
+    /// directly. Writers are inconsistent about the suffix (`+0100`, `+01:00`,
+    /// `Z`, none at all), so the offset is parsed loosely instead of assuming
+    /// it is present and five characters long.
+    static func parse(_ text: String) -> ParsedTime? {
+        let b = Array(text.utf8)
+        guard b.count >= 14 else { return nil }
+        func number(_ at: Int, _ count: Int) -> Int? {
+            guard at + count <= b.count else { return nil }
+            var value = 0
+            for index in at..<(at + count) {
+                let digit = Int(b[index] - 48)
+                guard digit >= 0, digit <= 9 else { return nil }
+                value = value * 10 + digit
+            }
+            return value
+        }
+        guard let year = number(0, 4), let month = number(4, 2),
+              let day = number(6, 2), let hour = number(8, 2),
+              let minute = number(10, 2), let second = number(12, 2),
+              (1...12).contains(month), (1...31).contains(day),
+              hour <= 23, minute <= 59, second <= 59 else { return nil }
+
+        // Days from 1970-01-01 (Howard Hinnant's civil-date algorithm).
+        let adjustedYear = year - (month <= 2 ? 1 : 0)
+        let era = (adjustedYear >= 0 ? adjustedYear : adjustedYear - 399) / 400
+        let yearOfEra = adjustedYear - era * 400
+        let monthPrime = month + (month > 2 ? -3 : 9)
+        let dayOfYear = (153 * monthPrime + 2) / 5 + day - 1
+        let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+        let days = era * 146_097 + dayOfEra - 719_468
+        var epoch = days * 86_400 + hour * 3_600 + minute * 60 + second
+
+        let declared = offsetSuffix(text)
+        // A timestamp with no offset is UTC by the DTD. Some grabbers write
+        // local time that way, which is what `EPGTimeMode.local` is for.
+        epoch -= declared ?? 0
+        return ParsedTime(
+            date: Date(timeIntervalSince1970: Double(epoch)),
+            declaredOffset: declared
+        )
+    }
+
+    /// Everything after the 14 digits. Accepts ` +0100`, `-0500`, `+01:00`,
+    /// `+01`, `Z`, `UTC`/`GMT` and trailing decoration such as `+0100 (CET)`.
+    /// An unrecognisable suffix falls back to UTC rather than dropping the
+    /// programme, which used to make a whole feed vanish.
+    private static func offsetSuffix(_ text: String) -> Int? {
+        var rest = text.dropFirst(14).trimmingCharacters(in: .whitespaces)
+        guard !rest.isEmpty else { return nil }
+        let upper = rest.uppercased()
+        if rest == "Z" || upper == "UTC" || upper == "GMT" { return 0 }
+
+        var sign = 1
+        if rest.hasPrefix("-") {
+            sign = -1
+            rest.removeFirst()
+        } else if rest.hasPrefix("+") {
+            rest.removeFirst()
+        } else {
+            // Text-only zones and other decoration: treat as UTC.
+            return 0
+        }
+
+        let digits = rest.filter { $0.isNumber }
+        guard digits.count >= 2 else { return 0 }
+        let hours = Int(digits.prefix(2)) ?? 0
+        let minutes = digits.count >= 4
+            ? Int(digits.dropFirst(2).prefix(2)) ?? 0
+            : 0
+        guard hours <= 23, minutes <= 59 else { return 0 }
+        return sign * (hours * 3_600 + minutes * 60)
+    }
 }
 
 /// A parsed XMLTV guide plus the indexes needed to map an IPTV channel onto
@@ -107,6 +244,38 @@ struct EPGFeed: Codable {
         try c.encode(fetchedAt, forKey: .fetchedAt)
         try c.encode(channels, forKey: .channels)
         try c.encode(programs, forKey: .programs)
+    }
+
+    /// Distinct offsets printed by this feed. Rippers usually stamp exactly one
+    /// for every row, which is what makes a wrong label look plausible.
+    var declaredOffsets: Set<Int> {
+        Set(programs.compactMap(\.declaredOffset))
+    }
+
+    /// Re-anchors the schedule for feeds whose printed offset does not match
+    /// the zone the programmes are really in. `.feed` keeps the parsed
+    /// instants; `.local` re-reads the printed wall clock in the viewer's zone;
+    /// `shiftMinutes` corrects whatever is left. Rebuilt indexes are recomputed
+    /// once per call, so this is cheap enough for a settings toggle.
+    func reanchored(mode: EPGTimeMode, shiftMinutes: Int) -> EPGFeed {
+        guard mode != .feed || shiftMinutes != 0 else { return self }
+        let viewer = TimeZone.current
+        let extra = TimeInterval(shiftMinutes) * 60
+        let adjusted = programs.map { program -> EPGProgram in
+            var delta = extra
+            if mode == .local {
+                let printed = TimeInterval(program.declaredOffset ?? 0)
+                let local = TimeInterval(viewer.secondsFromGMT(for: program.start))
+                delta += printed - local
+            }
+            return program.shifted(by: delta)
+        }
+        return EPGFeed(
+            sourceURL: sourceURL,
+            fetchedAt: fetchedAt,
+            channels: channels,
+            programs: adjusted
+        )
     }
 
     /// Resolve a provider channel to the feed channel it should read.
@@ -276,9 +445,16 @@ struct EPGGuide {
     /// guide load, which was the slowest part of switching to Live with two
     /// or more sources.
     private let feeds: [EPGFeed]
+    /// What each feed stamped on its rows, so the settings UI can explain a
+    /// suspected offset without walking every programme on each redraw.
+    private let offsetsBySource: [String: Set<Int>]
 
     init(feeds: [EPGFeed]) {
         self.feeds = feeds
+        offsetsBySource = Dictionary(
+            feeds.map { ($0.sourceURL, $0.declaredOffsets) },
+            uniquingKeysWith: { first, _ in first }
+        )
         sourceURLs = feeds.map(\.sourceURL)
         fetchedAt = feeds.map(\.fetchedAt).min() ?? Date()
         if feeds.count == 1, let only = feeds.first {
@@ -306,6 +482,13 @@ struct EPGGuide {
     }
 
     var feedCount: Int { sourceURLs.count }
+
+    /// The single offset a feed stamped, or nil when it mixes several (or
+    /// prints none), in which case guessing a correction would be wrong.
+    func declaredOffset(for sourceURL: String) -> Int? {
+        guard let offsets = offsetsBySource[sourceURL], offsets.count == 1 else { return nil }
+        return offsets.first
+    }
 
     func channel(epgID: String?, title: String?) -> EPGChannel? {
         for feed in feeds {

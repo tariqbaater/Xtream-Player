@@ -58,7 +58,7 @@ if failures > 0 {
 EOF
 
 swiftc -target arm64-apple-macos14.0 \
-    Sources/Models.swift "$TMP/main.swift" \
+    Sources/Models/Models.swift "$TMP/main.swift" \
     -o "$TMP/bin/check"
 "$TMP/bin/check"
 
@@ -82,8 +82,8 @@ check_absent() {
     fi
 }
 
-APPSTATE="Sources/AppState.swift"
-PLAYER="Sources/PlayerView.swift"
+APPSTATE="Sources/State/AppState.swift"
+PLAYER="Sources/Views/Player/PlayerView.swift"
 
 check "resume resolves the show from the catalog, not the display subtitle" \
     'resolvedSeriesTitle(for: resolved.seriesID, fallback: resolved.subtitle)' "$APPSTATE"

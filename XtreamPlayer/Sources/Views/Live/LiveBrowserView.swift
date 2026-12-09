@@ -424,8 +424,15 @@ struct LiveBrowserView: View {
             return "No guide loaded. Add an XMLTV feed in Sources → EPG."
         }
         guard let preview else { return nil }
-        if state.epgChannel(for: preview) == nil {
+        guard let channel = state.epgChannel(for: preview) else {
             return "The guide has no channel matching “\(preview.title)”."
+        }
+        // A feed that stamps the wrong offset still lists programmes, just not
+        // at the current time. Say so instead of showing an empty strip.
+        if let guide = state.epgGuide,
+           guide.programs(channelID: channel.id, from: epgNow, to: epgNow.addingTimeInterval(1)).isEmpty,
+           !guide.programs(channelID: channel.id, from: .distantPast, to: .distantFuture).isEmpty {
+            return "Nothing is scheduled for this channel right now. If the guide is always offset, set the feed’s timezone in Account → Switch Sources… → EPG."
         }
         return nil
     }

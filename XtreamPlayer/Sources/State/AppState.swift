@@ -505,6 +505,11 @@ final class AppState: ObservableObject {
     /// Set when at least one feed failed but the remaining feeds still built a
     /// guide, so the UI can warn without hiding the schedule.
     @Published private(set) var epgWarning: String?
+    /// Per-feed time anchor, keyed by feed URL. Ripper feeds often stamp one
+    /// fixed offset for every channel, so the printed offset cannot always be
+    /// trusted; the choice is persisted and applied when the guide is built.
+    @Published private(set) var epgTimeModes: [String: EPGTimeMode] = [:]
+    @Published private(set) var epgTimeShifts: [String: Int] = [:]
     /// Feed URLs in priority order, persisted so the next launch keeps the same
     /// guide. Feeds are merged; the first one that matches a channel wins.
     @Published var epgSourceURLs: [String] {
@@ -539,6 +544,56 @@ final class AppState: ObservableObject {
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               url.host != nil else { return nil }
         return url
+    }
+
+    // MARK: EPG time alignment
+
+    func epgTimeMode(for url: String) -> EPGTimeMode {
+        epgTimeModes[url] ?? .feed
+    }
+
+    func epgShiftMinutes(for url: String) -> Int {
+        epgTimeShifts[url] ?? 0
+    }
+
+    /// Offset the feed itself printed, when it used only one.
+    func epgDeclaredOffset(for url: String) -> Int? {
+        epgGuide?.declaredOffset(for: url)
+    }
+
+    /// Changing the anchor rebuilds the merged guide from the cached feeds, so
+    /// no download is repeated and the correction lands immediately.
+    func setEPGTimeMode(_ mode: EPGTimeMode, for url: String) {
+        guard epgTimeMode(for: url) != mode else { return }
+        epgTimeModes[url] = mode == .feed ? nil : mode
+        defaults.set(epgTimeModes.mapValues(\.rawValue), forKey: Key.epgTimeModes)
+        rebuildEPGFromCache()
+    }
+
+    func setEPGShift(minutes: Int, for url: String) {
+        let clamped = min(12 * 60, max(-12 * 60, minutes))
+        guard epgShiftMinutes(for: url) != clamped else { return }
+        epgTimeShifts[url] = clamped == 0 ? nil : clamped
+        defaults.set(epgTimeShifts, forKey: Key.epgTimeShifts)
+        rebuildEPGFromCache()
+    }
+
+    func adjustEPGShift(by minutes: Int, for url: String) {
+        setEPGShift(minutes: epgShiftMinutes(for: url) + minutes, for: url)
+    }
+
+    /// Rebuild the guide after a time-anchor change without touching the
+    /// network. A refresh already in flight owns the guide and wins.
+    private func rebuildEPGFromCache() {
+        guard !epgLoading else { return }
+        let sources = normalizedEPGSourceURLs
+        guard !sources.isEmpty else { return }
+        Task {
+            let cached = await cachedEPGFeeds(sources, maxAge: .infinity)
+            let feeds = cached.compactMap { $0 }
+            guard !feeds.isEmpty, !epgLoading else { return }
+            await install(feeds)
+        }
     }
 
     func addEPGSource(_ value: String) {
@@ -581,10 +636,20 @@ final class AppState: ObservableObject {
     /// Publish one guide and reset lookups that were resolved against the old
     /// one. All other state changes stay with the caller.
     private func install(_ feeds: [EPGFeed]) async {
+        // Anchors are read on the main actor, then applied with the merge so
+        // cached feeds never need to be downloaded again.
+        let modes = epgTimeModes
+        let shifts = epgTimeShifts
         // Merging feeds copies and reindexes the programme arrays. Keep that
         // off the main actor; only the published assignment needs isolation.
         let guide = await Task.detached(priority: .utility) {
-            EPGGuide(feeds: feeds)
+            let anchored = feeds.map { feed in
+                feed.reanchored(
+                    mode: modes[feed.sourceURL] ?? .feed,
+                    shiftMinutes: shifts[feed.sourceURL] ?? 0
+                )
+            }
+            return EPGGuide(feeds: anchored)
         }.value
         epgMatchCache.removeAll()
         epgGuide = guide
@@ -818,6 +883,8 @@ final class AppState: ObservableObject {
         /// Legacy single-feed URL, migrated into `epgSourceURLs` on launch.
         static let epgSourceURL = "epgSourceURL"
         static let epgSourceURLs = "epgSourceURLs"
+        static let epgTimeModes = "epgTimeModes"
+        static let epgTimeShifts = "epgTimeShifts"
         static let sourceKind = "sourceKind"
         static let server = "server"
         static let username = "username"
@@ -1040,6 +1107,12 @@ final class AppState: ObservableObject {
             epgSourceURLs = [legacy]
         } else {
             epgSourceURLs = [Self.defaultEPGSourceURL]
+        }
+        if let storedModes = defaults.dictionary(forKey: Key.epgTimeModes) as? [String: String] {
+            epgTimeModes = storedModes.compactMapValues(EPGTimeMode.init(rawValue:))
+        }
+        if let storedShifts = defaults.dictionary(forKey: Key.epgTimeShifts) as? [String: Int] {
+            epgTimeShifts = storedShifts
         }
 
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
