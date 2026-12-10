@@ -4,9 +4,7 @@ A native macOS IPTV browser and player for Xtream Codes panels and M3U
 playlists: Live TV, Movies and Series. Built with SwiftUI and the Command Line
 Tools only — no Xcode, no App Store, no notarization.
 
-It is an independent implementation inspired by `Apple TV`. It
-talks to the same kind of provider API, but uses none of that app's code or
-assets.
+It is an independent implementation inspired by `Apple TV`.
 
 ## Features
 
