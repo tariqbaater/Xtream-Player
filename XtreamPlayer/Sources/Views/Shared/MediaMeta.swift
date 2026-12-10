@@ -6,11 +6,12 @@ struct MediaMetaRow: View {
     var year: Int?
     var rating: Double?
     var runtime: String?
+    var certification: String?
     var genres: String?
     var foreground: Color = .white.opacity(0.92)
 
     private var hasLeadingFacts: Bool {
-        year != nil || (rating ?? 0) > 0 || runtime != nil
+        year != nil || (rating ?? 0) > 0 || runtime != nil || certification != nil
     }
 
     var body: some View {
@@ -29,6 +30,16 @@ struct MediaMetaRow: View {
             }
             if let runtime {
                 fact(icon: "clock", text: runtime)
+            }
+            if let certification, !certification.isEmpty {
+                Text(certification)
+                    .font(.system(size: Theme.TextSize.meta, weight: .semibold))
+                    .padding(.horizontal, Theme.Space.xsPlus)
+                    .padding(.vertical, Theme.Space.hairline)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.xxs, style: .continuous)
+                            .stroke(foreground.opacity(0.45), lineWidth: 1)
+                    )
             }
             if hasLeadingFacts, let genres, !genres.isEmpty {
                 Rectangle()

@@ -329,6 +329,7 @@ struct InlineDetailPage: View {
                     year: Int(info?.year ?? "") ?? item.year,
                     rating: Double(info?.rating ?? "") ?? item.rating,
                     runtime: RuntimeText.label(info?.duration),
+                    certification: state.tmdbCertification(seriesID: item.id),
                     genres: GenreText.summary(info?.genres ?? item.heroGenres),
                     foreground: .white.opacity(0.92)
                 )
@@ -453,28 +454,84 @@ struct InlineDetailPage: View {
 
     @ViewBuilder
     private func seriesEpisodes(for item: CatalogItem) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.md) {
-            sectionTitle("Episodes")
+        VStack(alignment: .leading, spacing: Theme.Space.lg) {
+            HStack(alignment: .center, spacing: Theme.Space.md) {
+                HStack(spacing: Theme.Space.sm) {
+                    Image(systemName: "play.rectangle")
+                        .font(.system(size: Theme.TextSize.title, weight: .semibold))
+                        .foregroundStyle(Theme.accentSoft)
+                    Text("Episodes")
+                        .font(.system(size: Theme.TextSize.displaySmall, weight: .semibold))
+                        .foregroundStyle(Theme.textPrimary)
+                }
+
+                Spacer()
+
+                if let seriesDetail, let season = currentSeason {
+                    let list = seriesDetail.episodes(in: season)
+                    HStack(spacing: Theme.Space.sm) {
+                        Image(systemName: "rectangle.stack")
+                            .font(.system(size: Theme.TextSize.body, weight: .medium))
+                        Text("\(list.count) Episode\(list.count == 1 ? "" : "s")")
+                    }
+                    .font(.system(size: Theme.TextSize.metaPlus, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
+
+                    Rectangle()
+                        .fill(Theme.stroke)
+                        .frame(width: 1, height: 14)
+
+                    HStack(spacing: Theme.Space.sm) {
+                        Image(systemName: "clock")
+                            .font(.system(size: Theme.TextSize.body, weight: .medium))
+                        Text(averageRuntimeLabel(for: list, item: item))
+                    }
+                    .font(.system(size: Theme.TextSize.metaPlus, weight: .medium))
+                    .foregroundStyle(Theme.textSecondary)
+                }
+            }
+
             if isLoading && seriesDetail == nil {
                 ProgressView().controlSize(.small).tint(Theme.textSecondary)
             } else if let seriesDetail {
-                HStack(spacing: Theme.Space.sm) {
-                    ForEach(seriesDetail.sortedSeasons, id: \.self) { season in
-                        Button("Season \(season)") {
-                            selectedSeason = season
+                // Long-running shows have a dozen or more seasons; a plain row
+                // squashed every chip until "Season 1" wrapped mid-word.
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: Theme.Space.sm) {
+                            ForEach(seriesDetail.sortedSeasons, id: \.self) { season in
+                                Button("Season \(season)") {
+                                    selectedSeason = season
+                                    state.loadSeasonIfNeeded(item, season: season)
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: Theme.TextSize.body, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundStyle(currentSeason == season ? Theme.onAccent : Theme.textSecondary)
+                                .padding(.horizontal, Theme.Space.xxlPlus)
+                                .frame(height: 30)
+                                .background(
+                                    Capsule().fill(currentSeason == season ? Theme.accent : Theme.surfaceRaised)
+                                )
+                                .overlay(
+                                    Capsule().stroke(currentSeason == season ? .clear : Theme.stroke, lineWidth: 0.5)
+                                )
+                                .id(season)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: Theme.TextSize.meta, weight: .semibold))
-                        .foregroundStyle(currentSeason == season ? Theme.onAccent : Theme.textSecondary)
-                        .padding(.horizontal, Theme.Space.md)
-                        .padding(.vertical, Theme.Space.xs)
-                        .background(currentSeason == season ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.surfaceRaised), in: Capsule())
+                        .padding(.vertical, 1)
                     }
+                    .onAppear { scrollSeasons(proxy) }
+                    .onChange(of: currentSeason) { _, _ in scrollSeasons(proxy) }
                 }
+
+                let guide = seasonGuide
                 VStack(spacing: Theme.Space.sm) {
                     ForEach(episodes) { episode in
                         EpisodeRow(
                             episode: episode,
+                            guide: guide?.episodes.first { $0.episodeNumber == episode.episodeNum },
                             seriesTitle: item.title,
                             seriesID: item.id,
                             artwork: info?.poster ?? item.image
@@ -483,6 +540,36 @@ struct InlineDetailPage: View {
                 }
             }
         }
+    }
+
+    /// Keep the selected chip in view when a show has more seasons than fit.
+    private func scrollSeasons(_ proxy: ScrollViewProxy) {
+        guard let season = currentSeason else { return }
+        proxy.scrollTo(season, anchor: .center)
+    }
+
+    /// The TMDb season for the chips above, once it has loaded.
+    private var seasonGuide: TMDbSeason? {
+        guard let item = catalogItem, let season = currentSeason else { return nil }
+        return state.tmdbSeason(seriesID: item.id, season: season)
+    }
+
+    /// Average runtime for the open season. TMDb fills the gaps the provider
+    /// leaves; both are minutes.
+    private func averageRuntimeLabel(for list: [Episode], item: CatalogItem) -> String {
+        var minutes: [Int] = []
+        for episode in list {
+            if let runtime = seasonGuide?.episodes
+                .first(where: { $0.episodeNumber == episode.episodeNum })?.runtime {
+                minutes.append(runtime)
+            } else if let raw = episode.info?.duration?.nonEmpty,
+                      let value = Int(raw) {
+                minutes.append(value)
+            }
+        }
+        guard !minutes.isEmpty else { return "Runtime unknown" }
+        let average = minutes.reduce(0, +) / minutes.count
+        return "~\(average) min avg."
     }
 
     private func sectionTitle(_ text: String) -> some View {
@@ -527,6 +614,9 @@ struct InlineDetailPage: View {
                 seriesDetail = detail
                 selectedSeason = detail.sortedSeasons.first
                 info = MediaInfo(series: detail.info, episode: nil, fallbackArtwork: item.image)
+                if let season = selectedSeason {
+                    state.loadSeasonIfNeeded(item, season: season)
+                }
             case .live:
                 break
             }
@@ -700,6 +790,9 @@ private struct CastPortrait: View {
 
 private struct EpisodeRow: View {
     let episode: Episode
+    /// Matching TMDb episode, when the season has loaded. Supplies the still,
+    /// a canonical synopsis and the runtime.
+    let guide: TMDbSeasonEpisode?
     let seriesTitle: String
     let seriesID: String
     let artwork: URL?
@@ -707,36 +800,104 @@ private struct EpisodeRow: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var library: LibraryStore
 
+    private var resume: ResumeEntry? {
+        library.resumeEntry(kind: .series, itemID: episode.id)
+    }
+
+    private var title: String {
+        let name = guide?.name.nonEmpty ?? episode.title
+        return "E\(episode.episodeNum). \(name)"
+    }
+
+    private var synopsis: String? {
+        guide?.overview?.nonEmpty ?? episode.info?.plot?.nonEmpty
+    }
+
+    private var runtime: String? {
+        if let minutes = guide?.runtime { return "\(minutes) min" }
+        return RuntimeText.label(episode.info?.duration)
+    }
+
+    private var stillURL: URL? {
+        TMDbService.imageURL(path: guide?.stillPath, size: "w300")
+            ?? episode.info?.image.flatMap(URL.init(string:))
+    }
+
     var body: some View {
-        let resume = library.resumeEntry(kind: .series, itemID: episode.id)
         Button {
             state.playEpisode(episode, seriesTitle: seriesTitle, seriesID: seriesID, artwork: artwork)
         } label: {
-            HStack(spacing: Theme.Space.lg) {
-                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
-                    Text("E\(episode.episodeNum) · \(episode.title)")
-                        .font(.system(size: Theme.TextSize.body, weight: .medium))
+            HStack(alignment: .top, spacing: Theme.Space.lg) {
+                RemoteImage(url: stillURL, contentMode: .fill, showsProgress: false, cacheScope: state.artworkCacheScope)
+                    .frame(width: 150, height: 84)
+                    .background(Theme.Cinematic.tile)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                            .stroke(Theme.stroke, lineWidth: 0.5)
+                    )
+
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Text(title)
+                        .font(.system(size: Theme.TextSize.headline, weight: .semibold))
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
-                    if let plot = episode.info?.plot?.nonEmpty {
-                        Text(plot)
-                            .font(.system(size: Theme.TextSize.meta))
+
+                    if let synopsis {
+                        Text(synopsis)
+                            .font(.system(size: Theme.TextSize.row))
                             .foregroundStyle(Theme.textSecondary)
                             .lineLimit(2)
+                            .multilineTextAlignment(.leading)
                     }
+
+                    HStack(spacing: Theme.Space.md) {
+                        if let rating = guide?.voteAverage, rating > 0 {
+                            HStack(spacing: Theme.Space.xs) {
+                                Image(systemName: "star.fill")
+                                    .foregroundStyle(Theme.rating)
+                                Text(String(format: "%.1f", rating)).monospacedDigit()
+                            }
+                        }
+                        if let runtime {
+                            HStack(spacing: Theme.Space.xs) {
+                                Image(systemName: "clock")
+                                Text(runtime).monospacedDigit()
+                            }
+                        }
+                        if resume?.isFinished == true {
+                            HStack(spacing: Theme.Space.xs) {
+                                Image(systemName: "checkmark.seal.fill")
+                                Text("Watched")
+                            }
+                            .foregroundStyle(Theme.accentSoft)
+                        } else if let resume, resume.position > 0 {
+                            Text("Resume at \(Int(resume.progress * 100))%")
+                                .foregroundStyle(Theme.accentSoft)
+                        }
+                    }
+                    .font(.system(size: Theme.TextSize.metaPlus, weight: .medium))
+                    .foregroundStyle(Theme.textTertiary)
                 }
-                Spacer()
-                if let resume, !resume.isFinished, resume.position > 0 {
-                    Text("\(Int(resume.progress * 100))%")
-                        .font(.system(size: Theme.TextSize.meta, design: .monospaced))
-                        .foregroundStyle(Theme.accentSoft)
-                }
+
+                Spacer(minLength: Theme.Space.md)
+
                 Image(systemName: "play.circle.fill")
+                    .font(.system(size: Theme.TextSize.display))
                     .foregroundStyle(Theme.accent)
             }
-            .padding(Theme.Space.lg)
-            .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous))
+            .padding(Theme.Space.md)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
+                    .fill(Theme.surfaceRaised)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
+                    .stroke(Theme.stroke, lineWidth: 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(title). \(synopsis ?? "")")
     }
 }

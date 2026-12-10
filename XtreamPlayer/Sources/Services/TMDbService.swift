@@ -227,6 +227,85 @@ struct TMDbTVResult: Decodable, Sendable {
     }
 }
 
+/// One episode of a TMDb season. Fields are optional because TMDb leaves
+/// older or foreign episodes sparse.
+struct TMDbSeasonEpisode: Codable, Hashable, Sendable, Identifiable {
+    let episodeNumber: Int
+    let name: String
+    let overview: String?
+    let stillPath: String?
+    let runtime: Int?
+    let voteAverage: Double?
+    let airDate: String?
+
+    var id: Int { episodeNumber }
+
+    enum CodingKeys: String, CodingKey {
+        case name, overview, runtime
+        case episodeNumber = "episode_number"
+        case stillPath = "still_path"
+        case voteAverage = "vote_average"
+        case airDate = "air_date"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        episodeNumber = (try? c.decode(Int.self, forKey: .episodeNumber)) ?? 0
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        overview = try? c.decodeIfPresent(String.self, forKey: .overview)
+        stillPath = try? c.decodeIfPresent(String.self, forKey: .stillPath)
+        runtime = try? c.decodeIfPresent(Int.self, forKey: .runtime)
+        voteAverage = try? c.decodeIfPresent(Double.self, forKey: .voteAverage)
+        airDate = try? c.decodeIfPresent(String.self, forKey: .airDate)
+    }
+
+    init(episodeNumber: Int, name: String, overview: String?, stillPath: String?,
+         runtime: Int?, voteAverage: Double?, airDate: String?) {
+        self.episodeNumber = episodeNumber
+        self.name = name
+        self.overview = overview
+        self.stillPath = stillPath
+        self.runtime = runtime
+        self.voteAverage = voteAverage
+        self.airDate = airDate
+    }
+}
+
+struct TMDbSeason: Codable, Hashable, Sendable {
+    let seasonNumber: Int
+    let episodes: [TMDbSeasonEpisode]
+
+    enum CodingKeys: String, CodingKey {
+        case episodes
+        case seasonNumber = "season_number"
+    }
+
+    init(seasonNumber: Int, episodes: [TMDbSeasonEpisode]) {
+        self.seasonNumber = seasonNumber
+        self.episodes = episodes
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        seasonNumber = (try? c.decode(Int.self, forKey: .seasonNumber)) ?? 0
+        episodes = (try? c.decode([TMDbSeasonEpisode].self, forKey: .episodes)) ?? []
+    }
+}
+
+struct TMDbContentRatings: Decodable, Sendable {
+    struct Entry: Decodable, Sendable {
+        let iso3166: String
+        let rating: String
+
+        enum CodingKeys: String, CodingKey {
+            case rating
+            case iso3166 = "iso_3166_1"
+        }
+    }
+
+    let results: [Entry]
+}
+
 struct TMDbTVDetails: Decodable, Sendable {
     let id: Int
     let name: String
@@ -582,6 +661,35 @@ enum TMDbService {
         return TMDbText.bestTVMatch(in: response.results, for: item)
     }
 
+    /// One season, including every episode's still, synopsis, runtime and TMDb
+    /// score. One request per season, so an 8-episode season is a single call.
+    static func season(seriesID: Int, number: Int, credential: TMDbCredential) async throws -> TMDbSeason {
+        try await decode(
+            TMDbSeason.self,
+            path: "tv/\(seriesID)/season/\(number)",
+            query: [URLQueryItem(name: "language", value: "en-US")],
+            credential: credential
+        )
+    }
+
+    /// US/GB content rating such as TV-14. TMDb carries it per show, not per
+    /// episode.
+    static func contentRating(seriesID: Int, credential: TMDbCredential) async throws -> String? {
+        let response = try await decode(
+            TMDbContentRatings.self,
+            path: "tv/\(seriesID)/content_ratings",
+            query: [],
+            credential: credential
+        )
+        let preferred = ["US", "GB", "CA", "AU"]
+        for region in preferred {
+            if let rating = response.results.first(where: { $0.iso3166 == region })?.rating, !rating.isEmpty {
+                return rating
+            }
+        }
+        return response.results.first?.rating
+    }
+
     static func tvDetails(id: Int, credential: TMDbCredential) async throws -> TMDbTVDetails {
         try await decode(
             TMDbTVDetails.self,
@@ -807,6 +915,11 @@ struct TMDbCache: Codable, Sendable {
     var credits: [String: TMDbCreditsRecord]
     /// Series resolution records, keyed like movie records.
     var series: [String: TMDbMovieRecord]
+    /// Parsed seasons, keyed by "<provider series id>:<season>". One request
+    /// fills a whole season, so this stays small.
+    var seasons: [String: TMDbSeason] = [:]
+    /// Content rating per provider series id ("TV-14").
+    var contentRatings: [String: String] = [:]
     var artworkRefreshedAt: Date? = nil
 
     init(
@@ -815,6 +928,8 @@ struct TMDbCache: Codable, Sendable {
         collections: [String: TMDbCollectionRecord] = [:],
         credits: [String: TMDbCreditsRecord] = [:],
         series: [String: TMDbMovieRecord] = [:],
+        seasons: [String: TMDbSeason] = [:],
+        contentRatings: [String: String] = [:],
         artworkRefreshedAt: Date? = nil
     ) {
         self.version = version
@@ -822,6 +937,8 @@ struct TMDbCache: Codable, Sendable {
         self.collections = collections
         self.credits = credits
         self.series = series
+        self.seasons = seasons
+        self.contentRatings = contentRatings
         self.artworkRefreshedAt = artworkRefreshedAt
     }
 
@@ -832,6 +949,8 @@ struct TMDbCache: Codable, Sendable {
         collections = (try? c.decode([String: TMDbCollectionRecord].self, forKey: .collections)) ?? [:]
         credits = (try? c.decode([String: TMDbCreditsRecord].self, forKey: .credits)) ?? [:]
         series = (try? c.decode([String: TMDbMovieRecord].self, forKey: .series)) ?? [:]
+        seasons = (try? c.decode([String: TMDbSeason].self, forKey: .seasons)) ?? [:]
+        contentRatings = (try? c.decode([String: String].self, forKey: .contentRatings)) ?? [:]
         artworkRefreshedAt = try? c.decode(Date.self, forKey: .artworkRefreshedAt)
     }
 

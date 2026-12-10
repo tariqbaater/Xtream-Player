@@ -1559,6 +1559,9 @@ final class AppState: ObservableObject {
         suggestionsCache.removeAll()
         heroCache.removeAll()
         suggestionsRotation.removeAll()
+        tmdbSeasons.removeAll()
+        tmdbCertifications.removeAll()
+        seasonTasks.removeAll()
         sourcePickerPresented = false
         sourcesViewPresented = false
         signOutConfirmationPresented = false
@@ -4939,6 +4942,95 @@ final class AppState: ObservableObject {
     func movieDetail(id: String) async throws -> MovieDetail {
         guard let api = session?.api else { throw APIError.auth("You're not signed in.") }
         return try await api.movieInfo(id: id)
+    }
+
+    // MARK: TMDb seasons
+
+    /// Episode metadata pulled from TMDb, keyed "<provider series id>|<season>".
+    /// One request fills a whole season, so this stays small.
+    @Published private(set) var tmdbSeasons: [String: TMDbSeason] = [:]
+    /// Content rating per provider series id ("TV-14").
+    @Published private(set) var tmdbCertifications: [String: String] = [:]
+    private var seasonTasks: [String: Task<Void, Never>] = [:]
+
+    func tmdbSeason(seriesID: String, season: Int) -> TMDbSeason? {
+        tmdbSeasons["\(seriesID)|\(season)"]
+    }
+
+    func tmdbCertification(seriesID: String) -> String? {
+        tmdbCertifications[seriesID]
+    }
+
+    func isSeasonLoading(seriesID: String, season: Int) -> Bool {
+        seasonTasks["\(seriesID)|\(season)"] != nil
+    }
+
+    /// Resolve the series once, then fetch its season. Cached on disk, so
+    /// reopening a show costs nothing until the cache is cleared.
+    func loadSeasonIfNeeded(_ item: CatalogItem, season: Int) {
+        guard hasTMDbKey, item.kind == .series, let credential = tmdbCredential else { return }
+        let key = "\(item.id)|\(season)"
+        guard tmdbSeasons[key] == nil, seasonTasks[key] == nil else { return }
+
+        if let cached = tmdbCache.seasons[key] {
+            tmdbSeasons[key] = cached
+            if let rating = tmdbCache.contentRatings[item.id] {
+                tmdbCertifications[item.id] = rating
+            }
+            return
+        }
+
+        seasonTasks[key] = Task { [weak self] in
+            guard let self else { return }
+            defer { self.seasonTasks[key] = nil }
+
+            let cacheKey = self.movieCacheKey(item)
+            var tmdbID = self.tmdbCache.series[cacheKey]?.tmdbID
+            if tmdbID == nil {
+                let resolution = await TMDbService.resolveTV(
+                    item: item,
+                    key: cacheKey,
+                    fingerprint: self.movieFingerprint(item),
+                    credential: credential
+                )
+                self.storeTVResolution(resolution)
+                tmdbID = resolution.tmdbID
+            }
+            guard let tmdbID else { return }
+
+            guard let loaded = try? await TMDbService.season(
+                seriesID: tmdbID, number: season, credential: credential
+            ) else { return }
+
+            self.tmdbSeasons[key] = loaded
+            self.tmdbCache.seasons[key] = loaded
+
+            if self.tmdbCertifications[item.id] == nil {
+                if let rating = try? await TMDbService.contentRating(seriesID: tmdbID, credential: credential) {
+                    self.tmdbCertifications[item.id] = rating
+                    self.tmdbCache.contentRatings[item.id] = rating
+                }
+            }
+            TMDbCacheStore.save(self.tmdbCache)
+        }
+    }
+
+    private func storeTVResolution(_ resolution: TMDbMovieResolution) {
+        let previous = tmdbCache.series[resolution.key]
+        let record = TMDbMovieRecord(
+            account: catalogAccount,
+            movieID: resolution.movieID,
+            fingerprint: resolution.fingerprint,
+            state: resolution.state,
+            tmdbID: resolution.tmdbID,
+            collectionID: nil,
+            checkedAt: Date(),
+            posterPath: resolution.posterPath ?? previous?.posterPath,
+            backdropPath: resolution.backdropPath ?? previous?.backdropPath,
+            artworkCheckedAt: resolution.posterPath != nil ? Date() : previous?.artworkCheckedAt
+        )
+        tmdbCache.series[resolution.key] = record
+        TMDbCacheStore.save(tmdbCache)
     }
 
     /// Trailer id the listing already carries. Series ship one in `get_series`;
