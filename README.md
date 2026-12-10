@@ -133,6 +133,15 @@ Mac. Control-click the app and choose **Open**, or clear the quarantine flag:
 xattr -dr com.apple.quarantine /Applications/XtreamPlayer.app
 ```
 
+## Install with an AI assistant
+
+Not comfortable with the terminal? Copy the prompt in
+[AI-INSTALL.md](AI-INSTALL.md) into an AI agent that can run commands on your
+Mac (Claude Code, Codex CLI, Cursor, or similar). It checks the macOS version,
+installs the Command Line Tools, downloads VLCKit, builds the app, clears the
+quarantine flag and reports back. Never give an assistant your IPTV credentials —
+you type those into the app yourself.
+
 ## Signing in
 
 ### Xtream
@@ -260,6 +269,14 @@ Credentials for sources added with "Remember" are stored in the macOS Keychain
 removes saved sources and Keychain items; catalog and artwork files stay until
 that source is deleted. The last server and username remain to prefill the
 form.
+
+## License
+
+MIT — see [LICENSE](LICENSE). You may use, modify and redistribute the app,
+including commercially, as long as the copyright notice and licence text stay
+with it. The app itself is an independent implementation: no third-party
+player code or artwork is bundled, and VLCKit is downloaded separately under its
+own licence (LGPL 2.1).
 
 ## Notes
 
