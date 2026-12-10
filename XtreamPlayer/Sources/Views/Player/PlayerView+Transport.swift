@@ -191,7 +191,7 @@ extension PlayerView {
                                  attachmentAnchor: .point(.top),
                                  arrowEdge: .bottom) {
                             episodePanel
-                                .frame(width: 380, height: 520)
+                                .frame(width: 640, height: 470)
                                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: Theme.Radius.xxl, style: .continuous)
