@@ -264,13 +264,13 @@ struct InlineDetailPage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.xxxl) {
+            VStack(alignment: .leading, spacing: Theme.Space.jumboPlus) {
                 if let item = catalogItem {
                     hero(for: item)
+                    if item.kind == .series { seriesEpisodes(for: item) }
                     relatedRow(for: item)
                     castRow(for: item)
                     directorRow
-                    if item.kind == .series { seriesEpisodes(for: item) }
                     if let detailError {
                         Text(detailError)
                             .font(.system(size: Theme.TextSize.metaPlus))
@@ -393,7 +393,7 @@ struct InlineDetailPage: View {
     private func relatedRow(for item: CatalogItem) -> some View {
         Group {
             if !related.isEmpty {
-                VStack(alignment: .leading, spacing: Theme.Space.md) {
+                VStack(alignment: .leading, spacing: Theme.Space.lg) {
                     sectionTitle(item.kind == .movie ? "Related Movies" : "Related Series")
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: Theme.Space.lg) {
@@ -412,14 +412,14 @@ struct InlineDetailPage: View {
 
     private func castRow(for item: CatalogItem) -> some View {
         let members = state.cast(for: item)
-        return VStack(alignment: .leading, spacing: Theme.Space.md) {
+        return VStack(alignment: .leading, spacing: Theme.Space.lg) {
             sectionTitle("Cast")
             if !members.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: Theme.Space.lg) {
                         ForEach(members, id: \.id) { member in
                             Button { state.openPerson(id: member.id, name: member.name) } label: {
-                                CastPortrait(member: member)
+                                CastPortrait(member: member, size: 96)
                             }
                             .buttonStyle(.plain)
                         }
@@ -454,15 +454,10 @@ struct InlineDetailPage: View {
 
     @ViewBuilder
     private func seriesEpisodes(for item: CatalogItem) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Space.lg) {
+        VStack(alignment: .leading, spacing: Theme.Space.md) {
             HStack(alignment: .center, spacing: Theme.Space.md) {
-                HStack(spacing: Theme.Space.sm) {
-                    Image(systemName: "play.rectangle")
-                        .font(.system(size: Theme.TextSize.title, weight: .semibold))
-                        .foregroundStyle(Theme.accentSoft)
-                    Text("Episodes")
-                        .font(.system(size: Theme.TextSize.displaySmall, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
+                if let seriesDetail {
+                    seasonMenu(seriesDetail, item: item)
                 }
 
                 Spacer()
@@ -473,15 +468,7 @@ struct InlineDetailPage: View {
                         Image(systemName: "rectangle.stack")
                             .font(.system(size: Theme.TextSize.body, weight: .medium))
                         Text("\(list.count) Episode\(list.count == 1 ? "" : "s")")
-                    }
-                    .font(.system(size: Theme.TextSize.metaPlus, weight: .medium))
-                    .foregroundStyle(Theme.textSecondary)
-
-                    Rectangle()
-                        .fill(Theme.stroke)
-                        .frame(width: 1, height: 14)
-
-                    HStack(spacing: Theme.Space.sm) {
+                        Text("·")
                         Image(systemName: "clock")
                             .font(.system(size: Theme.TextSize.body, weight: .medium))
                         Text(averageRuntimeLabel(for: list, item: item))
@@ -493,59 +480,61 @@ struct InlineDetailPage: View {
 
             if isLoading && seriesDetail == nil {
                 ProgressView().controlSize(.small).tint(Theme.textSecondary)
-            } else if let seriesDetail {
-                // Long-running shows have a dozen or more seasons; a plain row
-                // squashed every chip until "Season 1" wrapped mid-word.
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: Theme.Space.sm) {
-                            ForEach(seriesDetail.sortedSeasons, id: \.self) { season in
-                                Button("Season \(season)") {
-                                    selectedSeason = season
-                                    state.loadSeasonIfNeeded(item, season: season)
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: Theme.TextSize.body, weight: .semibold))
-                                .lineLimit(1)
-                                .fixedSize()
-                                .foregroundStyle(currentSeason == season ? Theme.onAccent : Theme.textSecondary)
-                                .padding(.horizontal, Theme.Space.xxlPlus)
-                                .frame(height: 30)
-                                .background(
-                                    Capsule().fill(currentSeason == season ? Theme.accent : Theme.surfaceRaised)
-                                )
-                                .overlay(
-                                    Capsule().stroke(currentSeason == season ? .clear : Theme.stroke, lineWidth: 0.5)
-                                )
-                                .id(season)
-                            }
+            } else if seriesDetail != nil {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: Theme.Space.xxlPlus) {
+                        ForEach(episodes) { episode in
+                            EpisodeShelfCard(
+                                episode: episode,
+                                guide: seasonGuide?.episodes.first { $0.episodeNumber == episode.episodeNum },
+                                playing: episode.id == state.playerItem?.itemID,
+                                seriesTitle: item.title,
+                                seriesID: item.id,
+                                artwork: info?.poster ?? item.image
+                            )
                         }
-                        .padding(.vertical, 1)
                     }
-                    .onAppear { scrollSeasons(proxy) }
-                    .onChange(of: currentSeason) { _, _ in scrollSeasons(proxy) }
+                    .padding(.vertical, Theme.Space.xs)
+                    .scrollTargetLayout()
                 }
-
-                let guide = seasonGuide
-                VStack(spacing: Theme.Space.sm) {
-                    ForEach(episodes) { episode in
-                        EpisodeRow(
-                            episode: episode,
-                            guide: guide?.episodes.first { $0.episodeNumber == episode.episodeNum },
-                            seriesTitle: item.title,
-                            seriesID: item.id,
-                            artwork: info?.poster ?? item.image
-                        )
-                    }
-                }
+                .scrollTargetBehavior(.viewAligned)
             }
         }
     }
 
-    /// Keep the selected chip in view when a show has more seasons than fit.
-    private func scrollSeasons(_ proxy: ScrollViewProxy) {
-        guard let season = currentSeason else { return }
-        proxy.scrollTo(season, anchor: .center)
+    /// Apple TV-style season picker: the current season as a title with a
+    /// popup, instead of a row of chips.
+    private func seasonMenu(_ seriesDetail: SeriesDetail, item: CatalogItem) -> some View {
+        Menu {
+            // One level only: a Picker inside a Menu adds a "Season" submenu on
+            // macOS, so the seasons are listed as checkable items directly.
+            ForEach(seriesDetail.sortedSeasons, id: \.self) { season in
+                Toggle(isOn: Binding(
+                    get: { currentSeason == season },
+                    set: { _ in
+                        selectedSeason = season
+                        state.loadSeasonIfNeeded(item, season: season)
+                    }
+                )) {
+                    Text("Season \(season)")
+                }
+            }
+        } label: {
+            HStack(spacing: Theme.Space.sm) {
+                Text("Season \(currentSeason ?? 1)")
+                    .font(.system(size: Theme.TextSize.displaySmall, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: Theme.TextSize.meta, weight: .bold))
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Choose a season")
+        .accessibilityLabel("Season picker")
     }
 
     /// The TMDb season for the chips above, once it has loaded.
@@ -725,9 +714,9 @@ private struct CastPortrait: View {
     let name: String
     let profilePath: String?
     let character: String?
-    var size: CGFloat = 72
+    var size: CGFloat = 96
 
-    init(member: TMDbCastMember, size: CGFloat = 72) {
+    init(member: TMDbCastMember, size: CGFloat = 96) {
         id = member.id
         name = member.name
         profilePath = member.profilePath
@@ -735,7 +724,7 @@ private struct CastPortrait: View {
         self.size = size
     }
 
-    init(id: Int, name: String, profilePath: String?, character: String? = nil, size: CGFloat = 72) {
+    init(id: Int, name: String, profilePath: String?, character: String? = nil, size: CGFloat = 96) {
         self.id = id
         self.name = name
         self.profilePath = profilePath
@@ -762,17 +751,17 @@ private struct CastPortrait: View {
             .clipShape(Circle())
 
             Text(name)
-                .font(.system(size: Theme.TextSize.meta, weight: .medium))
+                .font(.system(size: Theme.TextSize.control, weight: .medium))
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
-                .frame(width: max(78, size))
+                .frame(width: size + 24)
 
             if let character, !character.isEmpty {
                 Text(character)
-                    .font(.system(size: Theme.TextSize.micro))
+                    .font(.system(size: Theme.TextSize.metaPlus))
                     .foregroundStyle(Theme.textTertiary)
                     .lineLimit(1)
-                    .frame(width: max(78, size))
+                    .frame(width: size + 24)
             }
         }
     }
@@ -788,11 +777,12 @@ private struct CastPortrait: View {
     }
 }
 
-private struct EpisodeRow: View {
+/// Horizontal shelf card: the still fills the card and the copy sits on a scrim
+/// at the bottom, the way Apple TV presents episodes.
+private struct EpisodeShelfCard: View {
     let episode: Episode
-    /// Matching TMDb episode, when the season has loaded. Supplies the still,
-    /// a canonical synopsis and the runtime.
     let guide: TMDbSeasonEpisode?
+    let playing: Bool
     let seriesTitle: String
     let seriesID: String
     let artwork: URL?
@@ -805,8 +795,7 @@ private struct EpisodeRow: View {
     }
 
     private var title: String {
-        let name = guide?.name.nonEmpty ?? episode.title
-        return "E\(episode.episodeNum). \(name)"
+        guide?.name.nonEmpty ?? episode.title
     }
 
     private var synopsis: String? {
@@ -814,12 +803,12 @@ private struct EpisodeRow: View {
     }
 
     private var runtime: String? {
-        if let minutes = guide?.runtime { return "\(minutes) min" }
+        if let minutes = guide?.runtime { return "\(minutes)m" }
         return RuntimeText.label(episode.info?.duration)
     }
 
     private var stillURL: URL? {
-        TMDbService.imageURL(path: guide?.stillPath, size: "w300")
+        TMDbService.imageURL(path: guide?.stillPath, size: "w500")
             ?? episode.info?.image.flatMap(URL.init(string:))
     }
 
@@ -827,77 +816,64 @@ private struct EpisodeRow: View {
         Button {
             state.playEpisode(episode, seriesTitle: seriesTitle, seriesID: seriesID, artwork: artwork)
         } label: {
-            HStack(alignment: .top, spacing: Theme.Space.lg) {
+            ZStack(alignment: .bottomLeading) {
                 RemoteImage(url: stillURL, contentMode: .fill, showsProgress: false, cacheScope: state.artworkCacheScope)
-                    .frame(width: 150, height: 84)
-                    .background(Theme.Cinematic.tile)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                            .stroke(Theme.stroke, lineWidth: 0.5)
-                    )
+                    .frame(width: 292, height: 300)
+
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.35), .black.opacity(0.92)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
 
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Text("EPISODE \(episode.episodeNum)")
+                        .font(.system(size: Theme.TextSize.micro, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(.white.opacity(0.55))
+
                     Text(title)
-                        .font(.system(size: Theme.TextSize.headline, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
+                        .font(.system(size: Theme.TextSize.title, weight: .semibold))
+                        .foregroundStyle(.white)
                         .lineLimit(1)
 
                     if let synopsis {
                         Text(synopsis)
-                            .font(.system(size: Theme.TextSize.row))
-                            .foregroundStyle(Theme.textSecondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
+                            .font(.system(size: Theme.TextSize.metaPlus))
+                            .foregroundStyle(.white.opacity(0.7))
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    HStack(spacing: Theme.Space.md) {
-                        if let rating = guide?.voteAverage, rating > 0 {
-                            HStack(spacing: Theme.Space.xs) {
-                                Image(systemName: "star.fill")
-                                    .foregroundStyle(Theme.rating)
-                                Text(String(format: "%.1f", rating)).monospacedDigit()
-                            }
-                        }
-                        if let runtime {
-                            HStack(spacing: Theme.Space.xs) {
-                                Image(systemName: "clock")
-                                Text(runtime).monospacedDigit()
-                            }
-                        }
-                        if resume?.isFinished == true {
-                            HStack(spacing: Theme.Space.xs) {
-                                Image(systemName: "checkmark.seal.fill")
-                                Text("Watched")
-                            }
-                            .foregroundStyle(Theme.accentSoft)
+                    HStack(spacing: Theme.Space.sm) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: Theme.TextSize.micro, weight: .bold))
+                        Text(runtime ?? "—")
+                            .monospacedDigit()
+
+                        if playing {
+                            Text("· Playing").foregroundStyle(Theme.accentSoft)
+                        } else if resume?.isFinished == true {
+                            Text("· Watched").foregroundStyle(Theme.accentSoft)
                         } else if let resume, resume.position > 0 {
-                            Text("Resume at \(Int(resume.progress * 100))%")
-                                .foregroundStyle(Theme.accentSoft)
+                            Text("· \(Int(resume.progress * 100))%").foregroundStyle(Theme.accentSoft)
                         }
                     }
-                    .font(.system(size: Theme.TextSize.metaPlus, weight: .medium))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(.system(size: Theme.TextSize.meta, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .padding(.top, Theme.Space.hairline)
                 }
-
-                Spacer(minLength: Theme.Space.md)
-
-                Image(systemName: "play.circle.fill")
-                    .font(.system(size: Theme.TextSize.display))
-                    .foregroundStyle(Theme.accent)
+                .padding(Theme.Space.lgPlus)
             }
-            .padding(Theme.Space.md)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
-                    .fill(Theme.surfaceRaised)
-            )
+            .frame(width: 292, height: 300)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
-                    .stroke(Theme.stroke, lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
+                    .stroke(playing ? Theme.accent : Theme.stroke, lineWidth: playing ? 1.5 : 0.5)
             )
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(title). \(synopsis ?? "")")
+        .accessibilityLabel("\(title). Episode \(episode.episodeNum). \(synopsis ?? "")")
     }
 }
