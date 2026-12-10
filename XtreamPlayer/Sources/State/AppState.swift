@@ -1260,7 +1260,7 @@ final class AppState: ObservableObject {
                        username: trimmedUser, password: password,
                        m3uURL: nil, m3uText: nil, remember: rememberPassword)
 
-            await load(.live)
+            await load(section)
         } catch {
             loginError = message(for: error)
         }
@@ -1312,7 +1312,7 @@ final class AppState: ObservableObject {
                        remember: rememberPassword, playlist: playlist)
             // Reconnecting to the same URL must pick up edits to the playlist
             // even when an older cache snapshot is still within its lifetime.
-            await load(.live, force: true)
+            await load(section, force: true)
         } catch {
             loginError = message(for: error)
         }
@@ -1468,7 +1468,7 @@ final class AppState: ObservableObject {
                 isLoggingIn = true
                 defer { isLoggingIn = false }
                 install(makeM3USession(from: playlist, name: source.name))
-                await load(.live, force: true)
+                await load(section, force: true)
             } else {
                 await loginM3U(url: self.m3uURL, text: self.m3uText)
             }
@@ -1519,6 +1519,13 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Where a freshly connected source lands. Movies is what most people open
+    /// first; M3U playlists carry Live TV only, so they keep the old landing.
+    private func landingSection(for session: Session?) -> Section {
+        guard let session, session.supportsVOD else { return .live }
+        return .movies
+    }
+
     /// Swap in a connected source and throw away everything derived from the
     /// previous one. Catalog state is scoped by `accountID`, so no stale rows
     /// can leak in after a source change.
@@ -1534,7 +1541,7 @@ final class AppState: ObservableObject {
         personTarget = nil
         livePreviewID = nil
         liveQueue = []
-        section = .live
+        section = landingSection(for: newSession)
         isGlobalSearchActive = false
         resetSearch()
         searchIndexCache.removeAll()

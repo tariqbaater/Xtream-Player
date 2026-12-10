@@ -6,10 +6,23 @@ Tools only — no Xcode, no App Store, no notarization.
 
 It is an independent implementation inspired by `Apple TV`.
 
+## Screenshots
+
+| | |
+|:--:|:--:|
+| <img src="XtreamPlayer/Assets/hero.jpeg" width="470" alt="Movies hero shelf"> | <img src="XtreamPlayer/Assets/shelf.jpeg" width="470" alt="Genre shelves"> |
+| **Hero shelf** — one title fills the frame after sign-in | **Shelves** — Continue Watching, genres and provider folders |
+| <img src="XtreamPlayer/Assets/search.jpeg" width="470" alt="Search pane"> | <img src="XtreamPlayer/Assets/live-tv.jpeg" width="470" alt="Live TV preview and guide"> |
+| **Search** — one field across movies, series and cast | **Live TV** — inline preview with the EPG guide |
+| <img src="XtreamPlayer/Assets/categories.jpeg" width="470" alt="Category picker"> | <img src="XtreamPlayer/Assets/sources.jpeg" width="470" alt="Sources, EPG and TMDb settings"> |
+| **Categories** — choose which provider folders appear | **Sources** — switch connections, EPG feeds and TMDb |
+
 ## Features
 
 ### Library
 
+- **Movies first**: a connected Xtream source lands on Movies; M3U playlists,
+  which carry Live TV only, still land on Live TV.
 - **Apple TV-style hero**: Movies and Series open with a full-bleed carousel
   drawn from the whole visible library, with title, metadata, Play and Info.
 - **Discovery shelves**: Continue Watching, genres and provider folders below
