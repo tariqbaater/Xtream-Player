@@ -51,17 +51,17 @@ struct CommandPaletteView: View {
         }
 
         // Navigation
-        add("live", "Live TV", "Browse channels", "dot.radiowaves.left.and.right",
+        add("live", "Live TV", "Browse channels", "tv",
             "Navigate", "⌘1", "live tv channels guide") { state.select(.live) }
         if state.supports(.movies) {
-            add("movies", "Movies", "Browse the movie catalog", "film.fill",
+            add("movies", "Movies", "Browse the movie catalog", "film",
                 "Navigate", "⌘2", "movies films catalog") { state.select(.movies) }
         }
         if state.supports(.series) {
-            add("series", "Series", "Browse shows and seasons", "rectangle.stack.fill",
+            add("series", "Series", "Browse shows and seasons", "movieclapper",
                 "Navigate", "⌘3", "series shows tv seasons") { state.select(.series) }
         }
-        add("favorites", "Favorites", "Saved items in this section", "heart.fill",
+        add("favorites", "Favorites", "Saved items in this section", "heart",
             "Navigate", "⇧⌘F", "favorites favourites saved liked") { state.showFavorites() }
         // The browser's search field is gone while the full-screen player is
         // up, so don't offer a command that can't do anything.
@@ -72,7 +72,7 @@ struct CommandPaletteView: View {
             }
         }
         if state.section != .live {
-            add("continue", "Continue Watching", "Resume unfinished items", "play.circle",
+            add("continue", "Continue Watching", "Resume unfinished items", "clock.arrow.circlepath",
                 "Navigate", "⇧⌘C", "continue watching resume unfinished") {
                 state.showContinueWatching()
             }
@@ -95,7 +95,7 @@ struct CommandPaletteView: View {
             "Library", nil, "sources connections servers manage switch rename") {
             state.openSources()
         }
-        add("collections", "Movie Collections", "Find sequels and trilogies in your movie library", "rectangle.stack.fill",
+        add("collections", "Movie Collections", "Find sequels and trilogies in your movie library", "square.grid.2x2",
             "Library", nil, "collections sequels trilogies franchise movies tmdb") {
             state.showCollections()
         }

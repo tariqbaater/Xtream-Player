@@ -320,31 +320,26 @@ struct InlineDetailPage: View {
             }
 
             VStack(alignment: .leading, spacing: Theme.Space.md) {
-                HStack(spacing: Theme.Space.sm) {
-                    if let year = info?.year ?? item.year.map(String.init) { metaChip(year) }
-                    if let rating = info?.rating, let value = Double(rating) {
-                        metaChip(String(format: "★ %.0f", value))
-                    }
-                    if let duration = info?.duration?.nonEmpty { metaChip(duration) }
-                }
-
                 Text(item.title)
                     .font(.system(size: 34, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(2)
 
-                if let genres = info?.genres?.nonEmpty ?? item.heroGenres?.nonEmpty {
-                    Text(genres)
-                        .font(.system(size: Theme.TextSize.body))
-                        .foregroundStyle(Theme.accentSoft)
-                }
+                MediaMetaRow(
+                    year: Int(info?.year ?? "") ?? item.year,
+                    rating: Double(info?.rating ?? "") ?? item.rating,
+                    runtime: RuntimeText.label(info?.duration),
+                    genres: GenreText.summary(info?.genres ?? item.heroGenres),
+                    foreground: .white.opacity(0.92)
+                )
 
                 if let plot = info?.plot?.nonEmpty ?? item.heroPlot?.nonEmpty {
-                    Text(plot)
-                        .font(.system(size: Theme.TextSize.row))
-                        .foregroundStyle(.white.opacity(0.86))
-                        .lineLimit(4)
-                        .frame(maxWidth: 760, alignment: .leading)
+                    ExpandablePlot(
+                        text: plot,
+                        foreground: .white.opacity(0.88),
+                        collapsedLines: 3,
+                        maxWidth: 760
+                    )
                 }
 
                 HStack(spacing: Theme.Space.md) {
@@ -355,24 +350,20 @@ struct InlineDetailPage: View {
                             state.activate(item)
                         }
                     } label: {
-                        Label(item.kind == .series ? "Play Episode" : "Play", systemImage: "play.fill")
-                            .font(.system(size: Theme.TextSize.body, weight: .semibold))
-                            .foregroundStyle(Theme.onAccent)
-                            .padding(.horizontal, Theme.Space.xl)
-                            .padding(.vertical, Theme.Space.smPlus)
-                            .background(Theme.accentGradient, in: Capsule())
+                        MediaActionLabel(
+                            icon: "play.fill",
+                            title: playTitle(for: item),
+                            prominent: true
+                        )
                     }
                     .buttonStyle(.plain)
 
-                    if let trailerID = info?.trailerID {
+                    // Series carry the trailer in the listing, so offer it
+                    // before the detail response lands (and when that response
+                    // omits it).
+                    if let trailerID = info?.trailerID ?? item.trailerID {
                         Button { trailerOpen = true } label: {
-                            Image(systemName: "film")
-                                .font(.system(size: Theme.TextSize.body, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.92))
-                                .padding(.horizontal, Theme.Space.lg)
-                                .padding(.vertical, Theme.Space.smPlus)
-                                .background(.white.opacity(0.12), in: Capsule())
-                                .overlay(Capsule().stroke(.white.opacity(0.16)))
+                            MediaActionLabel(icon: "film", title: "Trailer")
                         }
                         .buttonStyle(.plain)
                         .help("Watch trailer")
@@ -382,7 +373,11 @@ struct InlineDetailPage: View {
                         }
                     }
 
-                    FavoriteButton(item: item, isFavorite: library.isFavorite(item), revealed: true)
+                    FavoriteButton(item: item, isFavorite: library.isFavorite(item), revealed: true, size: 36)
+                }
+
+                if let progress = resumeProgress(for: item) {
+                    WatchedProgress(progress: progress, foreground: .white.opacity(0.82))
                 }
             }
             .padding(Theme.Space.xxxlPlus)
@@ -496,13 +491,16 @@ struct InlineDetailPage: View {
             .foregroundStyle(Theme.textPrimary)
     }
 
-    private func metaChip(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: Theme.TextSize.meta, weight: .medium))
-            .foregroundStyle(.white.opacity(0.9))
-            .padding(.horizontal, Theme.Space.smPlus)
-            .padding(.vertical, Theme.Space.tinyPlus)
-            .background(.white.opacity(0.12), in: Capsule())
+    private func playTitle(for item: CatalogItem) -> String {
+        if resumeProgress(for: item) != nil { return "Resume" }
+        return item.kind == .series ? "Play Episode" : "Play"
+    }
+
+    /// Continue-watching percentage, when this title has been started.
+    private func resumeProgress(for item: CatalogItem) -> Double? {
+        guard let entry = library.resumeEntry(forCatalogItem: item) else { return nil }
+        let progress = entry.progress
+        return progress > 0 ? progress : nil
     }
 
     private func load() async {

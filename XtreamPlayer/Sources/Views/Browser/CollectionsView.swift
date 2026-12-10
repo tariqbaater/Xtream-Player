@@ -134,7 +134,7 @@ struct CollectionsView: View {
             }
         } else {
             StateView(
-                icon: "rectangle.stack",
+                icon: "square.grid.2x2",
                 title: "No collections found",
                 message: "TMDb groups movies into sequels and trilogies. None of your provider's movies matched a collection with at least two titles.",
                 actionTitle: "Reload Movies"

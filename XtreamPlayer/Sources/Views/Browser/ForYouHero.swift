@@ -13,6 +13,7 @@ private enum HeroControl: Hashable {
 
 struct ForYouHero: View {
     @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var library: LibraryStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @StateObject private var pager = HeroPager()
@@ -157,6 +158,7 @@ struct ForYouHero: View {
 
     @ViewBuilder
     private func metadata(for item: CatalogItem, details: HeroDetails) -> some View {
+        let progress = resumeProgress(for: item)
         VStack(alignment: .leading, spacing: Theme.Space.lg) {
             Text(item.title)
                 .font(.system(size: 38, weight: .bold))
@@ -164,67 +166,69 @@ struct ForYouHero: View {
                 .lineLimit(2)
                 .minimumScaleFactor(0.75)
 
-            Text(metaLine(for: item, details: details))
-                .font(.system(size: Theme.TextSize.controlPlus, weight: .medium))
-                .foregroundStyle(Theme.textSecondary)
-                .lineLimit(2)
+            MediaMetaRow(
+                year: details.year ?? item.year,
+                rating: details.rating ?? item.rating,
+                runtime: RuntimeText.label(details.runtime),
+                genres: GenreText.summary(details.genres ?? item.heroGenres),
+                foreground: .white.opacity(0.92)
+            )
 
-            Text(details.plot?.nonEmpty ?? item.heroPlot?.nonEmpty ?? item.subtitle ?? "")
-                .font(.system(size: Theme.TextSize.row))
-                .foregroundStyle(Theme.Cinematic.textOnArtwork.opacity(0.88))
-                .lineLimit(4)
-                .frame(maxWidth: 620, alignment: .leading)
+            if let plot = details.plot?.nonEmpty ?? item.heroPlot?.nonEmpty {
+                ExpandablePlot(
+                    text: plot,
+                    foreground: .white.opacity(0.88),
+                    collapsedLines: 3,
+                    maxWidth: 620
+                )
+            }
 
             HStack(spacing: Theme.Space.md) {
                 Button {
                     state.activate(item)
                 } label: {
-                    HStack(spacing: Theme.Space.sm) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: Theme.TextSize.meta, weight: .bold))
-                        Text(item.progress == nil ? "Play" : "Resume")
-                            .font(.system(size: Theme.TextSize.control, weight: .semibold))
-                    }
-                    .foregroundStyle(Color.black.opacity(0.88))
-                    .padding(.horizontal, Theme.Space.xlPlus)
-                    .padding(.vertical, Theme.Space.smPlus)
-                    .background(Color.white, in: Capsule())
-                    .contentShape(Capsule())
+                    MediaActionLabel(
+                        icon: "play.fill",
+                        title: progress == nil ? "Play" : "Resume",
+                        prominent: true
+                    )
                 }
                 .buttonStyle(.plain)
                 .focused($focusedControl, equals: .play)
-                .accessibilityLabel(item.progress == nil ? "Play \(item.title)" : "Resume \(item.title)")
+                .accessibilityLabel(progress == nil ? "Play \(item.title)" : "Resume \(item.title)")
                 .help(item.kind == .series ? "Choose an episode" : "Play this movie")
 
                 Button {
                     state.showInfo(for: item)
                 } label: {
-                    HStack(spacing: Theme.Space.xs) {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: Theme.TextSize.control))
-                        Text("More Info")
-                            .font(.system(size: Theme.TextSize.control, weight: .medium))
-                    }
-                    .foregroundStyle(Theme.Cinematic.textOnArtwork)
-                    .padding(.horizontal, Theme.Space.lg)
-                    .padding(.vertical, Theme.Space.smPlus)
-                    .themeGlass(.control, shape: Capsule())
-                    .contentShape(Capsule())
+                    MediaActionLabel(icon: "info.circle", title: "More Info")
                 }
                 .buttonStyle(.plain)
                 .focused($focusedControl, equals: .info)
                 .accessibilityLabel("More information about \(item.title)")
 
-                FavoriteButton(item: item, isFavorite: LibraryStore.shared.isFavorite(item), revealed: true)
+                FavoriteButton(item: item, isFavorite: library.isFavorite(item), revealed: true, size: 36)
+            }
+
+            if let progress {
+                WatchedProgress(progress: progress, foreground: .white.opacity(0.82))
             }
         }
         .padding(.leading, 56)
         // Leave room for the dots and pause control at the very bottom, and
         // for the row spacing below the hero, so the Play/Info buttons are
-        // never clipped or overlaid.
-        .padding(.bottom, 104)
+        // never clipped or overlaid. The block sits a little lower so a tall
+        // plot does not crowd the previous/next chevrons.
+        .padding(.bottom, 84)
         .transition(.opacity)
         .id("copy:\(item.id)")
+    }
+
+    /// Continue-watching percentage for this title, if it was started.
+    private func resumeProgress(for item: CatalogItem) -> Double? {
+        guard let entry = library.resumeEntry(forCatalogItem: item) else { return nil }
+        let progress = entry.progress
+        return progress > 0 ? progress : nil
     }
 
     @ViewBuilder
@@ -284,33 +288,5 @@ struct ForYouHero: View {
             .help(pager.isManualPaused ? "Resume auto-advance" : "Pause auto-advance")
         }
         .padding(.bottom, Theme.Space.lg)
-    }
-
-    // MARK: Copy helpers
-
-    private func metaLine(for item: CatalogItem, details: HeroDetails) -> String {
-        var parts: [String] = []
-        if let year = details.year { parts.append(String(year)) }
-        if let genres = genreSummary(details.genres) { parts.append(genres) }
-        if let rating = details.rating, rating > 0 {
-            parts.append(String(format: "%.0f ★", rating))
-        }
-        if let runtime = runtimeLabel(details.runtime) { parts.append(runtime) }
-        if parts.isEmpty, let subtitle = item.subtitle?.nonEmpty { parts.append(subtitle) }
-        return parts.joined(separator: "  ·  ")
-    }
-
-    private func genreSummary(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let names = raw
-            .split(whereSeparator: { $0 == "," || $0 == "|" })
-            .compactMap { String($0).nonEmpty }
-        guard !names.isEmpty else { return nil }
-        return names.prefix(2).joined(separator: ", ")
-    }
-
-    private func runtimeLabel(_ raw: String?) -> String? {
-        guard let trimmed = raw?.nonEmpty else { return nil }
-        return trimmed.allSatisfy(\.isNumber) ? "\(trimmed) min" : trimmed
     }
 }

@@ -183,7 +183,7 @@ struct CategorySettingsView: View {
         let visible = state.isCategoryVisible(category.id, in: section)
         let count = state.categoryCount(for: category.id, in: section)
         return HStack(spacing: Theme.Space.xl) {
-            Image(systemName: section == .live ? "dot.radiowaves.left.and.right" : "folder.fill")
+            Image(systemName: section == .live ? "tv" : "folder")
                 .font(.system(size: Theme.TextSize.body, weight: .semibold))
                 .foregroundStyle(visible ? Theme.accentSoft : Theme.textTertiary)
                 .frame(width: 20)

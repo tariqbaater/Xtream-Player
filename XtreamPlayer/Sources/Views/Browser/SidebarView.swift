@@ -122,7 +122,7 @@ struct SidebarView: View {
         if state.section == .movies && state.hasTMDbKey {
             FinderSidebarRow(
                 title: "Collections",
-                icon: "rectangle.stack",
+                icon: "square.grid.2x2",
                 selected: !state.isGlobalSearchActive && state.selection(for: state.section) == .collections
             ) {
                 state.showCollections()
@@ -133,7 +133,7 @@ struct SidebarView: View {
             if state.resumeCount(for: state.section) > 0 {
                 FinderSidebarRow(
                     title: "Continue Watching",
-                    icon: "play.circle",
+                    icon: "clock.arrow.circlepath",
                     selected: !state.isGlobalSearchActive && state.selection(for: state.section) == .continueWatching
                 ) {
                     state.showContinueWatching()
@@ -143,7 +143,7 @@ struct SidebarView: View {
             if state.suggestionCount(for: state.section) > 0 {
                 FinderSidebarRow(
                     title: "For You",
-                    icon: "sparkles",
+                    icon: "star",
                     selected: !state.isGlobalSearchActive && state.selection(for: state.section) == .suggested
                 ) {
                     state.showSuggested()

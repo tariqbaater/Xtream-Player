@@ -271,6 +271,19 @@ final class LibraryStore: ObservableObject {
         resume.first { $0.kind == kind && $0.itemID == itemID }
     }
 
+    /// Resume state for a catalog row. Episodes are stored under their own
+    /// stream id, so a series row has to match on `seriesID` instead.
+    func resumeEntry(forCatalogItem item: CatalogItem) -> ResumeEntry? {
+        switch item.kind {
+        case .movie:
+            return resume.first { $0.kind == .movie && $0.itemID == item.id && !$0.isFinished }
+        case .series:
+            return resume.first { $0.kind == .series && $0.seriesID == item.id && !$0.isFinished }
+        case .live:
+            return nil
+        }
+    }
+
     /// Backfill collection identity recovered from the TMDb cache, so the next
     /// resume of an older row starts in the collection without another lookup.
     func updateResumeCollection(

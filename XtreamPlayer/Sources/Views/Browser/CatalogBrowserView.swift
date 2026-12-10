@@ -181,7 +181,7 @@ struct CatalogContentView: View {
                 }
             } else if state.selection(for: state.section) == .continueWatching {
                 StateView(
-                    icon: "play.circle",
+                    icon: "clock.arrow.circlepath",
                     title: "Nothing in progress",
                     message: "Start a movie or episode and you can pick it up from here.",
                     actionTitle: "Browse \(state.section.title)"
@@ -190,7 +190,7 @@ struct CatalogContentView: View {
                 }
             } else if state.selection(for: state.section) == .suggested {
                 StateView(
-                    icon: "sparkles",
+                    icon: "star",
                     title: "Nothing to suggest yet",
                     message: "Favorite or finish a few \(state.section.shortTitle.lowercased()) and picks from the same genres show up here.",
                     actionTitle: "Back to \(state.section.title)"
@@ -208,7 +208,7 @@ struct CatalogContentView: View {
                 }
             } else if state.section == .movies, case .collection = state.selection(for: .movies) {
                 StateView(
-                    icon: "rectangle.stack",
+                    icon: "square.grid.2x2",
                     title: "No movies in this collection",
                     message: "None of your provider's movies matched this TMDb collection.",
                     actionTitle: "Back to Collections"
@@ -685,6 +685,9 @@ struct FavoriteButton: View {
     /// avoid a second `@EnvironmentObject` observation per card.
     var isFavorite: Bool? = nil
     let revealed: Bool
+    /// Poster overlays use the small default; hero and detail actions pass the
+    /// same height as their Play and Trailer buttons.
+    var size: CGFloat = 21
 
     @EnvironmentObject private var library: LibraryStore
 
@@ -694,10 +697,11 @@ struct FavoriteButton: View {
             library.toggleFavorite(item)
         } label: {
             Image(systemName: active ? "heart.fill" : "heart")
-                .font(.system(size: Theme.TextSize.meta, weight: .bold))
+                .font(.system(size: size * (size > 30 ? 0.42 : 0.5), weight: .semibold))
                 .foregroundStyle(active ? Theme.favorite : Theme.Cinematic.textOnArtwork)
-                .frame(width: 21, height: 21)
+                .frame(width: size, height: size)
                 .background(Theme.Cinematic.scrimControl, in: Circle())
+                .overlay(Circle().stroke(Color.white.opacity(size > 30 ? 0.14 : 0.10), lineWidth: 0.5))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

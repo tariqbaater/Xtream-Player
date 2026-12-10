@@ -281,9 +281,9 @@ final class AppState: ObservableObject {
 
         var icon: String {
             switch self {
-            case .live: return "dot.radiowaves.left.and.right"
-            case .movies: return "film.fill"
-            case .series: return "rectangle.stack.fill"
+            case .live: return "tv"
+            case .movies: return "film"
+            case .series: return "movieclapper"
             }
         }
     }
