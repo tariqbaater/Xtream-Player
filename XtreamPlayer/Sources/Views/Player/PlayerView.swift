@@ -1,7 +1,6 @@
 import SwiftUI
 import AVKit
 import Combine
-import UniformTypeIdentifiers
 
 struct PlayerView: View {
     let item: PlayerItem
@@ -15,7 +14,6 @@ struct PlayerView: View {
     @State var showEpisodes = false
     @State var showCollection = false
     @State var showSubtitles = false
-    @State var showSubtitleImporter = false
     /// Online subtitle search is scoped to this player item; the panel's text
     /// field overrides the first preferred language for a single search.
     @State var onlineLanguage = "en"
@@ -190,33 +188,6 @@ struct PlayerView: View {
             resumeAfterCast = false
         }) {
             AirPlayCastView(url: item.url, title: item.title)
-        }
-        .fileImporter(
-            isPresented: $showSubtitleImporter,
-            allowedContentTypes: subtitleContentTypes,
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                activeSubtitleID = nil
-                _ = model.importSubtitle(from: url)
-            }
-        }
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            guard let provider = providers.first else { return false }
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                let dropped: URL?
-                if let data = item as? Data {
-                    dropped = URL(dataRepresentation: data, relativeTo: nil)
-                } else {
-                    dropped = item as? URL
-                }
-                guard let dropped else { return }
-                DispatchQueue.main.async {
-                    activeSubtitleID = nil
-                    _ = model.importSubtitle(from: dropped)
-                }
-            }
-            return true
         }
         .animation(.easeInOut(duration: 0.2), value: showEpisodes)
         .animation(.easeInOut(duration: 0.2), value: showCollection)

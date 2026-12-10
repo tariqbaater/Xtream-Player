@@ -161,6 +161,9 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// Seconds. libVLC stores the offset in microseconds; positive values show
     /// captions later, which is what viewers normally need to fix A/V sync.
     @Published private(set) var subtitleDelay: Double = 0
+    /// What libVLC reports back after a set. Surfaced in the panel so a silently
+    /// dropped offset is visible instead of looking like a broken button.
+    @Published private(set) var appliedSubtitleDelay: Double = 0
     @Published private(set) var externalSubtitleName: String? = nil
     @Published var subtitleError: String? = nil
     /// Persisted across streams; applied to each new libVLC input.
@@ -323,6 +326,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             switch player.state {
             case .playing:
                 if !self.isPlaying { self.isPlaying = true }
+                self.applySubtitleDelay()
                 // The audio output may only exist once playback starts.
                 self.applyVolume()
                 self.applyVLCResumeIfNeeded()
@@ -363,6 +367,9 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             self.isPlaying = player.isPlaying
             self.applyVLCResumeIfNeeded()
             self.pollSubtitleTracksIfNeeded()
+            // Self-heal the caption offset: libVLC resets it after attaching a
+            // slave or switching tracks, so a user-set delay can silently be 0.
+            if self.subtitleDelay != 0 { self.applySubtitleDelay() }
         }
     }
 
@@ -413,7 +420,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             let rawName = "\(names[index])".trimmingCharacters(in: .whitespacesAndNewlines)
             tracks.append(SubtitleTrack(id: id, name: rawName.isEmpty ? "Track \(index)" : rawName))
         }
-        if tracks != subtitleTracks { subtitleTracks = tracks }
+        if tracks != subtitleTracks { subtitleTracks = tracks; applySubtitleDelay() }
         if let selected = selectedSubtitleTrackID,
            !tracks.contains(where: { $0.id == selected }) {
             selectedSubtitleTrackID = nil
@@ -436,6 +443,8 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         if let id { lastEnabledSubtitleTrackID = id }
         selectedSubtitleTrackID = id
         vlcPlayer?.currentVideoSubTitleIndex = id ?? -1
+        // Selecting a track resets libVLC's SPU delay on some builds.
+        applySubtitleDelay()
     }
 
     /// Toggles captions with the C shortcut. `nil` means there was no track to
@@ -456,9 +465,40 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     /// libVLC's offset is in microseconds; positive shows captions later.
     func setSubtitleDelay(_ seconds: Double) {
-        let clamped = min(max(seconds, -30), 30)
+        let clamped = min(max(seconds, -60), 60)
         subtitleDelay = clamped
-        vlcPlayer?.currentVideoSubTitleDelay = Int(clamped * 1_000_000)
+        applySubtitleDelay()
+    }
+
+    /// Pushes the stored offset to libVLC. Called again from the time observer
+    /// because libVLC drops the value when a slave is attached late, when the
+    /// track changes, and on some seeks — which is why a −1 s setting could
+    /// look like it did nothing.
+    func applySubtitleDelay() {
+        guard let player = vlcPlayer else { return }
+        let microseconds = Int((subtitleDelay * 1_000_000).rounded())
+        if player.currentVideoSubTitleDelay != microseconds {
+            player.currentVideoSubTitleDelay = microseconds
+            // libVLC only re-times subpictures it renders again. Re-selecting
+            // the active track forces that on paused video and on streams that
+            // were already showing a caption when the offset changed.
+            nudgeSubtitleTrack(player)
+            player.currentVideoSubTitleDelay = microseconds
+        }
+        let applied = Double(player.currentVideoSubTitleDelay) / 1_000_000
+        if abs(applied - appliedSubtitleDelay) > 0.0005 { appliedSubtitleDelay = applied }
+    }
+
+    /// Off/on a fraction of a second apart so the subpicture channel rebuilds.
+    private func nudgeSubtitleTrack(_ player: VLCMediaPlayer) {
+        let selected = player.currentVideoSubTitleIndex
+        guard selected >= 0 else { return }
+        player.currentVideoSubTitleIndex = -1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak player] in
+            guard let player else { return }
+            player.currentVideoSubTitleIndex = selected
+            player.currentVideoSubTitleDelay = Int((self.subtitleDelay * 1_000_000).rounded())
+        }
     }
 
     func adjustSubtitleDelay(by delta: Double) { setSubtitleDelay(subtitleDelay + delta) }
@@ -557,7 +597,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
             guard let self, let player = self.vlcPlayer else { return }
             guard self.subtitleGeneration == generation else { return }
-            player.currentVideoSubTitleDelay = Int(self.subtitleDelay * 1_000_000)
+            self.applySubtitleDelay()
             self.refreshSubtitleTracks()
             let current = player.currentVideoSubTitleIndex
             if current >= 0, self.subtitleTracks.contains(where: { $0.id == current }) {
@@ -573,6 +613,7 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         selectedSubtitleTrackID = nil
         lastEnabledSubtitleTrackID = nil
         subtitleDelay = 0
+        appliedSubtitleDelay = 0
         externalSubtitleName = nil
         subtitleError = nil
         trackRefreshAttempts = 0

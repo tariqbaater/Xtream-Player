@@ -1,13 +1,8 @@
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 
 extension PlayerView {
     // MARK: Subtitles
-
-    var subtitleContentTypes: [UTType] {
-        ["srt", "vtt", "ass", "ssa", "sub"].compactMap { UTType(filenameExtension: $0) }
-    }
 
     var subtitleDelayLabel: String {
         let value = model.subtitleDelay
@@ -17,20 +12,23 @@ extension PlayerView {
     @ViewBuilder
     var subtitlePanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+            HStack(spacing: Theme.Space.md) {
+                VStack(alignment: .leading, spacing: Theme.Space.hairline) {
                     Text("Subtitles")
                         .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text(model.externalSubtitleName ?? item.title)
-                        .font(.system(size: Theme.TextSize.meta))
-                        .foregroundStyle(.white.opacity(0.5))
-                        .lineLimit(1)
+                    if let name = model.externalSubtitleName ?? activeTrackName {
+                        Text(name)
+                            .font(.system(size: Theme.TextSize.caption))
+                            .foregroundStyle(.white.opacity(0.45))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
                 Spacer()
                 Button { showSubtitles = false } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: Theme.TextSize.meta, weight: .bold))
+                        .font(.system(size: Theme.TextSize.caption, weight: .bold))
                         .foregroundStyle(.white.opacity(0.8))
                         .frame(width: 22, height: 22)
                         .themeGlass(.control, shape: Circle())
@@ -38,181 +36,250 @@ extension PlayerView {
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled(true)
+                .help("Close")
+                .accessibilityLabel("Close subtitles")
             }
-            .padding(Theme.Space.xxl)
+            .padding(.horizontal, Theme.Space.xxlPlus)
+            .padding(.vertical, Theme.Space.mdPlus)
 
             Divider().overlay(.white.opacity(0.1))
 
             ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Space.md) {
-                    subtitleSectionLabel("Tracks")
-
-                    if model.subtitleTracks.isEmpty {
-                        Text("No subtitle tracks found in this stream.")
-                            .font(.system(size: Theme.TextSize.meta))
-                            .foregroundStyle(.white.opacity(0.5))
-                    } else {
-                        ForEach(model.subtitleTracks) { track in
-                            subtitleTrackRow(track)
-                        }
-                    }
-                    subtitleOffRow
-
-                    Divider().overlay(.white.opacity(0.1))
-
-                    subtitleSectionLabel("Timing")
-                    HStack(spacing: Theme.Space.sm) {
-                        subtitleStepButton("minus", help: "Show captions earlier") {
-                            model.adjustSubtitleDelay(by: -0.25)
-                        }
-                        Text(subtitleDelayLabel)
-                            .font(.system(size: Theme.TextSize.body, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .frame(minWidth: 68)
-                        subtitleStepButton("plus", help: "Show captions later") {
-                            model.adjustSubtitleDelay(by: 0.25)
-                        }
-                        Spacer()
-                        Button("Reset") { model.resetSubtitleDelay() }
-                            .font(.system(size: Theme.TextSize.meta, weight: .semibold))
-                            .foregroundStyle(Theme.accentSoft)
-                            .buttonStyle(.plain)
-                    }
-                    Text("Positive delay holds captions longer. Shortcuts: C toggles captions, [ and ] shift timing.")
-                        .font(.system(size: Theme.TextSize.caption))
-                        .foregroundStyle(.white.opacity(0.4))
-
-                    Divider().overlay(.white.opacity(0.1))
-
-                    subtitleSectionLabel("Appearance")
-                    HStack {
-                        Text("Font size")
-                            .font(.system(size: Theme.TextSize.row, weight: .medium))
-                            .foregroundStyle(Theme.textHover)
-                        Spacer()
-                        Picker("", selection: Binding(
-                            get: { model.subtitleStyle.fontSize },
-                            set: { size in
-                                let style = SubtitleStyle(
-                                    fontSize: size,
-                                    colorHex: model.subtitleStyle.colorHex
-                                )
-                                model.applySubtitleStyle(style)
-                                flashSubtitleToast("Size: \(style.sizeLabel)")
-                            }
-                        )) {
-                            ForEach(Array(SubtitleStyle.sizes.enumerated()), id: \.offset) { index, size in
-                                Text(SubtitleStyle.sizeLabels[index]).tag(size)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                        .frame(width: 112)
-                    }
-                    HStack(spacing: Theme.Space.sm) {
-                        Text("Text color")
-                            .font(.system(size: Theme.TextSize.row, weight: .medium))
-                            .foregroundStyle(Theme.textHover)
-                        Spacer()
-                        ForEach(SubtitleStyle.palette.indices, id: \.self) { index in
-                            let option = SubtitleStyle.palette[index]
-                            let selected = model.subtitleStyle.colorHex == option.hex
-                            Button {
-                                let style = SubtitleStyle(
-                                    fontSize: model.subtitleStyle.fontSize,
-                                    colorHex: option.hex
-                                )
-                                model.applySubtitleStyle(style)
-                                flashSubtitleToast("Color: \(option.name)")
-                            } label: {
-                                Circle()
-                                    .fill(subtitleColor(option.hex))
-                                    .frame(width: 18, height: 18)
-                                    .overlay(
-                                        Circle().stroke(
-                                            .white.opacity(selected ? 1 : 0.25),
-                                            lineWidth: selected ? 2 : 1
-                                        )
-                                    )
-                                    .padding(2)
-                                    .background(selected ? Theme.overlayStrong : .clear, in: Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .help(option.name)
-                            .accessibilityLabel(option.name)
-                        }
-                    }
-                    Text("Size and color apply immediately; the next stream uses them too.")
-                        .font(.system(size: Theme.TextSize.caption))
-                        .foregroundStyle(.white.opacity(0.4))
-
-                    Divider().overlay(.white.opacity(0.1))
-
-                    subtitleSectionLabel("External subtitles")
-                    Button {
-                        showSubtitleImporter = true
-                    } label: {
-                        HStack(spacing: Theme.Space.sm) {
-                            Image(systemName: "folder")
-                                .font(.system(size: Theme.TextSize.meta, weight: .semibold))
-                            Text("Choose .srt or .vtt file…")
-                                .font(.system(size: Theme.TextSize.row, weight: .medium))
-                        }
-                        .foregroundStyle(Theme.textHover)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    Text("Or drop a subtitle file onto the player. Imported captions apply to this stream only.")
-                        .font(.system(size: Theme.TextSize.caption))
-                        .foregroundStyle(.white.opacity(0.4))
-
-                    Divider().overlay(.white.opacity(0.1))
-
-                    subtitleSectionLabel("Online subtitles")
+                VStack(alignment: .leading, spacing: Theme.Space.mdPlus) {
+                    trackBlock
+                    Divider().overlay(.white.opacity(0.08))
+                    delayRow
+                    Divider().overlay(.white.opacity(0.08))
+                    appearanceBlock
+                    Divider().overlay(.white.opacity(0.08))
                     onlineSubtitleSection
 
                     if let message = model.subtitleError {
                         Text(message)
                             .font(.system(size: Theme.TextSize.caption))
                             .foregroundStyle(Theme.warning)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.horizontal, Theme.Space.xxl)
+                .padding(.horizontal, Theme.Space.xxlPlus)
                 .padding(.vertical, Theme.Space.md)
             }
-            .frame(maxHeight: 420)
+            .frame(maxHeight: 340)
         }
         .themeGlass(.panel, shape: Rectangle())
+    }
+
+    private var activeTrackName: String? {
+        guard let id = model.selectedSubtitleTrackID else { return nil }
+        return model.subtitleTracks.first { $0.id == id }?.name
+    }
+
+    /// Tracks collapse to a single row when a stream carries one subtitle.
+    @ViewBuilder
+    private var trackBlock: some View {
+        if model.subtitleTracks.isEmpty {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: "captions.bubble")
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(.white.opacity(0.35))
+                Text("No subtitle tracks in this stream")
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+        } else {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                ForEach(model.subtitleTracks) { track in
+                    subtitleTrackRow(track)
+                }
+                subtitleOffRow
+            }
+        }
+    }
+
+    private var delayRow: some View {
+        VStack(spacing: Theme.Space.sm) {
+            HStack(spacing: Theme.Space.sm) {
+                Text("Delay")
+                    .font(.system(size: Theme.TextSize.meta, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
+
+                Spacer()
+
+                Text(subtitleDelayLabel)
+                    .font(.system(size: Theme.TextSize.body, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(model.subtitleDelay == 0 ? .white.opacity(0.6) : Theme.accentSoft)
+                    .frame(minWidth: 62, alignment: .trailing)
+                    .help(delayReadback)
+
+                Button("Reset") { model.resetSubtitleDelay() }
+                    .font(.system(size: Theme.TextSize.meta, weight: .semibold))
+                    .foregroundStyle(Theme.accentSoft)
+                    .buttonStyle(.plain)
+                    .disabled(model.subtitleDelay == 0)
+                    .opacity(model.subtitleDelay == 0 ? 0.35 : 1)
+            }
+
+            HStack(spacing: Theme.Space.sm) {
+                delayChip("-1 s", help: "Captions 1 second earlier") {
+                    model.setSubtitleDelay(model.subtitleDelay - 1)
+                }
+                delayChip("-0.1", help: "Captions 0.1 second earlier") {
+                    model.setSubtitleDelay(model.subtitleDelay - 0.1)
+                }
+                delayChip("+0.1", help: "Captions 0.1 second later") {
+                    model.setSubtitleDelay(model.subtitleDelay + 0.1)
+                }
+                delayChip("+1 s", help: "Captions 1 second later") {
+                    model.setSubtitleDelay(model.subtitleDelay + 1)
+                }
+            }
+
+            if delayDrifted {
+                Text("The engine applied \(appliedDelayLabel) instead — this stream may not accept a subtitle offset.")
+                    .font(.system(size: Theme.TextSize.caption))
+                    .foregroundStyle(Theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var appliedDelayLabel: String {
+        String(format: "%+.2fs", model.appliedSubtitleDelay)
+    }
+
+    /// True when libVLC did not keep the requested offset.
+    private var delayDrifted: Bool {
+        abs(model.appliedSubtitleDelay - model.subtitleDelay) > 0.02
+    }
+
+    private var delayReadback: String {
+        delayDrifted
+            ? "The player reports \(appliedDelayLabel)"
+            : "Negative values show captions earlier"
+    }
+
+    /// One-tap offsets. A whole second is what people reach for when captions
+    /// run a beat ahead; the 0.1 chips trim the rest.
+    private func delayChip(_ title: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: Theme.TextSize.meta, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(maxWidth: .infinity)
+                .frame(height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                        .fill(Theme.fillControl)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
+                        .stroke(Theme.stroke, lineWidth: 0.5)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+
+    private var appearanceBlock: some View {
+        VStack(spacing: Theme.Space.sm) {
+            HStack {
+                Text("Size")
+                    .font(.system(size: Theme.TextSize.meta, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { model.subtitleStyle.fontSize },
+                    set: { size in
+                        let style = SubtitleStyle(
+                            fontSize: size,
+                            colorHex: model.subtitleStyle.colorHex
+                        )
+                        model.applySubtitleStyle(style)
+                        flashSubtitleToast("Size: \(style.sizeLabel)")
+                    }
+                )) {
+                    ForEach(Array(SubtitleStyle.sizes.enumerated()), id: \.offset) { index, size in
+                        Text(SubtitleStyle.sizeLabels[index]).tag(size)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(width: 104)
+            }
+
+            HStack(spacing: Theme.Space.sm) {
+                Text("Color")
+                    .font(.system(size: Theme.TextSize.meta, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
+                Spacer()
+                ForEach(SubtitleStyle.palette.indices, id: \.self) { index in
+                    let option = SubtitleStyle.palette[index]
+                    let selected = model.subtitleStyle.colorHex == option.hex
+                    Button {
+                        let style = SubtitleStyle(
+                            fontSize: model.subtitleStyle.fontSize,
+                            colorHex: option.hex
+                        )
+                        model.applySubtitleStyle(style)
+                        flashSubtitleToast("Color: \(option.name)")
+                    } label: {
+                        Circle()
+                            .fill(subtitleColor(option.hex))
+                            .frame(width: 15, height: 15)
+                            .overlay(
+                                Circle().stroke(
+                                    .white.opacity(selected ? 1 : 0.22),
+                                    lineWidth: selected ? 2 : 1
+                                )
+                            )
+                            .padding(2)
+                            .background(selected ? Theme.overlayStrong : .clear, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(option.name)
+                    .accessibilityLabel(option.name)
+                }
+            }
+        }
     }
 
     @ViewBuilder
     var onlineSubtitleSection: some View {
         if !state.hasOpenSubtitlesKey {
-            Text("Add an OpenSubtitles API key in Settings → Sources → Subtitles to search online.")
-                .font(.system(size: Theme.TextSize.meta))
-                .foregroundStyle(.white.opacity(0.5))
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: "globe")
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(.white.opacity(0.35))
+                Text("Add an OpenSubtitles key in Settings to search online.")
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         } else {
             HStack(spacing: Theme.Space.sm) {
-                TextField("Language", text: $onlineLanguage)
+                TextField("en", text: $onlineLanguage)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: Theme.TextSize.control, design: .monospaced))
-                    .frame(width: 96)
+                    .frame(width: 64)
                     .accessibilityLabel("Subtitle language code")
                     .onSubmit { refreshOnlineSubtitles(languageOverride: onlineLanguage, autoAttach: false) }
+
                 Button {
                     refreshOnlineSubtitles(languageOverride: onlineLanguage, autoAttach: false)
                 } label: {
                     HStack(spacing: Theme.Space.xsPlus) {
-                        if onlineSearching { ProgressView().controlSize(.small) }
-                        Text(onlineSearching ? "Searching…" : "Search")
+                        if onlineSearching { ProgressView().controlSize(.mini) }
+                        Text(onlineSearching ? "Searching…" : "Search online")
                     }
+                    .font(.system(size: Theme.TextSize.meta, weight: .semibold))
+                    .foregroundStyle(Theme.accentSoft)
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: Theme.TextSize.row, weight: .semibold))
-                .foregroundStyle(Theme.accentSoft)
                 .disabled(onlineSearching)
                 .opacity(onlineSearching ? 0.6 : 1)
+
                 Spacer()
             }
 
@@ -225,33 +292,17 @@ extension PlayerView {
 
             if onlineSearching {
                 HStack(spacing: Theme.Space.sm) {
-                    ProgressView().controlSize(.small)
-                    Text("Finding the best matches…")
+                    ProgressView().controlSize(.mini)
+                    Text("Searching…")
                         .font(.system(size: Theme.TextSize.caption))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(.white.opacity(0.45))
                 }
-            } else if onlineResults.isEmpty {
-                Text("No subtitles found for this \(item.kind == .series ? "episode" : "movie") and language.")
-                    .font(.system(size: Theme.TextSize.caption))
-                    .foregroundStyle(.white.opacity(0.4))
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                HStack(spacing: Theme.Space.sm) {
-                    subtitleSectionLabel("Top matches")
-                    Spacer()
-                    Text(activeSubtitleID == nil ? "Tap Use to switch" : "✓ = in use")
-                        .font(.system(size: Theme.TextSize.caption))
-                        .foregroundStyle(.white.opacity(0.35))
+            } else if !onlineResults.isEmpty {
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    ForEach(Array(onlineResults.enumerated()), id: \.element.id) { index, result in
+                        onlineSubtitleRow(result, rank: index + 1)
+                    }
                 }
-
-                ForEach(Array(onlineResults.enumerated()), id: \.element.id) { index, result in
-                    onlineSubtitleRow(result, rank: index + 1)
-                }
-
-                Text("With auto-load on, the first match is downloaded and attached automatically. The rest are listed from search metadata and only download when you choose one.")
-                    .font(.system(size: Theme.TextSize.caption))
-                    .foregroundStyle(.white.opacity(0.35))
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -313,8 +364,8 @@ extension PlayerView {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, Theme.Space.smPlus)
-        .padding(.vertical, Theme.Space.sm)
+        .padding(.horizontal, Theme.Space.sm)
+        .padding(.vertical, Theme.Space.xsPlus)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                 .fill(isActive ? Theme.success.opacity(0.12) : Theme.fillHover.opacity(0.55))
