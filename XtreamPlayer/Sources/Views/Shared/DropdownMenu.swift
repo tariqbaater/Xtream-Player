@@ -91,8 +91,15 @@ struct DropdownMenu<Label: View, Content: View>: View {
                 VStack(alignment: .leading, spacing: 0) {
                     content { close() }
                 }
-                .padding(Theme.Space.xsPlus)
-                .themeGlass(.panel, shape: RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
+                .padding(Theme.Space.sm)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
+                        .fill(Theme.menuSurface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
+                        .stroke(Theme.menuStroke, lineWidth: 0.5)
+                )
                 .themeShadow(.dropdown)
                 .fixedSize()
                 .padding(.top, panelTopOffset)
@@ -100,7 +107,7 @@ struct DropdownMenu<Label: View, Content: View>: View {
                 .onHover { hovering in
                     controller.overPanel = hovering
                 }
-                .transition(.opacity.combined(with: .scale(0.96, anchor: .top)))
+                .transition(.opacity.combined(with: .scale(0.97, anchor: .top)))
                 .accessibilityElement(children: .contain)
             }
         }
@@ -138,6 +145,7 @@ private struct DropdownTriggerStyle: ButtonStyle {
 struct DropdownRow: View {
     let title: String
     var icon: String? = nil
+    var shortcut: String? = nil
     var selected = false
     var destructive = false
     var disabled = false
@@ -149,31 +157,43 @@ struct DropdownRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: Theme.Space.md) {
+            HStack(spacing: Theme.Space.lg) {
                 if let icon {
                     Image(systemName: icon)
-                        .font(.system(size: Theme.TextSize.meta, weight: .semibold))
-                        .frame(width: 14)
+                        .font(.system(size: Theme.TextSize.subhead, weight: .regular))
+                        .foregroundStyle(
+                            destructive
+                                ? Theme.destructive
+                                : (selected || hovering || focused ? Theme.textHover : Theme.textSecondary)
+                        )
+                        .frame(width: 18)
                 }
                 Text(title)
-                    .font(.system(size: Theme.TextSize.row, weight: selected ? .semibold : .regular))
+                    .font(.system(size: Theme.TextSize.subhead, weight: selected ? .medium : .regular))
                     .lineLimit(1)
-                Spacer(minLength: 12)
+                Spacer(minLength: Theme.Space.xl)
+                if let shortcut {
+                    Text(shortcut)
+                        .font(.system(size: Theme.TextSize.meta, weight: .regular))
+                        .foregroundStyle(Theme.textTertiary)
+                        .monospacedDigit()
+                }
                 if selected {
                     Image(systemName: "checkmark")
                         .font(.system(size: Theme.TextSize.captionPlus, weight: .bold))
+                        .foregroundStyle(Theme.accentSoft)
                 }
             }
             .foregroundStyle(foreground)
-            .padding(.horizontal, Theme.Space.mdPlus)
-            .padding(.vertical, Theme.Space.smPlus)
+            .padding(.horizontal, Theme.Space.lg)
+            .frame(height: 30)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
                     .fill(background)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                    .stroke(Theme.accent.opacity(0.5), lineWidth: focused ? 1 : 0)
+                    .stroke(Theme.accent.opacity(0.55), lineWidth: focused ? 1 : 0)
             )
             .contentShape(Rectangle())
         }
@@ -181,6 +201,7 @@ struct DropdownRow: View {
         .disabled(disabled)
         .focusable(true)
         .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .opacity(disabled ? 0.4 : (pressed ? 0.75 : 1))
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
@@ -188,17 +209,17 @@ struct DropdownRow: View {
 
     private var foreground: Color {
         if destructive {
-            return hovering || pressed ? Theme.danger.opacity(0.90) : Theme.danger
+            return hovering || pressed ? Theme.destructive.opacity(0.90) : Theme.destructive
         }
         if selected || hovering || focused {
             return Theme.textPrimary
         }
-        return Theme.textSecondary
+        return Theme.textHover
     }
 
     private var background: Color {
         if hovering || focused {
-            return Color.white.opacity(pressed ? 0.14 : 0.09)
+            return pressed ? Color.white.opacity(0.14) : Theme.menuHover
         }
         return .clear
     }
@@ -228,27 +249,30 @@ struct DropdownToggleRow: View {
         Button {
             isOn.toggle()
         } label: {
-            HStack(spacing: Theme.Space.md) {
+            HStack(spacing: Theme.Space.lg) {
                 Text(title)
-                    .font(.system(size: Theme.TextSize.row))
+                    .font(.system(size: Theme.TextSize.subhead))
                     .lineLimit(1)
-                Spacer(minLength: 12)
-                Image(systemName: isOn ? "checkmark.square.fill" : "square")
-                    .font(.system(size: Theme.TextSize.body, weight: .semibold))
-                    .foregroundStyle(isOn ? Theme.accentSoft : Theme.textTertiary)
+                Spacer(minLength: Theme.Space.xl)
+                if isOn {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: Theme.TextSize.captionPlus, weight: .bold))
+                        .foregroundStyle(Theme.accentSoft)
+                }
             }
-            .foregroundStyle(hovering || focused ? Theme.textPrimary : Theme.textSecondary)
-            .padding(.horizontal, Theme.Space.mdPlus)
-            .padding(.vertical, Theme.Space.smPlus)
+            .foregroundStyle(hovering || focused ? Theme.textPrimary : Theme.textHover)
+            .padding(.horizontal, Theme.Space.lg)
+            .frame(height: 30)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                    .fill(hovering || focused ? Theme.fillHover : .clear)
+                    .fill(hovering || focused ? Theme.menuHover : .clear)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusable(true)
         .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
@@ -257,9 +281,11 @@ struct DropdownToggleRow: View {
 
 struct DropdownSeparator: View {
     var body: some View {
-        Divider()
-            .overlay(Theme.stroke)
-            .padding(.vertical, Theme.Space.xs)
+        Rectangle()
+            .fill(Theme.menuStroke)
+            .frame(height: 0.5)
+            .padding(.horizontal, Theme.Space.lg)
+            .padding(.vertical, Theme.Space.sm)
     }
 }
 
@@ -270,16 +296,16 @@ struct DropdownHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.tinyPlus) {
             Text(title)
-                .font(.system(size: Theme.TextSize.body, weight: .semibold))
+                .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
                 .foregroundStyle(Theme.textPrimary)
             if let detail {
                 Text(detail)
-                    .font(.system(size: Theme.TextSize.meta))
-                    .foregroundStyle(Theme.textTertiary)
+                    .font(.system(size: Theme.TextSize.metaPlus))
+                    .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, Theme.Space.mdPlus)
-        .padding(.vertical, Theme.Space.sm)
+        .padding(.horizontal, Theme.Space.lg)
+        .padding(.vertical, Theme.Space.smPlus)
     }
 }

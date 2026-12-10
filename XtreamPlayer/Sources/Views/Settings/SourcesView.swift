@@ -83,30 +83,34 @@ struct SourcesView: View {
             EPGSourceView()
                 .environmentObject(state)
         }
-        .alert("Rename Source", isPresented: Binding(
-            get: { renameTarget != nil },
-            set: { if !$0 { renameTarget = nil } }
-        )) {
-            TextField("Source name", text: $renameText)
-            Button("Cancel", role: .cancel) { renameTarget = nil }
-            Button("Rename") {
-                if let target = renameTarget { state.renameSavedSource(target, to: renameText) }
-                renameTarget = nil
+        .appAlert(
+            "Rename Source",
+            message: "This name appears in the sidebar and the source picker.",
+            fieldPrompt: "Source name",
+            fieldText: $renameText,
+            isPresented: Binding(
+                get: { renameTarget != nil },
+                set: { if !$0 { renameTarget = nil } }
+            ),
+            primaryTitle: "Rename"
+        ) {
+            if let target = renameTarget {
+                state.renameSavedSource(target, to: renameText)
             }
-        } message: {
-            Text("This name appears in the sidebar and the source picker.")
+            renameTarget = nil
         }
-        .alert("Remove source?", isPresented: Binding(
-            get: { removeTarget != nil },
-            set: { if !$0 { removeTarget = nil } }
-        )) {
-            Button("Remove", role: .destructive) {
-                if let target = removeTarget { state.removeSavedSource(target) }
-                removeTarget = nil
-            }
-            Button("Cancel", role: .cancel) { removeTarget = nil }
-        } message: {
-            Text(removeMessage)
+        .appAlert(
+            "Remove source?",
+            message: removeMessage,
+            isPresented: Binding(
+                get: { removeTarget != nil },
+                set: { if !$0 { removeTarget = nil } }
+            ),
+            primaryTitle: "Remove",
+            role: .destructive
+        ) {
+            if let target = removeTarget { state.removeSavedSource(target) }
+            removeTarget = nil
         }
         .onAppear {
             tmdbKeyDraft = state.tmdbCredential?.value ?? ""
@@ -185,22 +189,9 @@ struct SourcesView: View {
             Button {
                 showingAddFeedSheet = true
             } label: {
-                HStack(spacing: Theme.Space.xsPlus) {
-                    Image(systemName: "plus")
-                        .font(.system(size: Theme.TextSize.meta, weight: .bold))
-                    Text("Add Feed")
-                        .font(.system(size: Theme.TextSize.row, weight: .semibold))
-                }
-                .foregroundStyle(Theme.onAccent)
-                .padding(.horizontal, Theme.Space.lgPlus)
-                .padding(.vertical, Theme.Space.sm)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
-                        .fill(Theme.accentGradient)
-                )
-                .contentShape(Rectangle())
+                Text("Add Feed")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DialogPrimaryButtonStyle())
             .help("Add another XMLTV feed")
         }
         .padding(.horizontal, Theme.Space.xxxl)
@@ -283,20 +274,14 @@ struct SourcesView: View {
                     HStack(spacing: Theme.Space.xsPlus) {
                         if state.isRefreshingTMDbArtwork { ProgressView().controlSize(.small) }
                         Text(state.isRefreshingTMDbArtwork ? "Refreshing…" : "Refresh Artwork")
-                            .font(.system(size: Theme.TextSize.row, weight: .semibold))
                     }
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.textSecondary)
-                .padding(.trailing, Theme.Space.md)
+                .buttonStyle(DialogTextButtonStyle())
                 .disabled(tmdbBusy || state.isRefreshingTMDbArtwork)
                 .opacity(tmdbBusy || state.isRefreshingTMDbArtwork ? 0.45 : 1)
 
                 Button("Remove") { removeTMDbKey() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: Theme.TextSize.row, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.trailing, Theme.Space.md)
+                    .buttonStyle(DialogTextButtonStyle())
                     .disabled(tmdbBusy || state.isRefreshingTMDbArtwork)
                     .opacity(tmdbBusy || state.isRefreshingTMDbArtwork ? 0.45 : 1)
             }
@@ -304,20 +289,12 @@ struct SourcesView: View {
                 HStack(spacing: Theme.Space.xsPlus) {
                     if tmdbBusy { ProgressView().controlSize(.small) }
                     Text(tmdbBusy ? "Checking…" : "Save Key")
-                        .font(.system(size: Theme.TextSize.row, weight: .semibold))
                 }
-                .foregroundStyle(Theme.onAccent)
-                .padding(.horizontal, Theme.Space.lgPlus)
-                .padding(.vertical, Theme.Space.sm)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
-                        .fill(Theme.accentGradient)
-                )
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DialogPrimaryButtonStyle(
+                isEnabled: !tmdbBusy && !tmdbKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ))
             .disabled(tmdbBusy || tmdbKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .opacity(tmdbBusy || tmdbKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
         }
         .padding(.horizontal, Theme.Space.xxxl)
         .padding(.vertical, Theme.Space.xl)
@@ -470,10 +447,7 @@ struct SourcesView: View {
             Spacer()
             if state.hasOpenSubtitlesKey {
                 Button("Remove") { removeSubtitles() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: Theme.TextSize.row, weight: .semibold))
-                    .foregroundStyle(Theme.textSecondary)
-                    .padding(.trailing, Theme.Space.md)
+                    .buttonStyle(DialogTextButtonStyle())
                     .disabled(osBusy)
                     .opacity(osBusy ? 0.45 : 1)
             }
@@ -481,20 +455,12 @@ struct SourcesView: View {
                 HStack(spacing: Theme.Space.xsPlus) {
                     if osBusy { ProgressView().controlSize(.small) }
                     Text(osBusy ? "Checking…" : "Save")
-                        .font(.system(size: Theme.TextSize.row, weight: .semibold))
                 }
-                .foregroundStyle(Theme.onAccent)
-                .padding(.horizontal, Theme.Space.lgPlus)
-                .padding(.vertical, Theme.Space.sm)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
-                        .fill(Theme.accentGradient)
-                )
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DialogPrimaryButtonStyle(
+                isEnabled: !osBusy && !osKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ))
             .disabled(osBusy || osKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .opacity(osBusy || osKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
         }
         .padding(.horizontal, Theme.Space.xxxl)
         .padding(.vertical, Theme.Space.xl)
@@ -806,35 +772,20 @@ struct SourcesView: View {
     }
 
     private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: Theme.Space.tinyPlus) {
-                Text("Sources")
-                    .font(.system(size: Theme.TextSize.title, weight: .bold, design: .rounded))
-                    .foregroundStyle(Theme.textPrimary)
-                Text(tab == .sources
-                     ? "Click a name to switch without signing out"
-                     : tab == .epg
-                        ? "Configure XMLTV guide feeds"
-                        : "Optional movie collections, powered by TMDb")
-                    .font(.system(size: Theme.TextSize.metaPlus))
-                    .foregroundStyle(Theme.textTertiary)
-            }
-            Spacer()
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: Theme.TextSize.titleSmall))
-                    .foregroundStyle(Theme.textTertiary)
-            }
-            .buttonStyle(.plain)
-            .focusEffectDisabled(true)
-            .help("Close")
-            .accessibilityLabel("Close sources")
+        DialogHeader(
+            title: "Sources",
+            subtitle: headerSubtitle,
+            onClose: { dismiss() }
+        )
+    }
+
+    private var headerSubtitle: String {
+        switch tab {
+        case .sources: return "Click a name to switch without signing out."
+        case .epg: return "Merged in order — first feed with a channel wins."
+        case .tmdb: return "Optional collections and hero artwork."
+        case .subtitles: return "Search OpenSubtitles from the player."
         }
-        .padding(.horizontal, Theme.Space.xxxl)
-        .padding(.top, Theme.Space.xxl)
-        .padding(.bottom, Theme.Space.md)
     }
 
     private var footer: some View {
@@ -848,22 +799,9 @@ struct SourcesView: View {
                 state.sourceName = ""
                 showingAddSheet = true
             } label: {
-                HStack(spacing: Theme.Space.xsPlus) {
-                    Image(systemName: "plus")
-                        .font(.system(size: Theme.TextSize.meta, weight: .bold))
-                    Text("Add Source")
-                        .font(.system(size: Theme.TextSize.row, weight: .semibold))
-                }
-                .foregroundStyle(Theme.onAccent)
-                .padding(.horizontal, Theme.Space.lgPlus)
-                .padding(.vertical, Theme.Space.sm)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
-                        .fill(Theme.accentGradient)
-                )
-                .contentShape(Rectangle())
+                Text("Add Source")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DialogPrimaryButtonStyle())
             .help("Add another Xtream server or M3U playlist")
         }
         .padding(.horizontal, Theme.Space.xxxl)

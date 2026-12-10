@@ -137,10 +137,10 @@ struct LoginView: View {
                 }
                 .foregroundStyle(Theme.onAccent)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, Theme.Space.lg)
+                .frame(height: 34)
                 .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.mdPlus, style: .continuous)
-                        .fill(Theme.accentGradient)
+                    RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                        .fill(Theme.accent)
                 )
                 .opacity(state.isLoggingIn ? 0.75 : 1)
                 .contentShape(Rectangle())
@@ -162,10 +162,8 @@ struct LoginView: View {
 
             if let onCancel {
                 Button("Cancel", action: onCancel)
-                    .buttonStyle(.plain)
+                    .buttonStyle(DialogTextButtonStyle())
                     .focusEffectDisabled(true)
-                    .font(.system(size: Theme.TextSize.row))
-                    .foregroundStyle(Theme.textSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, Theme.Space.tiny)
             }

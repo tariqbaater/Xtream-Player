@@ -1,97 +1,153 @@
+import AppKit
 import SwiftUI
 
-/// Source profile row plus the account popover. Lives at the bottom of the
-/// sidebar, so the panel opens upward and stays inside the card's clipped
-/// bounds instead of running off the window.
+/// Profile row at the bottom of the sidebar. It only owns the trigger; the
+/// panel is presented by `MainView`, outside the sidebar's rounded card, so it
+/// can sit over the content instead of being clipped at the card edge.
 struct AccountMenu: View {
     @EnvironmentObject private var state: AppState
-    @AppStorage("livePreviewAutoplay") private var livePreviewAutoplay = true
-    @State private var confirmingSignOut = false
+    @State private var hovering = false
 
     var body: some View {
-        DropdownMenu(
-            alignment: .bottomLeading,
-            panelBottomOffset: 44
-        ) { hovering, open in
+        Button {
+            withAnimation(.easeOut(duration: 0.12)) {
+                state.accountMenuPresented.toggle()
+            }
+        } label: {
             ProfileRow(
                 name: state.session?.username ?? "Account",
-                highlighted: hovering || open
+                highlighted: hovering || state.accountMenuPresented
             )
-        } content: { close in
-            VStack(alignment: .leading, spacing: 0) {
-                if let session = state.session {
-                    DropdownHeader(
-                        title: session.username,
-                        detail: session.sourceKind == .m3u
-                            ? "M3U source · \(session.host)"
-                                + (catalogStatus.isEmpty ? "" : "\nLists: \(catalogStatus)")
-                            : "Expires \(session.expiry) · \(session.activeConnections)/\(session.maxConnections) connections"
-                                + (catalogStatus.isEmpty ? "" : "\nLists: \(catalogStatus)")
-                    )
-                    DropdownSeparator()
-                }
-                DropdownRow(title: "Switch Sources…", icon: "network") {
-                    close()
-                    state.openSources()
-                }
-                DropdownRow(
-                    title: state.hasTMDbKey ? "Movie Collections…" : "Movie Collections (TMDb)…",
-                    icon: "rectangle.stack.fill"
-                ) {
-                    close()
-                    if state.hasTMDbKey {
-                        state.showCollections()
-                    } else {
-                        state.openSources(tab: .tmdb)
-                    }
-                }
-                DropdownRow(title: "Manage Categories…", icon: "slider.horizontal.3") {
-                    close()
-                    state.categorySettingsSection = state.section
-                }
-                DropdownRow(title: "Reload Section", icon: "arrow.clockwise") {
-                    close()
-                    state.reloadCurrentSection()
-                }
-                DropdownSeparator()
-                DropdownToggleRow(title: "Sign in automatically", isOn: $state.staySignedIn)
-                DropdownToggleRow(title: "Auto-play live preview", isOn: $livePreviewAutoplay)
-                DropdownSeparator()
-                DropdownRow(
-                    title: "Sign Out",
-                    icon: "rectangle.portrait.and.arrow.right",
-                    destructive: true
-                ) {
-                    close()
-                    confirmingSignOut = true
-                }
-            }
-            .frame(width: 232, alignment: .leading)
         }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .help("Account")
         .accessibilityLabel("Account")
-        .confirmationDialog(
-            "Sign out of Xtream Player?",
-            isPresented: $confirmingSignOut,
-            titleVisibility: .visible
-        ) {
-            Button("Sign Out", role: .destructive) { state.logout() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(state.session?.sourceKind == .m3u
-                 ? "All saved sources and their cached listings will be removed from this Mac. You'll need to add them again."
-                 : "All saved sources and credentials will be removed from this Mac. You'll need to sign in again.")
+        .accessibilityHint("Opens the account menu")
+    }
+}
+
+/// Floating account menu. Mirrors an Apple popover: a profile header, grouped
+/// actions separated by hairlines, and one destructive row in system red.
+struct AccountMenuPanel: View {
+    @EnvironmentObject private var state: AppState
+    @AppStorage("livePreviewAutoplay") private var livePreviewAutoplay = true
+    @State private var monitor: Any?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            DropdownSeparator()
+
+            DropdownRow(title: "Switch Sources…", icon: "network") {
+                dismiss()
+                state.openSources()
+            }
+            DropdownRow(title: "Manage Categories…", icon: "slider.horizontal.3") {
+                dismiss()
+                state.categorySettingsSection = state.section
+            }
+
+            DropdownSeparator()
+
+            DropdownToggleRow(title: "Sign in automatically", isOn: $state.staySignedIn)
+            DropdownToggleRow(title: "Auto-play live preview", isOn: $livePreviewAutoplay)
+
+            DropdownSeparator()
+
+            DropdownRow(
+                title: "Sign Out",
+                icon: "rectangle.portrait.and.arrow.right",
+                shortcut: "⇧⌘Q",
+                destructive: true
+            ) {
+                dismiss()
+                state.signOutConfirmationPresented = true
+            }
         }
+        .padding(Theme.Space.sm)
+        .frame(width: 268, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
+                .fill(Theme.menuSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
+                .stroke(Theme.menuStroke, lineWidth: 0.5)
+        )
+        .themeShadow(.dropdown)
+        .onAppear(perform: installMonitor)
+        .onDisappear(perform: removeMonitor)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Account menu")
     }
 
-    /// "Live 2 h ago · Movies 1 d ago" — which listings are stored on disk and
-    /// how old they are, so a stale grid is never a mystery.
-    private var catalogStatus: String {
-        AppState.Section.allCases.compactMap { section -> String? in
-            guard let date = state.catalogUpdatedAt[section] else { return nil }
-            return "\(section.shortTitle) \(Self.ageLabel(date))"
+    /// One fact per line. A joined string wrapped and then clipped in the
+    /// 268 pt panel, which hid the last section's age.
+    private var header: some View {
+        HStack(alignment: .top, spacing: Theme.Space.mdPlus) {
+            ProfileAvatar(size: 30)
+
+            VStack(alignment: .leading, spacing: Theme.Space.tinyPlus) {
+                Text(state.session?.username ?? "Account")
+                    .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
+                    .foregroundStyle(Theme.textPrimary)
+                    .lineLimit(1)
+
+                if let session = state.session {
+                    if session.sourceKind == .m3u {
+                        Text("M3U playlist")
+                            .font(.system(size: Theme.TextSize.metaPlus))
+                            .foregroundStyle(Theme.textSecondary)
+                        Text(session.host)
+                            .font(.system(size: Theme.TextSize.meta))
+                            .foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    } else {
+                        Text("Expires \(session.expiry)")
+                            .font(.system(size: Theme.TextSize.metaPlus))
+                            .foregroundStyle(Theme.textSecondary)
+                            .lineLimit(1)
+                        Text("Connections \(session.activeConnections) / \(session.maxConnections)")
+                            .font(.system(size: Theme.TextSize.meta))
+                            .foregroundStyle(Theme.textTertiary)
+                            .lineLimit(1)
+                    }
+
+                    ForEach(listRows, id: \.label) { row in
+                        HStack(spacing: Theme.Space.xsPlus) {
+                            Text(row.label)
+                                .foregroundStyle(Theme.textTertiary)
+                            Text("·")
+                                .foregroundStyle(Theme.textTertiary.opacity(0.6))
+                            Text(row.age)
+                                .foregroundStyle(row.isStored ? Theme.textSecondary : Theme.textTertiary)
+                                .monospacedDigit()
+                        }
+                        .font(.system(size: Theme.TextSize.meta))
+                        .lineLimit(1)
+                    }
+                    .padding(.top, Theme.Space.tiny)
+                }
+            }
         }
-        .joined(separator: " · ")
+        .padding(.horizontal, Theme.Space.lg)
+        .padding(.top, Theme.Space.smPlus)
+        .padding(.bottom, Theme.Space.md)
+    }
+
+    /// Which listings are stored on disk and how old they are, one line per
+    /// supported section. Sections that were never opened say so instead of
+    /// disappearing, so the header does not change shape between sessions.
+    private var listRows: [(label: String, age: String, isStored: Bool)] {
+        AppState.Section.allCases.compactMap { section in
+            guard state.supports(section) else { return nil }
+            guard let date = state.catalogUpdatedAt[section] else {
+                return (section.shortTitle, "not loaded", false)
+            }
+            return (section.shortTitle, Self.ageLabel(date), true)
+        }
     }
 
     private static func ageLabel(_ date: Date) -> String {
@@ -103,6 +159,29 @@ struct AccountMenu: View {
         if hours < 24 { return "\(hours) h ago" }
         return "\(hours / 24) d ago"
     }
+
+    private func dismiss() {
+        withAnimation(.easeOut(duration: 0.12)) {
+            state.accountMenuPresented = false
+        }
+    }
+
+    /// Escape closes the menu even though it is not a key window of its own.
+    private func installMonitor() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53 else { return event }
+            dismiss()
+            return nil
+        }
+    }
+
+    private func removeMonitor() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        monitor = nil
+    }
 }
 
 /// Bottom-of-sidebar profile trigger: light avatar disc, source name, quiet
@@ -113,14 +192,7 @@ private struct ProfileRow: View {
 
     var body: some View {
         HStack(spacing: Theme.Space.md) {
-            ZStack {
-                Circle().fill(Color(white: 0.72))
-                Image(systemName: "person.fill")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(.white)
-                    .offset(y: 1)
-            }
-            .frame(width: 30, height: 30)
+            ProfileAvatar(size: 30)
 
             Text(name)
                 .font(.system(size: Theme.TextSize.subhead, weight: .medium))
@@ -137,5 +209,20 @@ private struct ProfileRow: View {
                 .fill(highlighted ? Theme.sidebarHover : .clear)
         )
         .contentShape(Rectangle())
+    }
+}
+
+private struct ProfileAvatar: View {
+    var size: CGFloat = 30
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Color(white: 0.72))
+            Image(systemName: "person.fill")
+                .font(.system(size: size * 0.5, weight: .medium))
+                .foregroundStyle(.white)
+                .offset(y: 1)
+        }
+        .frame(width: size, height: size)
     }
 }

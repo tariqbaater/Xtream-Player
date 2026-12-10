@@ -48,6 +48,30 @@ struct MainView: View {
             }
         }
         .background(Theme.browserSurface)
+        // The account menu floats here rather than inside the sidebar: the
+        // sidebar card clips its own corners, which cut the panel's right edge.
+        .overlay {
+            if state.accountMenuPresented, state.playerItem == nil {
+                ZStack(alignment: .bottomLeading) {
+                    Color.black.opacity(0.001)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeOut(duration: 0.12)) {
+                                state.accountMenuPresented = false
+                            }
+                        }
+                        .accessibilityHidden(true)
+
+                    AccountMenuPanel()
+                        .padding(.leading, Theme.Space.xxxlPlus)
+                        .padding(.bottom, 58)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .bottomLeading)))
+                }
+                .zIndex(300)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: state.accountMenuPresented)
         .preferredColorScheme(.dark)
         // Details are rendered inline in CatalogContentView.
         .sheet(item: $state.categorySettingsSection) { section in
@@ -62,6 +86,17 @@ struct MainView: View {
         .sheet(isPresented: $state.sourcesViewPresented) {
             SourcesView(initialTab: state.sourcesInitialTab)
                 .environmentObject(state)
+        }
+        .appAlert(
+            "Sign out of Xtream Player?",
+            message: state.session?.sourceKind == .m3u
+                ? "All saved sources and their cached listings will be removed from this Mac. You’ll need to add them again."
+                : "All saved sources and credentials will be removed from this Mac. You’ll need to sign in again.",
+            isPresented: $state.signOutConfirmationPresented,
+            primaryTitle: "Sign Out",
+            role: .destructive
+        ) {
+            state.logout()
         }
         .animation(.easeInOut(duration: 0.18), value: state.playerItem?.id)
     }

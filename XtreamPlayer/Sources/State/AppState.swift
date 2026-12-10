@@ -376,6 +376,12 @@ final class AppState: ObservableObject {
     @Published var sourcePickerPresented = false
     /// Saved-source list for switching, renaming and adding connections.
     @Published var sourcesViewPresented = false
+    /// Window-level confirmation, shown as the app's own alert rather than the
+    /// system dialog so it keeps the dark material.
+    @Published var signOutConfirmationPresented = false
+    /// Presented by `MainView` so the panel can float over the content instead
+    /// of being clipped by the sidebar card.
+    @Published var accountMenuPresented = false
     /// Which tab the Sources sheet should open on.
     @Published var sourcesInitialTab: SourcesTab = .sources
     /// ⌘K command palette. Kept here so it can be opened from any view,
@@ -1548,6 +1554,8 @@ final class AppState: ObservableObject {
         suggestionsRotation.removeAll()
         sourcePickerPresented = false
         sourcesViewPresented = false
+        signOutConfirmationPresented = false
+        accountMenuPresented = false
         sourceKindBeforePicker = nil
         categorySettingsSection = nil
         metadataTask?.cancel()

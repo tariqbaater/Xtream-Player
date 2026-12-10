@@ -22,76 +22,74 @@ struct EPGSourceView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.xxl) {
-            VStack(alignment: .leading, spacing: Theme.Space.tinyPlus) {
-                Text("Add EPG Feed")
-                    .font(.system(size: Theme.TextSize.title, weight: .bold, design: .rounded))
-                    .foregroundStyle(Theme.textPrimary)
-                Text("Paste an XMLTV feed URL or pick a preset. Feeds are merged in the order they are added; the first one with a channel supplies its schedule.")
-                    .font(.system(size: Theme.TextSize.metaPlus))
-                    .foregroundStyle(Theme.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            DialogHeader(
+                title: "Add EPG Feed",
+                subtitle: "Paste an XMLTV feed URL or pick a preset. Feeds are merged in the order they are added; the first one with a channel supplies its schedule."
+            )
+            Divider().overlay(Theme.stroke)
 
-            VStack(alignment: .leading, spacing: Theme.Space.sm) {
-                Text("URL")
-                    .font(.system(size: Theme.TextSize.caption, weight: .semibold))
-                    .foregroundStyle(Theme.textTertiary)
-                TextField("https://example.com/guide.xml.gz", text: $urlText)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: Theme.TextSize.control, design: .monospaced))
-                    .disableAutocorrection(true)
-                    .accessibilityLabel("XMLTV source URL")
-                    .onSubmit(addFeed)
-            }
-
-            VStack(alignment: .leading, spacing: Theme.Space.sm) {
-                Text("Presets")
-                    .font(.system(size: Theme.TextSize.caption, weight: .semibold))
-                    .foregroundStyle(Theme.textTertiary)
-                HStack(spacing: Theme.Space.sm) {
-                    presetButton("epgshare beIN", url: AppState.defaultEPGSourceURL)
-                    presetButton("Open-EPG (gzip)", url: AppState.openEPGSourceURL)
-                    presetButton("Open-EPG (XML)", url: AppState.openEPGPlainSourceURL)
+            VStack(alignment: .leading, spacing: Theme.Space.xxl) {
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    fieldLabel("URL")
+                    TextField("https://example.com/guide.xml.gz", text: $urlText)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: Theme.TextSize.control, design: .monospaced))
+                        .disableAutocorrection(true)
+                        .accessibilityLabel("XMLTV source URL")
+                        .onSubmit(addFeed)
                 }
+
+                VStack(alignment: .leading, spacing: Theme.Space.sm) {
+                    fieldLabel("Presets")
+                    HStack(spacing: Theme.Space.sm) {
+                        presetButton("epgshare beIN", url: AppState.defaultEPGSourceURL)
+                        presetButton("Open-EPG (gzip)", url: AppState.openEPGSourceURL)
+                        presetButton("Open-EPG (XML)", url: AppState.openEPGPlainSourceURL)
+                    }
+                }
+
+                if let addMessage {
+                    Text(addMessage)
+                        .font(.system(size: Theme.TextSize.meta))
+                        .foregroundStyle(Theme.danger)
+                } else if isDuplicate {
+                    Text("That feed is already in the list.")
+                        .font(.system(size: Theme.TextSize.meta))
+                        .foregroundStyle(Theme.warning)
+                }
+
+                status
             }
+            .padding(Theme.Space.xxlPlus)
 
-            if let addMessage {
-                Text(addMessage)
-                    .font(.system(size: Theme.TextSize.meta))
-                    .foregroundStyle(Theme.danger)
-            } else if isDuplicate {
-                Text("That feed is already in the list.")
-                    .font(.system(size: Theme.TextSize.meta))
-                    .foregroundStyle(Theme.warning)
-            }
+            Divider().overlay(Theme.stroke)
 
-            status
-
-            HStack(spacing: Theme.Space.md) {
-                Spacer()
+            HStack(spacing: Theme.Space.xs) {
+                Spacer(minLength: 0)
                 Button("Cancel") { dismiss() }
+                    .buttonStyle(DialogTextButtonStyle())
                     .keyboardShortcut(.cancelAction)
                     .focusEffectDisabled(true)
                 Button("Add Feed") { addFeed() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: Theme.TextSize.row, weight: .semibold))
-                    .foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, Theme.Space.xlPlus)
-                    .padding(.vertical, Theme.Space.sm)
-                    .background(Theme.accentGradient, in: Capsule())
-                    .contentShape(Capsule())
+                    .buttonStyle(DialogPrimaryButtonStyle(isEnabled: validURL != nil && !isDuplicate))
                     .disabled(validURL == nil || isDuplicate)
-                    .opacity(validURL == nil || isDuplicate ? 0.45 : 1)
                     .keyboardShortcut(.defaultAction)
                     .focusEffectDisabled(true)
             }
+            .padding(.horizontal, Theme.Space.mdPlus)
+            .padding(.vertical, Theme.Space.sm)
         }
-        .padding(Theme.Space.xxxlPlus)
         .frame(width: 520, alignment: .leading)
         .themeGlass(.panel, shape: Rectangle())
         .preferredColorScheme(.dark)
         .onChange(of: urlText) { _, _ in addMessage = nil }
+    }
+
+    private func fieldLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: Theme.TextSize.caption, weight: .semibold))
+            .foregroundStyle(Theme.textTertiary)
     }
 
     @ViewBuilder

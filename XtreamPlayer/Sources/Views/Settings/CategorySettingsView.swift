@@ -54,33 +54,11 @@ struct CategorySettingsView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: Theme.Space.xxl) {
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Text("Categories")
-                    .font(.system(size: Theme.TextSize.displayLarge, weight: .bold))
-                    .foregroundStyle(Theme.textPrimary)
-                Text("Pick the folders you want to see. Hidden folders also stay out of search and recommendations.")
-                    .font(.system(size: Theme.TextSize.row))
-                    .foregroundStyle(Theme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 12)
-
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: Theme.TextSize.displaySmall))
-                    .foregroundStyle(Theme.textTertiary)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .focusEffectDisabled(true)
-            .help("Close")
-            .accessibilityLabel("Close")
-        }
-        .padding(Theme.Space.xxxlPlus)
+        DialogHeader(
+            title: "Categories",
+            subtitle: "Pick the folders you want to see. Hidden folders also stay out of search and recommendations.",
+            onClose: { dismiss() }
+        )
     }
 
     private var sectionPicker: some View {
@@ -249,6 +227,7 @@ struct CategorySettingsView: View {
             Button("Done") {
                 dismiss()
             }
+            .buttonStyle(DialogPrimaryButtonStyle())
             .keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, Theme.Space.xxxlPlus)

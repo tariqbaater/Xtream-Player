@@ -291,42 +291,32 @@ struct CommandPaletteView: View {
             HStack(spacing: Theme.Space.md) {
                 Image(systemName: command.symbol)
                     .font(.system(size: Theme.TextSize.body, weight: .semibold))
-                    .foregroundStyle(isSelected ? Theme.accentSoft : Theme.textSecondary)
+                    .foregroundStyle(isSelected ? Theme.onAccent : Theme.textSecondary)
                     .frame(width: 26)
 
                 VStack(alignment: .leading, spacing: Theme.Space.hairline) {
                     Text(command.title)
                         .font(.system(size: Theme.TextSize.control, weight: .semibold))
-                        .foregroundStyle(Theme.textPrimary)
+                        .foregroundStyle(isSelected ? Theme.onAccent : Theme.textPrimary)
                     Text(command.subtitle)
                         .font(.system(size: Theme.TextSize.microPlus))
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(isSelected ? Theme.onAccent.opacity(0.72) : Theme.textTertiary)
                 }
 
                 Spacer()
 
                 if let shortcut = command.shortcut {
                     Text(shortcut)
-                        .font(.system(size: Theme.TextSize.micro))
-                        .foregroundStyle(Theme.textTertiary)
+                        .font(.system(size: Theme.TextSize.micro, weight: .medium))
+                        .foregroundStyle(isSelected ? Theme.onAccent.opacity(0.72) : Theme.textTertiary)
                 }
             }
             .padding(.horizontal, Theme.Space.lg)
-            .padding(.vertical, Theme.Space.sm)
+            .frame(height: 40)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.smPlus, style: .continuous)
-                    .fill(isSelected ? Theme.fillSelected : .clear)
+                    .fill(isSelected ? Theme.accent : .clear)
             )
-            // Strong, unambiguous selected state — a faint fill alone made
-            // keyboard movement hard to see.
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(Theme.Cinematic.focusStroke)
-                        .frame(width: 2)
-                        .padding(.vertical, Theme.Space.sm)
-                }
-            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -336,17 +326,39 @@ struct CommandPaletteView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: Theme.Space.lg) {
-            Text("↑↓ navigate")
-            Text("↵ run")
-            Text("esc close")
+        HStack(spacing: Theme.Space.xl) {
+            keyHint("↑↓", "navigate")
+            keyHint("↵", "run")
+            keyHint("esc", "close")
             Spacer()
-            Text("\(filtered.count) commands")
+            Text("\(filtered.count) command\(filtered.count == 1 ? "" : "s")")
+                .font(.system(size: Theme.TextSize.micro))
+                .foregroundStyle(Theme.textTertiary)
         }
-        .font(.system(size: Theme.TextSize.micro))
-        .foregroundStyle(Theme.textTertiary)
         .padding(.horizontal, Theme.Space.xl)
         .padding(.vertical, Theme.Space.md)
+    }
+
+    /// Key cap plus its verb, the way macOS hints read in a search field footer.
+    private func keyHint(_ keys: String, _ label: String) -> some View {
+        HStack(spacing: Theme.Space.sm) {
+            Text(keys)
+                .font(.system(size: Theme.TextSize.micro, weight: .semibold))
+                .foregroundStyle(Theme.textSecondary)
+                .padding(.horizontal, Theme.Space.sm)
+                .frame(height: 16)
+                .background(
+                    RoundedRectangle(cornerRadius: Theme.Radius.xs, style: .continuous)
+                        .fill(Theme.fillControl)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.xs, style: .continuous)
+                        .stroke(Theme.stroke, lineWidth: 0.5)
+                )
+            Text(label)
+                .font(.system(size: Theme.TextSize.micro))
+                .foregroundStyle(Theme.textTertiary)
+        }
     }
 
     private func run(_ command: PaletteCommand) {

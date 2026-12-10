@@ -76,12 +76,23 @@ enum Theme {
     static let rating = Color(red: 0.98, green: 0.82, blue: 0.31)
     /// Destructive actions and error emphasis.
     static let danger = Color(red: 0.95, green: 0.55, blue: 0.45)
+    /// Apple's system red for destructive menu rows and alert actions. Kept
+    /// apart from `danger`, which is the warmer error tint.
+    static let destructive = Color(red: 0.99, green: 0.30, blue: 0.25)
     /// Dark veil behind sheets and over artwork.
     static let scrim = Color.black.opacity(0.35)
     /// Stronger veil behind the command palette.
     static let scrimStrong = Color.black.opacity(0.55)
     /// Cool wash behind the sign-in panel.
     static let loginGlow = Color(red: 0.20, green: 0.35, blue: 0.70).opacity(0.14)
+
+    // MARK: Menus
+
+    /// Popover surface. Menus read a step lighter than the window, the way
+    /// macOS and Apple's own apps present a floating menu over dark content.
+    static let menuSurface = Color(red: 0.173, green: 0.173, blue: 0.184)
+    static let menuStroke = Color.white.opacity(0.08)
+    static let menuHover = Color.white.opacity(0.09)
 
     // MARK: Gradients
 
@@ -397,12 +408,7 @@ struct StateView: View {
 
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .buttonStyle(.plain)
-                    .font(.system(size: Theme.TextSize.control, weight: .semibold))
-                    .foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, Theme.Space.xxlPlus)
-                    .padding(.vertical, Theme.Space.smPlus)
-                    .background(Theme.accentGradient, in: Capsule())
+                    .buttonStyle(DialogPrimaryButtonStyle())
                     .padding(.top, Theme.Space.xs)
             }
         }
