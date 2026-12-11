@@ -14,7 +14,6 @@ versions are tags plus a DMG.
 - Horizontal episode shelf on the details page with an Apple TV-style season
   popup.
 - MIT license and an AI-assisted install guide (`AI-INSTALL.md`).
-- CI workflow: build plus all shell guards on every push and PR.
 
 ### Changed
 - Sign-in now lands on Movies for Xtream sources (Live TV for M3U playlists).
