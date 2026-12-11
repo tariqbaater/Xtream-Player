@@ -317,6 +317,9 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         vlcPlayer?.currentVideoSubTitleIndex = id ?? -1
         // Selecting a track resets libVLC's SPU delay on some builds.
         applySubtitleDelay()
+        AppLog.subtitles.info(
+            "track selected=\(id.map(String.init) ?? "off", privacy: .public) delay=\(self.appliedSubtitleDelay, privacy: .public)s"
+        )
     }
 
     /// Toggles captions with the C shortcut. `nil` means there was no track to
@@ -340,9 +343,16 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         let clamped = min(max(seconds, -60), 60)
         subtitleDelay = clamped
         applySubtitleDelay()
-        AppLog.subtitles.info(
-            "delay requested=\(clamped, privacy: .public)s applied=\(self.appliedSubtitleDelay, privacy: .public)s"
-        )
+        let track = selectedSubtitleTrackID.map(String.init) ?? "none"
+        if abs(appliedSubtitleDelay - clamped) > 0.02 {
+            AppLog.subtitles.warning(
+                "delay drift requested=\(clamped, privacy: .public)s applied=\(self.appliedSubtitleDelay, privacy: .public)s track=\(track, privacy: .public)"
+            )
+        } else {
+            AppLog.subtitles.info(
+                "delay requested=\(clamped, privacy: .public)s applied=\(self.appliedSubtitleDelay, privacy: .public)s track=\(track, privacy: .public)"
+            )
+        }
     }
 
     /// Pushes the stored offset to libVLC. Called again from the time observer

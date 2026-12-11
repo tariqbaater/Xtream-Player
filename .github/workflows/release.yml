@@ -19,25 +19,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # VLCKit is ~79 MB and unchanged until the pinned version changes, so
-      # cache the extracted framework instead of downloading it on every run.
-      - name: Cache VLCKit
-        id: vlckit
-        uses: actions/cache@v4
-        with:
-          path: XtreamPlayer/Vendor
-          key: vlckit-3.7.3-319ed2c0
-
       - name: Install VLCKit
-        if: steps.vlckit.outputs.cache-hit != 'true'
-        run: |
-          cd XtreamPlayer
-          mkdir -p Vendor
-          curl -fsSL -o /tmp/VLCKit.tar.xz \
-            https://download.videolan.org/pub/cocoapods/prod/VLCKit-3.7.3-319ed2c0-79128878.tar.xz
-          tar -xf /tmp/VLCKit.tar.xz -C /tmp
-          cp -R "/tmp/VLCKit - binary package/VLCKit.xcframework/macos-arm64_x86_64/VLCKit.framework" Vendor/
-          test -d Vendor/VLCKit.framework
+        uses: ./.github/actions/install-vlckit
 
       - name: Build
         working-directory: XtreamPlayer

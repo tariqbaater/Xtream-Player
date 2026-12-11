@@ -2154,78 +2154,12 @@ final class AppState: ObservableObject {
             // Raw provider payloads. Listing arrays are large, so normalising
             // them (URLs, dates, trailers, folder counts) happens in one
             // detached pass below instead of on the main actor.
-            enum Payload: Sendable {
-                case m3u([M3UChannel], [Category])
-                case live([LiveStream], [Category])
-                case movies([VODStream], [Category])
-                case series([SeriesItem], [Category])
-                case empty
-            }
             let baseURL = session.baseURL
-            let payload: Payload
-            switch section {
-            case .live:
-                if let playlist = session.m3uPlaylist {
-                    // M3U already contains the final URLs and group names.
-                    // Prefix ids so they can't collide with Xtream's numeric
-                    // stream ids in favorites or hidden-folder settings.
-                    let groups = playlist.groups.map { Category(id: "m3u:\($0)", name: $0) }
-                    payload = .m3u(playlist.channels, groups)
-                } else if let api = session.api {
-                    async let categoriesTask = api.liveCategories()
-                    async let streamsTask = api.liveStreams()
-                    let (cats, streams) = try await (categoriesTask, streamsTask)
-                    payload = .live(streams, cats)
-                } else {
-                    throw APIError.auth("No source is connected.")
-                }
-
-            case .movies:
-                guard let api = session.api else {
-                    payload = .empty
-                    break
-                }
-                async let categoriesTask = api.vodCategories()
-                async let streamsTask = api.vodStreams()
-                let (cats, streams) = try await (categoriesTask, streamsTask)
-                payload = .movies(streams, cats)
-
-            case .series:
-                guard let api = session.api else {
-                    payload = .empty
-                    break
-                }
-                async let categoriesTask = api.seriesCategories()
-                async let streamsTask = api.seriesList()
-                let (cats, list) = try await (categoriesTask, streamsTask)
-                payload = .series(list, cats)
-            }
+            let payload = try await CatalogRepository.fetch(section: section, session: session)
             guard generation == sessionGeneration else { return }
 
             let normalized = await Task.detached(priority: .utility) {
-                () -> (items: [CatalogItem], categories: [Category], counts: [String: Int]) in
-                let items: [CatalogItem]
-                let providerCategories: [Category]
-                switch payload {
-                case .m3u(let channels, let cats):
-                    items = Self.normalizedItems(channels)
-                    providerCategories = cats
-                case .live(let streams, let cats):
-                    items = Self.normalizedItems(streams, baseURL: baseURL)
-                    providerCategories = cats
-                case .movies(let streams, let cats):
-                    items = Self.normalizedItems(streams, baseURL: baseURL)
-                    providerCategories = cats
-                case .series(let list, let cats):
-                    items = Self.normalizedItems(list, baseURL: baseURL)
-                    providerCategories = cats
-                case .empty:
-                    items = []
-                    providerCategories = []
-                }
-                // Drop empty folders and fold category-less rows into one.
-                let organized = Self.organizedCategories(providerCategories, items: items)
-                return (items, organized.categories, organized.counts)
+                CatalogRepository.normalize(payload, baseURL: baseURL)
             }.value
 
             guard generation == sessionGeneration else { return }

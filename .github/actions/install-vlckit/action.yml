@@ -1,0 +1,36 @@
+name: Install VLCKit
+description: Restore the pinned VLCKit framework from cache or download it once.
+
+inputs:
+  version:
+    description: VideoLAN build identifier, also part of the cache key.
+    required: false
+    default: "3.7.3-319ed2c0"
+
+outputs:
+  cache-hit:
+    description: Whether the framework came from cache.
+    value: ${{ steps.cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Cache VLCKit
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: XtreamPlayer/Vendor
+        key: vlckit-${{ inputs.version }}
+
+    - name: Download VLCKit
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$GITHUB_WORKSPACE/XtreamPlayer"
+        mkdir -p Vendor
+        curl -fsSL -o /tmp/VLCKit.tar.xz \
+          "https://download.videolan.org/pub/cocoapods/prod/VLCKit-${{ inputs.version }}.tar.xz"
+        tar -xf /tmp/VLCKit.tar.xz -C /tmp
+        cp -R "/tmp/VLCKit - binary package/VLCKit.xcframework/macos-arm64_x86_64/VLCKit.framework" Vendor/
+        test -d Vendor/VLCKit.framework
