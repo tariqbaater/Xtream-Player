@@ -94,7 +94,10 @@ struct ForYouHero: View {
                 .onHover { pager.setPause(.hover, active: $0) }
                 .animation(animation, value: pager.index)
                 .task(id: itemIDs) { pager.configure(count: items.count) }
-                .task(id: itemIDs) { state.requestHeroMetadata(for: items) }
+                .task(id: itemIDs) {
+                    state.requestHeroMetadata(for: items)
+                    state.requestHeroLogos(for: items)
+                }
                 .onDisappear { pager.stop() }
                 .onChange(of: focusedControl != nil) { _, newValue in
                     pager.setPause(.focus, active: newValue)
@@ -160,11 +163,18 @@ struct ForYouHero: View {
     private func metadata(for item: CatalogItem, details: HeroDetails) -> some View {
         let progress = resumeProgress(for: item)
         VStack(alignment: .leading, spacing: Theme.Space.lg) {
-            Text(item.title)
-                .font(.system(size: 38, weight: .bold))
-                .foregroundStyle(Theme.Cinematic.textOnArtwork)
-                .lineLimit(2)
-                .minimumScaleFactor(0.75)
+            if let logo = details.logo {
+                RemoteImage(url: logo, contentMode: .fit, alignment: .leading, showsProgress: false, cacheScope: state.artworkCacheScope)
+                    .frame(maxWidth: 560, maxHeight: 96, alignment: .leading)
+                    .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                    .accessibilityLabel(item.title)
+            } else {
+                Text(item.title)
+                    .font(.system(size: 38, weight: .bold))
+                    .foregroundStyle(Theme.Cinematic.textOnArtwork)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+            }
 
             MediaMetaRow(
                 year: details.year ?? item.year,

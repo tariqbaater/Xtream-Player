@@ -49,6 +49,9 @@ struct CatalogItem: Identifiable, Hashable, Codable, Sendable {
 /// even when a panel returns nothing, so an empty result is not retried on
 /// every launch.
 struct HeroMetadata: Codable, Hashable, Sendable {
+    /// TMDb logo artwork URL. nil with a `logoCheckedAt` means TMDb has none.
+    var logo: URL? = nil
+    var logoCheckedAt: Date? = nil
     var plot: String? = nil
     var genres: String? = nil
     var backdrop: URL? = nil
@@ -597,6 +600,8 @@ final class AppState: ObservableObject {
     private var metadataTask: Task<Void, Never>?
     private var heroMetadataTask: Task<Void, Never>?
     private var heroMetadataTaskID: UUID?
+    private var heroLogoTask: Task<Void, Never>?
+    private var heroLogoTaskID: UUID?
     private var tmdbCache = TMDbCache()
     /// Derived from `tmdbCache` after each cast pass; never persisted itself.
     @Published private(set) var castIndex = CastIndex()
@@ -3719,6 +3724,9 @@ final class AppState: ObservableObject {
     private func cancelHeroMetadataWork() {
         heroMetadataTask?.cancel()
         heroMetadataTask = nil
+        heroLogoTask?.cancel()
+        heroLogoTask = nil
+        heroLogoTaskID = nil
         heroMetadataTaskID = nil
     }
 
@@ -3729,6 +3737,7 @@ final class AppState: ObservableObject {
         let cached = heroMetadata[Self.heroKey(item)]
         let tmdb = tmdbArtwork(for: item)
         return HeroDetails(
+            logo: cached?.logo,
             plot: item.heroPlot?.nonEmpty ?? cached?.plot?.nonEmpty,
             genres: item.heroGenres?.nonEmpty ?? cached?.genres?.nonEmpty,
             backdrop: tmdb.backdrop ?? item.heroBackdrop ?? cached?.backdrop,
@@ -3779,6 +3788,131 @@ final class AppState: ObservableObject {
         guard heroMetadata[Self.heroKey(item)] == nil else { return false }
         let details = heroDetails(for: item)
         return details.backdrop == nil || details.plot == nil || details.genres == nil
+    }
+
+    /// Fetch TMDb title-treatment logos for the hero picks. Logos are cached
+    /// in `heroMetadata` alongside the provider details, so a relaunch reuses
+    /// them; a missing logo is remembered for 30 days to avoid re-asking.
+    func requestHeroLogos(for picks: [CatalogItem]) {
+        guard hasTMDbKey, let credential = tmdbCredential, playerItem == nil else { return }
+        let pending = picks.filter { item in
+            guard item.kind != .live else { return false }
+            let cached = heroMetadata[Self.heroKey(item)]
+            guard cached?.logo == nil else { return false }
+            guard let checked = cached?.logoCheckedAt else { return true }
+            return Date().timeIntervalSince(checked) > 30 * 24 * 60 * 60
+        }
+        guard !pending.isEmpty else { return }
+
+        cancelHeroLogoWork()
+        let token = UUID()
+        heroLogoTaskID = token
+        heroLogoTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.heroLogoTaskID == token {
+                    self.heroLogoTask = nil
+                    self.heroLogoTaskID = nil
+                }
+            }
+
+            struct LogoJob: Sendable {
+                let item: CatalogItem
+                let cacheKey: String
+                let knownTMDBID: Int?
+                let fingerprint: String
+            }
+            let jobs: [LogoJob] = pending.map { item in
+                let cacheKey = self.movieCacheKey(item)
+                let known: Int?
+                switch item.kind {
+                case .movie: known = self.tmdbCache.movies[cacheKey]?.tmdbID
+                case .series: known = self.tmdbCache.series[cacheKey]?.tmdbID
+                case .live: known = nil
+                }
+                return LogoJob(
+                    item: item,
+                    cacheKey: cacheKey,
+                    knownTMDBID: known,
+                    fingerprint: self.movieFingerprint(item)
+                )
+            }
+
+            await withTaskGroup(of: (String, URL?, TMDbMovieResolution?, CatalogItem.Kind).self) { group in
+                var iterator = jobs.makeIterator()
+                var inFlight = 0
+                let concurrency = 2
+
+                func submit(_ job: LogoJob) {
+                    group.addTask {
+                        let result = await TMDbMetadataEnricher.loadLogo(
+                            item: job.item,
+                            credential: credential,
+                            knownTMDBID: job.knownTMDBID,
+                            cacheKey: job.cacheKey,
+                            fingerprint: job.fingerprint
+                        )
+                        return (Self.heroKey(job.item), result?.logo, result?.resolution, job.item.kind)
+                    }
+                    inFlight += 1
+                }
+
+                while inFlight < concurrency, let job = iterator.next() {
+                    submit(job)
+                }
+
+                while inFlight > 0, let (key, logo, resolution, kind) = await group.next() {
+                    inFlight -= 1
+                    guard !Task.isCancelled, self.heroLogoTaskID == token else {
+                        group.cancelAll()
+                        break
+                    }
+                    if let resolution {
+                        if kind == .series {
+                            self.storeTVResolution(resolution)
+                        } else {
+                            self.storeMovieResolution(resolution)
+                        }
+                    }
+                    var entry = self.heroMetadata[key] ?? HeroMetadata()
+                    entry.logo = logo ?? entry.logo
+                    entry.logoCheckedAt = Date()
+                    self.heroMetadata[key] = entry
+
+                    if let next = iterator.next() {
+                        submit(next)
+                    }
+                }
+            }
+
+            guard !Task.isCancelled, self.heroLogoTaskID == token else { return }
+            self.saveHeroMetadata()
+        }
+    }
+
+    private func cancelHeroLogoWork() {
+        heroLogoTask?.cancel()
+        heroLogoTask = nil
+        heroLogoTaskID = nil
+    }
+
+    private func storeMovieResolution(_ resolution: TMDbMovieResolution) {
+        let previous = tmdbCache.movies[resolution.key]
+        let record = TMDbMovieRecord(
+            account: catalogAccount,
+            movieID: resolution.movieID,
+            fingerprint: resolution.fingerprint,
+            state: resolution.state,
+            tmdbID: resolution.tmdbID,
+            collectionID: resolution.collectionID,
+            checkedAt: Date(),
+            posterPath: resolution.posterPath ?? previous?.posterPath,
+            backdropPath: resolution.backdropPath ?? previous?.backdropPath,
+            artworkCheckedAt: (resolution.posterPath != nil || resolution.backdropPath != nil)
+                ? Date() : previous?.artworkCheckedAt
+        )
+        tmdbCache.movies[resolution.key] = record
+        TMDbCacheStore.save(tmdbCache)
     }
 
     private func prepareHeroMetadata(

@@ -215,6 +215,30 @@ struct TMDbTVResult: Decodable, Sendable {
     }
 }
 
+/// One title-treatment logo from TMDb's image set. This is the artwork
+/// libraries such as Jellyfin show in place of a typed title.
+struct TMDbLogo: Decodable, Sendable {
+    let filePath: String
+    let aspectRatio: Double
+    let language: String?
+    let voteAverage: Double
+
+    enum CodingKeys: String, CodingKey {
+        case aspectRatio = "aspect_ratio"
+        case filePath = "file_path"
+        case language = "iso_639_1"
+        case voteAverage = "vote_average"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        filePath = (try? c.decode(String.self, forKey: .filePath)) ?? ""
+        aspectRatio = (try? c.decode(Double.self, forKey: .aspectRatio)) ?? 0
+        language = try? c.decodeIfPresent(String.self, forKey: .language)
+        voteAverage = (try? c.decode(Double.self, forKey: .voteAverage)) ?? 0
+    }
+}
+
 /// One episode of a TMDb season. Fields are optional because TMDb leaves
 /// older or foreign episodes sparse.
 struct TMDbSeasonEpisode: Codable, Hashable, Sendable, Identifiable {

@@ -13,6 +13,10 @@ private struct TMDbTVSearchResponse: Decodable {
     let results: [TMDbTVResult]
 }
 
+private struct TMDbImagesResponse: Decodable {
+    let logos: [TMDbLogo]
+}
+
 enum TMDbService {
     private static let baseURL = URL(string: "https://api.themoviedb.org/3")!
     private static let imageBase = "https://image.tmdb.org/t/p/"
@@ -165,6 +169,18 @@ enum TMDbService {
             }
         }
         return response.results.first?.rating
+    }
+
+    /// Title-treatment logos for a movie or show, English first. One request
+    /// returns every uploaded variant; picking is the caller's job.
+    static func logos(media: TMDbMedia, id: Int, credential: TMDbCredential) async throws -> [TMDbLogo] {
+        let response = try await decode(
+            TMDbImagesResponse.self,
+            path: "\(media.rawValue)/\(id)/images",
+            query: [URLQueryItem(name: "include_image_language", value: "en,null")],
+            credential: credential
+        )
+        return response.logos.filter { !$0.filePath.isEmpty }
     }
 
     static func tvDetails(id: Int, credential: TMDbCredential) async throws -> TMDbTVDetails {

@@ -460,6 +460,9 @@ struct MovieDetail: Decodable {
 /// carries these fields directly; movies get them from a small cached detail
 /// pass. Missing values degrade to the poster and the catalog subtitle.
 struct HeroDetails: Hashable, Sendable {
+    /// TMDb title-treatment artwork, when available. Heroes show this in
+    /// place of typed title text.
+    var logo: URL? = nil
     var plot: String? = nil
     var genres: String? = nil
     var backdrop: URL? = nil
