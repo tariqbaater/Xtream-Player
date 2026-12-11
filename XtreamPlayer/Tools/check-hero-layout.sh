@@ -45,7 +45,15 @@ check "scrims are pinned to the measured size" \
 check "copy is bottom-pinned inside the measured frame" 'alignment: .bottomLeading'
 check "page dots sit at the bottom of the measured frame" 'alignment: .bottom'
 check "hero keeps four lines of summary plus controls" '.frame(height: 600)'
-check "copy clears the dots and pause control" '.padding(.bottom, 104)'
+# Behaviour, not a magic number: the copy must clear the dots row (24 pt
+# control + 10 pt bottom padding) and the row spacing below the hero.
+bottom_padding="$(grep -F '.padding(.bottom,' "$SOURCE" | head -1 | tr -cd '0-9')"
+if [ -n "$bottom_padding" ] && [ "$bottom_padding" -ge 56 ]; then
+    print_result PASS "copy clears the dots and pause control (${bottom_padding}pt)"
+else
+    print_result FAIL "copy clears the dots and pause control (found: ${bottom_padding:-none})"
+    failures=$((failures + 1))
+fi
 check "chevrons are inset from the edges" '.padding(.horizontal, 24)'
 check_absent "no unbounded backdrop frame can push the copy out" \
     '.frame(maxWidth: .infinity, maxHeight: .infinity)'

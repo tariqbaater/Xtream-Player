@@ -502,293 +502,36 @@ final class AppState: ObservableObject {
     @Published private(set) var liveQueue: [CatalogItem] = []
     @Published private(set) var liveQueueTitle = "All live"
 
-    // EPG
-    /// Parsed XMLTV guide merged from every configured feed. The Live pane
-    /// reads this directly so switching preview channels never refetches.
-    @Published private(set) var epgGuide: EPGGuide?
-    @Published private(set) var epgLoading = false
-    @Published private(set) var epgError: String?
-    /// Set when at least one feed failed but the remaining feeds still built a
-    /// guide, so the UI can warn without hiding the schedule.
-    @Published private(set) var epgWarning: String?
-    /// Per-feed time anchor, keyed by feed URL. Ripper feeds often stamp one
-    /// fixed offset for every channel, so the printed offset cannot always be
-    /// trusted; the choice is persisted and applied when the guide is built.
-    @Published private(set) var epgTimeModes: [String: EPGTimeMode] = [:]
-    @Published private(set) var epgTimeShifts: [String: Int] = [:]
-    /// Feed URLs in priority order, persisted so the next launch keeps the same
-    /// guide. Feeds are merged; the first one that matches a channel wins.
-    @Published var epgSourceURLs: [String] {
-        didSet {
-            defaults.set(epgSourceURLs, forKey: Key.epgSourceURLs)
-            epgLoadToken = nil
-            epgGuide = nil
-            epgError = nil
-            epgWarning = nil
-            epgLoading = false
-        }
-    }
-    private var epgLoadToken: String?
-    /// Resolving a provider channel into the guide normalises names four ways.
-    /// Live rows ask for the same channels on every redraw, so memoise the
-    /// answer until the guide or the channel list changes.
-    private var epgMatchCache: [String: EPGChannel?] = [:]
+    // EPG — owned by EPGStore; AppState forwards its changes to views.
+    let epgStore: EPGStore
+    private var epgObserver: AnyCancellable?
 
-    /// Trimmed, de-duplicated feeds in the order the user added them.
-    private var normalizedEPGSourceURLs: [String] {
-        var seen = Set<String>()
-        return epgSourceURLs.compactMap { raw in
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { return nil }
-            return trimmed
-        }
+    var epgGuide: EPGGuide? { epgStore.guide }
+    var epgLoading: Bool { epgStore.loading }
+    var epgError: String? { epgStore.errorText }
+    var epgWarning: String? { epgStore.warningText }
+    var epgTimeModes: [String: EPGTimeMode] { epgStore.timeModes }
+    var epgTimeShifts: [String: Int] { epgStore.timeShifts }
+    var epgSourceURLs: [String] {
+        get { epgStore.sourceURLs }
+        set { epgStore.sourceURLs = newValue }
     }
 
-    static func epgURL(from value: String) -> URL? {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
-              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              url.host != nil else { return nil }
-        return url
-    }
+    static func epgURL(from value: String) -> URL? { EPGStore.url(from: value) }
 
-    // MARK: EPG time alignment
-
-    func epgTimeMode(for url: String) -> EPGTimeMode {
-        epgTimeModes[url] ?? .feed
-    }
-
-    func epgShiftMinutes(for url: String) -> Int {
-        epgTimeShifts[url] ?? 0
-    }
-
-    /// Offset the feed itself printed, when it used only one.
-    func epgDeclaredOffset(for url: String) -> Int? {
-        epgGuide?.declaredOffset(for: url)
-    }
-
-    /// Changing the anchor rebuilds the merged guide from the cached feeds, so
-    /// no download is repeated and the correction lands immediately.
-    func setEPGTimeMode(_ mode: EPGTimeMode, for url: String) {
-        guard epgTimeMode(for: url) != mode else { return }
-        epgTimeModes[url] = mode == .feed ? nil : mode
-        defaults.set(epgTimeModes.mapValues(\.rawValue), forKey: Key.epgTimeModes)
-        rebuildEPGFromCache()
-    }
-
-    func setEPGShift(minutes: Int, for url: String) {
-        let clamped = min(12 * 60, max(-12 * 60, minutes))
-        guard epgShiftMinutes(for: url) != clamped else { return }
-        epgTimeShifts[url] = clamped == 0 ? nil : clamped
-        defaults.set(epgTimeShifts, forKey: Key.epgTimeShifts)
-        rebuildEPGFromCache()
-    }
-
-    func adjustEPGShift(by minutes: Int, for url: String) {
-        setEPGShift(minutes: epgShiftMinutes(for: url) + minutes, for: url)
-    }
-
-    /// Rebuild the guide after a time-anchor change without touching the
-    /// network. A refresh already in flight owns the guide and wins.
-    private func rebuildEPGFromCache() {
-        guard !epgLoading else { return }
-        let sources = normalizedEPGSourceURLs
-        guard !sources.isEmpty else { return }
-        Task {
-            let cached = await cachedEPGFeeds(sources, maxAge: .infinity)
-            let feeds = cached.compactMap { $0 }
-            guard !feeds.isEmpty, !epgLoading else { return }
-            await install(feeds)
-        }
-    }
-
-    func addEPGSource(_ value: String) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.epgURL(from: trimmed) != nil,
-              !epgSourceURLs.contains(trimmed) else { return }
-        epgSourceURLs.append(trimmed)
-    }
-
-    func removeEPGSource(_ value: String) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        epgSourceURLs.removeAll { $0 == trimmed }
-        EPGCache.remove(source: trimmed)
-    }
-
-    /// Moves a feed to the front so its channels win when another feed carries
-    /// the same channel id or name.
-    func makeEPGSourcePrimary(_ value: String) {
-        guard let index = epgSourceURLs.firstIndex(of: value), index > 0 else { return }
-        let url = epgSourceURLs.remove(at: index)
-        epgSourceURLs.insert(url, at: 0)
-    }
-
-    /// Cache reads decode a whole guide, so they run in parallel off the main
-    /// actor. Index order matches the source list, which is feed priority order.
-    private func cachedEPGFeeds(_ sources: [String],
-                                maxAge: TimeInterval = EPGCache.maxAge) async -> [EPGFeed?] {
-        await withTaskGroup(of: (Int, EPGFeed?).self) { group in
-            for (index, source) in sources.enumerated() {
-                group.addTask {
-                    (index, await EPGCache.loadAsync(source: source, maxAge: maxAge))
-                }
-            }
-            var result = [EPGFeed?](repeating: nil, count: sources.count)
-            for await (index, feed) in group { result[index] = feed }
-            return result
-        }
-    }
-
-    /// Publish one guide and reset lookups that were resolved against the old
-    /// one. All other state changes stay with the caller.
-    private func install(_ feeds: [EPGFeed]) async {
-        // Anchors are read on the main actor, then applied with the merge so
-        // cached feeds never need to be downloaded again.
-        let modes = epgTimeModes
-        let shifts = epgTimeShifts
-        // Merging feeds copies and reindexes the programme arrays. Keep that
-        // off the main actor; only the published assignment needs isolation.
-        let guide = await Task.detached(priority: .utility) {
-            let anchored = feeds.map { feed in
-                feed.reanchored(
-                    mode: modes[feed.sourceURL] ?? .feed,
-                    shiftMinutes: shifts[feed.sourceURL] ?? 0
-                )
-            }
-            return EPGGuide(feeds: anchored)
-        }.value
-        epgMatchCache.removeAll()
-        epgGuide = guide
-        adoptGuideForPreview()
-    }
-
-    /// Resolves a provider channel once per guide/list combination. The live
-    /// sidebar redraws these rows on a timer; without this cache every row
-    /// re-normalised its name on each tick.
-    func epgChannel(for item: CatalogItem) -> EPGChannel? {
-        guard let guide = epgGuide else { return nil }
-        let key = "\(liveCatalogRevision)|\(item.epgChannelID ?? "")|\(item.title)"
-        if let cached = epgMatchCache[key] { return cached }
-        let match = guide.channel(epgID: item.epgChannelID, title: item.title)
-        if epgMatchCache.count > 4_000 { epgMatchCache.removeAll() }
-        epgMatchCache[key] = match
-        return match
-    }
-
-    /// Reads cached feeds when every one is still fresh, otherwise fetches only
-    /// the stale sources. Called when the Live pane appears and when the feed
-    /// list changes.
-    func loadEPGIfNeeded() async {
-        let sources = normalizedEPGSourceURLs
-        guard !sources.isEmpty else {
-            epgGuide = nil
-            epgWarning = nil
-            epgError = "Add an XMLTV feed URL in Sources → EPG."
-            return
-        }
-        let cached = await cachedEPGFeeds(sources)
-        if cached.allSatisfy({ $0 != nil }) {
-            let feeds = cached.compactMap { $0 }
-            if epgGuide?.sourceURLs != sources || epgGuide?.fetchedAt != feeds.map(\.fetchedAt).min() {
-                await install(feeds)
-            }
-            epgError = nil
-            epgWarning = nil
-            return
-        }
-        await reloadEPG(bypassCache: false, cachedFeeds: cached)
-    }
-
-    /// Manual refresh: bypasses the disk cache. Feeds download concurrently;
-    /// a failed feed falls back to its cached guide when one exists. The token
-    /// prevents a slow response for an old feed list from overwriting newer
-    /// state.
-    func reloadEPG(bypassCache: Bool = true,
-                   cachedFeeds: [EPGFeed?]? = nil) async {
-        let sources = normalizedEPGSourceURLs
-        guard !sources.isEmpty else {
-            epgGuide = nil
-            epgWarning = nil
-            epgError = "Add an XMLTV feed URL in Sources → EPG."
-            return
-        }
-
-        // A stale feed must not force a fresh download of every other feed.
-        var cachedByIndex: [Int: EPGFeed] = [:]
-        if !bypassCache {
-            let cached: [EPGFeed?]
-            if let provided = cachedFeeds { cached = provided }
-            else { cached = await cachedEPGFeeds(sources) }
-            for (index, feed) in cached.enumerated() where feed != nil {
-                cachedByIndex[index] = feed
-            }
-        }
-        let staleIndices = sources.indices.filter { cachedByIndex[$0] == nil }
-        if staleIndices.isEmpty {
-            await install(sources.indices.compactMap { cachedByIndex[$0] })
-            epgError = nil
-            epgWarning = nil
-            return
-        }
-        guard !epgLoading else { return }
-
-        let token = sources.joined(separator: "\n")
-        epgLoadToken = token
-        epgLoading = true
-        epgError = nil
-        epgWarning = nil
-        defer {
-            if epgLoadToken == token { epgLoading = false }
-        }
-
-        let results = await withTaskGroup(of: (Int, Result<EPGFeed, Error>).self) { group in
-            for index in staleIndices {
-                guard let url = Self.epgURL(from: sources[index]) else { continue }
-                group.addTask {
-                    do {
-                        return (index, .success(try await EPGService.load(from: url)))
-                    } catch {
-                        return (index, .failure(error))
-                    }
-                }
-            }
-            var collected: [Int: Result<EPGFeed, Error>] = [:]
-            for await (index, result) in group { collected[index] = result }
-            return collected
-        }
-
-        guard epgLoadToken == token else { return }
-
-        var feedsByIndex: [Int: EPGFeed] = cachedByIndex
-        var failures: [String] = []
-        for index in staleIndices {
-            let source = sources[index]
-            let host = URL(string: source)?.host ?? source
-            guard let result = results[index] else {
-                failures.append("\(host): not a valid http(s) URL")
-                continue
-            }
-            switch result {
-            case .success(let feed):
-                feedsByIndex[index] = feed
-                EPGCache.save(feed)
-            case .failure(let error):
-                if let cached = await EPGCache.loadAsync(source: source, maxAge: .infinity) {
-                    feedsByIndex[index] = cached
-                    failures.append("\(host): \(error.localizedDescription) — using the cached guide")
-                } else {
-                    failures.append("\(host): \(error.localizedDescription)")
-                }
-            }
-        }
-
-        let feeds = sources.indices.compactMap { feedsByIndex[$0] }
-        guard !feeds.isEmpty else {
-            epgError = failures.joined(separator: "\n")
-            return
-        }
-        await install(feeds)
-        epgWarning = failures.isEmpty ? nil : failures.joined(separator: "\n")
+    func epgTimeMode(for url: String) -> EPGTimeMode { epgStore.timeMode(for: url) }
+    func epgShiftMinutes(for url: String) -> Int { epgStore.shiftMinutes(for: url) }
+    func epgDeclaredOffset(for url: String) -> Int? { epgStore.declaredOffset(for: url) }
+    func setEPGTimeMode(_ mode: EPGTimeMode, for url: String) { epgStore.setTimeMode(mode, for: url) }
+    func setEPGShift(minutes: Int, for url: String) { epgStore.setShift(minutes: minutes, for: url) }
+    func adjustEPGShift(by minutes: Int, for url: String) { epgStore.adjustShift(by: minutes, for: url) }
+    func addEPGSource(_ value: String) { epgStore.addSource(value) }
+    func removeEPGSource(_ value: String) { epgStore.removeSource(value) }
+    func makeEPGSourcePrimary(_ value: String) { epgStore.makeSourcePrimary(value) }
+    func epgChannel(for item: CatalogItem) -> EPGChannel? { epgStore.channel(for: item) }
+    func loadEPGIfNeeded() async { await epgStore.loadIfNeeded() }
+    func reloadEPG(bypassCache: Bool = true, cachedFeeds: [EPGFeed?]? = nil) async {
+        await epgStore.reload(bypassCache: bypassCache, cachedFeeds: cachedFeeds)
     }
 
     // Session restore
@@ -817,10 +560,6 @@ final class AppState: ObservableObject {
     /// Lower-cased titles per section, rebuilt only when that catalog or the
     /// hidden-folder set changes. Searching then avoids re-folding 20k titles
     /// on every keystroke.
-    private struct SearchIndexEntry {
-        let item: CatalogItem
-        let title: String
-    }
     private var searchIndexCache: [Section: (signature: String, entries: [SearchIndexEntry])] = [:]
     /// Cross-library results, keyed by the exact query so deleting characters
     /// back to a previous query is an immediate dictionary hit.
@@ -1099,6 +838,7 @@ final class AppState: ObservableObject {
 
     init() {
         let defaults = UserDefaults.standard
+        epgStore = EPGStore(defaults: defaults)
         sourceKind = SourceKind(rawValue: defaults.string(forKey: Key.sourceKind) ?? "") ?? .xtream
         server = defaults.string(forKey: Key.server) ?? ""
         username = defaults.string(forKey: Key.username) ?? ""
@@ -1106,20 +846,6 @@ final class AppState: ObservableObject {
         m3uURL = defaults.string(forKey: Key.m3uURL) ?? ""
         rememberPassword = defaults.object(forKey: Key.remember) as? Bool ?? true
         staySignedIn = defaults.object(forKey: Key.staySignedIn) as? Bool ?? true
-        if let stored = defaults.stringArray(forKey: Key.epgSourceURLs) {
-            epgSourceURLs = stored
-        } else if let legacy = defaults.string(forKey: Key.epgSourceURL),
-                  !legacy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            epgSourceURLs = [legacy]
-        } else {
-            epgSourceURLs = [Self.defaultEPGSourceURL]
-        }
-        if let storedModes = defaults.dictionary(forKey: Key.epgTimeModes) as? [String: String] {
-            epgTimeModes = storedModes.compactMapValues(EPGTimeMode.init(rawValue:))
-        }
-        if let storedShifts = defaults.dictionary(forKey: Key.epgTimeShifts) as? [String: Int] {
-            epgTimeShifts = storedShifts
-        }
 
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
@@ -1172,6 +898,12 @@ final class AppState: ObservableObject {
 
         // Favorites and resume entries live in LibraryStore, but the sidebar,
         // folder grid and suggestions are driven by AppState — mirror changes.
+        epgStore.catalogRevision = { [weak self] in self?.liveCatalogRevision ?? 0 }
+        epgStore.onGuideInstalled = { [weak self] in self?.adoptGuideForPreview() }
+        epgObserver = epgStore.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+
         libraryObserver = LibraryStore.shared.objectWillChange.sink { [weak self] _ in
             guard let self else { return }
             self.itemsCache.removeAll()
@@ -2534,10 +2266,12 @@ final class AppState: ObservableObject {
                 rebuildCollections()
             }
             if section == .movies || section == .series { scheduleTMDbArtworkRefreshIfNeeded() }
+            AppLog.catalog.info("loaded \(section.rawValue, privacy: .public) items=\(filled.count, privacy: .public)")
         } catch {
             guard generation == sessionGeneration else { return }
             // A saved listing is still usable (playback goes straight to the
             // panel), so only report the failure when there is nothing to show.
+            AppLog.catalog.error("load failed \(section.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
             if catalog[section] == nil {
                 errors[section] = message(for: error)
             }
@@ -2829,51 +2563,18 @@ final class AppState: ObservableObject {
             return cached.items
         }
 
-        struct Ranked {
-            let item: CatalogItem
-            let title: String
-            let tier: Int
-            let rating: Double
-            let year: Int
-        }
-
-        var ranked: [Ranked] = []
-        for section in sections {
+        let groups: [(entries: [SearchIndexEntry], actorIDs: Set<String>)] = sections.map { section in
             let kind: CatalogItem.Kind = section == .movies ? .movie : .series
-            let actorIDs = castIndex.itemIDs(matching: query, kind: kind)
-            for entry in searchIndex(for: section) {
-                let titleHit = entry.title.contains(query)
-                guard titleHit || actorIDs.contains(entry.item.id) else { continue }
-                let tier: Int
-                if entry.title == query {
-                    tier = 0
-                } else if entry.title.hasPrefix(query) {
-                    tier = 1
-                } else if titleHit {
-                    tier = 2
-                } else {
-                    tier = 3
-                }
-                ranked.append(Ranked(
-                    item: entry.item,
-                    title: entry.title,
-                    tier: tier,
-                    rating: entry.item.rating ?? 0,
-                    year: entry.item.year ?? 0
-                ))
-            }
+            return (searchIndex(for: section), castIndex.itemIDs(matching: query, kind: kind))
         }
+        let ranked = CatalogSearch.rankedItems(
+            query: query,
+            groups: groups,
+            limit: Self.maxGlobalSearchResults
+        )
 
-        ranked.sort { lhs, rhs in
-            if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
-            if lhs.rating != rhs.rating { return lhs.rating > rhs.rating }
-            if lhs.year != rhs.year { return lhs.year > rhs.year }
-            return lhs.title < rhs.title
-        }
-
-        // The pane is a "Top Results" shelf, not a full catalog dump. Keeping
-        // the list bounded keeps rebuilds cheap on broad queries.
-        let items = ranked.prefix(Self.maxGlobalSearchResults).map(\.item)
+        // The pane is a "Top Results" shelf, not a full catalog dump.
+        let items = ranked
         if globalSearchResultsCache.count > 12 { globalSearchResultsCache.removeAll() }
         globalSearchResultsCache[query] = (signature, items)
         return items
@@ -4985,31 +4686,25 @@ final class AppState: ObservableObject {
             defer { self.seasonTasks[key] = nil }
 
             let cacheKey = self.movieCacheKey(item)
-            var tmdbID = self.tmdbCache.series[cacheKey]?.tmdbID
-            if tmdbID == nil {
-                let resolution = await TMDbService.resolveTV(
-                    item: item,
-                    key: cacheKey,
-                    fingerprint: self.movieFingerprint(item),
-                    credential: credential
-                )
+            let result = await TMDbMetadataEnricher.loadSeason(
+                item: item,
+                season: season,
+                credential: credential,
+                knownTMDBID: self.tmdbCache.series[cacheKey]?.tmdbID,
+                cacheKey: cacheKey,
+                fingerprint: self.movieFingerprint(item),
+                includeRating: self.tmdbCertifications[item.id] == nil
+            )
+            guard let result else { return }
+
+            if let resolution = result.resolution {
                 self.storeTVResolution(resolution)
-                tmdbID = resolution.tmdbID
             }
-            guard let tmdbID else { return }
-
-            guard let loaded = try? await TMDbService.season(
-                seriesID: tmdbID, number: season, credential: credential
-            ) else { return }
-
-            self.tmdbSeasons[key] = loaded
-            self.tmdbCache.seasons[key] = loaded
-
-            if self.tmdbCertifications[item.id] == nil {
-                if let rating = try? await TMDbService.contentRating(seriesID: tmdbID, credential: credential) {
-                    self.tmdbCertifications[item.id] = rating
-                    self.tmdbCache.contentRatings[item.id] = rating
-                }
+            self.tmdbSeasons[key] = result.season
+            self.tmdbCache.seasons[key] = result.season
+            if let rating = result.rating {
+                self.tmdbCertifications[item.id] = rating
+                self.tmdbCache.contentRatings[item.id] = rating
             }
             TMDbCacheStore.save(self.tmdbCache)
         }

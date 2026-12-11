@@ -1,0 +1,51 @@
+name: Release DMG
+
+# Manual or tag-driven build. The app is ad-hoc signed, so the DMG is a build
+# artifact for testing/distribution by hand — it is not notarised and macOS may
+# ask users to right-click → Open, or clear quarantine (see README).
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # VLCKit is ~79 MB and unchanged until the pinned version changes, so
+      # cache the extracted framework instead of downloading it on every run.
+      - name: Cache VLCKit
+        id: vlckit
+        uses: actions/cache@v4
+        with:
+          path: XtreamPlayer/Vendor
+          key: vlckit-3.7.3-319ed2c0
+
+      - name: Install VLCKit
+        if: steps.vlckit.outputs.cache-hit != 'true'
+        run: |
+          cd XtreamPlayer
+          mkdir -p Vendor
+          curl -fsSL -o /tmp/VLCKit.tar.xz \
+            https://download.videolan.org/pub/cocoapods/prod/VLCKit-3.7.3-319ed2c0-79128878.tar.xz
+          tar -xf /tmp/VLCKit.tar.xz -C /tmp
+          cp -R "/tmp/VLCKit - binary package/VLCKit.xcframework/macos-arm64_x86_64/VLCKit.framework" Vendor/
+          test -d Vendor/VLCKit.framework
+
+      - name: Build
+        working-directory: XtreamPlayer
+        run: ./build.sh --no-launch
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: XtreamPlayer-${{ github.ref_name }}
+          path: XtreamPlayer/build/XtreamPlayer.dmg
+          if-no-files-found: error

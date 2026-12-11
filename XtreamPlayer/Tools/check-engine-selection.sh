@@ -38,5 +38,5 @@ EOF
 swiftc -target arm64-apple-macos14.0 \
     -F Vendor -framework VLCKit \
     -framework AVFoundation -framework AVKit -framework SwiftUI \
-    Sources/Services/Playback.swift "$TMP/main.swift" -o "$TMP/bin/check"
+    Sources/App/AppLog.swift Sources/Services/PlaybackEngine.swift Sources/Services/Playback.swift Sources/Services/SubtitleStyle.swift "$TMP/main.swift" -o "$TMP/bin/check"
 "$TMP/bin/check"

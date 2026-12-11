@@ -83,7 +83,7 @@ check_absent() {
 }
 
 APPSTATE="Sources/State/AppState.swift"
-PLAYER="Sources/Views/Player/PlayerView.swift"
+PLAYER="Sources/Views/Player/PlayerView+Episodes.swift"
 
 check "resume resolves the show from the catalog, not the display subtitle" \
     'resolvedSeriesTitle(for: resolved.seriesID, fallback: resolved.subtitle)' "$APPSTATE"

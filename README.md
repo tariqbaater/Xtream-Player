@@ -270,6 +270,19 @@ removes saved sources and Keychain items; catalog and artwork files stay until
 that source is deleted. The last server and username remain to prefill the
 form.
 
+## Architecture
+
+One app target, organised as a modular monolith — see
+[docs/adr/0001-modular-monolith.md](docs/adr/0001-modular-monolith.md) for why.
+`AppState` composes the stores (EPG lives in `EPGStore`, TMDb enrichment in
+`TMDbMetadataEnricher`) instead of owning every domain itself.
+
+## Contributing
+
+Build instructions are above; [CONTRIBUTING.md](CONTRIBUTING.md) covers the
+shell guards and style, [SECURITY.md](SECURITY.md) the threat model, and
+[CHANGELOG.md](CHANGELOG.md) what changed in each release.
+
 ## License
 
 MIT — see [LICENSE](LICENSE). You may use, modify and redistribute the app,
