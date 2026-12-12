@@ -711,6 +711,34 @@ struct FavoriteButton: View {
     }
 }
 
+struct WatchedButton: View {
+    let item: CatalogItem
+    var isWatched: Bool? = nil
+    let revealed: Bool
+    var size: CGFloat = 21
+
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        let active = isWatched ?? library.isWatched(item)
+        Button {
+            library.toggleWatched(item)
+        } label: {
+            Image(systemName: active ? "checkmark.circle.fill" : "checkmark.circle")
+                .font(.system(size: size * (size > 30 ? 0.44 : 0.56), weight: .semibold))
+                .foregroundStyle(active ? Theme.success : Theme.Cinematic.textOnArtwork)
+                .frame(width: size, height: size)
+                .background(Theme.Cinematic.scrimControl, in: Circle())
+                .overlay(Circle().stroke(Color.white.opacity(size > 30 ? 0.14 : 0.10), lineWidth: 0.5))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .opacity(revealed || active ? 1 : 0.45)
+        .help(active ? "Mark as unwatched" : "Mark as watched")
+        .accessibilityLabel(active ? "Mark \(item.title) as unwatched" : "Mark \(item.title) as watched")
+    }
+}
+
 struct ProgressBar: View {
     let progress: Double?
 

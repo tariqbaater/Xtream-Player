@@ -471,6 +471,63 @@ struct HeroDetails: Hashable, Sendable {
     var rating: Double? = nil
 }
 
+/// Persisted answer from the small hero detail pass. `checkedAt` is stored
+/// even when a panel returns nothing, so an empty result is not retried on
+/// every launch.
+struct HeroMetadata: Codable, Hashable, Sendable {
+    /// TMDb logo artwork URL. nil with a `logoCheckedAt` means TMDb has none.
+    var logo: URL? = nil
+    var logoCheckedAt: Date? = nil
+    /// When the provider last answered for this title. nil means the hero has
+    /// not asked yet, so the entry may hold nothing but a logo. Files saved
+    /// before this field existed decode it as nil; those titles are asked
+    /// once more and then stamped.
+    var providerCheckedAt: Date? = nil
+    var plot: String? = nil
+    var genres: String? = nil
+    var backdrop: URL? = nil
+    var runtime: String? = nil
+    var year: Int? = nil
+    var rating: Double? = nil
+    var checkedAt: Date = Date()
+}
+
+extension HeroMetadata {
+    /// True once the provider has answered, even if it sent nothing.
+    var hasProviderDetails: Bool { providerCheckedAt != nil }
+
+    /// Provider details are one half of an entry; the TMDb logo pass writes
+    /// the other half and may finish first. Take the provider fields from
+    /// `details` and keep whatever the logo pass already stored. A nil
+    /// `details` is a request that failed: keep the entry as it is and leave
+    /// the provider pass unmarked, so the title is asked again later.
+    func mergingProviderDetails(_ details: HeroMetadata?) -> HeroMetadata {
+        guard let details else { return self }
+        var merged = details
+        merged.logo = logo ?? details.logo
+        merged.logoCheckedAt = logoCheckedAt ?? details.logoCheckedAt
+        merged.providerCheckedAt = Date()
+        return merged
+    }
+}
+
+/// Pure rules for the hero's TMDb title logo. No SwiftUI and no app state,
+/// so a shell guard can verify them without launching the app.
+enum HeroLogoRules {
+    /// TMDb renders logos in fixed widths. The hero draws a logo at most
+    /// 96 pt tall, which is 192 px on a 2x display, so it needs at most
+    /// `192 x aspect` px of width. Pick the smallest render that still
+    /// fills that box, so the first slide downloads less. An unknown aspect
+    /// falls back to the largest size instead of risking a blurry logo.
+    static func tmdbLogoSize(aspectRatio: Double) -> String {
+        guard aspectRatio > 0, aspectRatio.isFinite else { return "w780" }
+        let neededWidth = 192 * aspectRatio
+        if neededWidth <= 300 { return "w300" }
+        if neededWidth <= 500 { return "w500" }
+        return "w780"
+    }
+}
+
 // MARK: - Playback
 
 struct PlayerItem: Identifiable {

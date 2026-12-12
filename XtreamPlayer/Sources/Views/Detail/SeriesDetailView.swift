@@ -108,6 +108,21 @@ struct SeriesDetailView: View {
             .buttonStyle(.plain)
             .help(library.isFavorite(item) ? "Remove from favorites" : "Add to favorites")
 
+            let watched = library.isWatched(item)
+            Button {
+                library.toggleWatched(item)
+            } label: {
+                Image(systemName: watched ? "checkmark.circle.fill" : "checkmark.circle")
+                    .font(.system(size: Theme.TextSize.body, weight: .bold))
+                    .foregroundStyle(watched ? Theme.success : Theme.textSecondary)
+                    .frame(width: 26, height: 26)
+                    .background(Theme.surfaceRaised, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(watched ? "Mark as unwatched" : "Mark as watched")
+            .accessibilityLabel(watched ? "Mark \(item.title) as unwatched" : "Mark \(item.title) as watched")
+
             if let onBack {
                 Button(action: onBack) {
                     HStack(spacing: Theme.Space.xsPlus) {

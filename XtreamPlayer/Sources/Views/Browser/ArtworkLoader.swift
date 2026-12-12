@@ -3,6 +3,48 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Decoded images held in memory. It lives outside the loader actor's
+/// isolation so a view can paint an already-cached image in its first frame
+/// without an await. NSCache and the lock keep that safe while the loader
+/// writes from the actor.
+private final class ArtworkMemoryCache: @unchecked Sendable {
+    private let cache = NSCache<NSString, NSImage>()
+    private let lock = NSLock()
+    private var keys: Set<String> = []
+
+    init() {
+        cache.countLimit = 2000
+        cache.totalCostLimit = 320 << 20
+    }
+
+    func image(named key: String) -> NSImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func store(_ image: NSImage, named key: String, cost: Int) {
+        cache.setObject(image, forKey: key as NSString, cost: cost)
+        lock.lock()
+        defer { lock.unlock() }
+        if keys.count > 8_000 { keys.removeAll() }
+        keys.insert(key)
+    }
+
+    func removeKeys(withPrefix prefix: String) {
+        lock.lock()
+        let matches = keys.filter { $0.hasPrefix(prefix) }
+        keys.subtract(matches)
+        lock.unlock()
+        for key in matches { cache.removeObject(forKey: key as NSString) }
+    }
+
+    func removeAll() {
+        lock.lock()
+        keys.removeAll()
+        lock.unlock()
+        cache.removeAllObjects()
+    }
+}
+
 /// Provider artwork loader.
 ///
 /// Panels serve logos, posters and covers from cheap boxes and occasionally
@@ -25,6 +67,8 @@ actor ArtworkLoader {
     /// keeping multi-megabyte bitmaps in memory.
     private static let maxPixelSize = 1000
 
+    private static let memoryCache = ArtworkMemoryCache()
+
     private static let diskFolder: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
@@ -34,8 +78,6 @@ actor ArtworkLoader {
     }()
 
     private let session: URLSession
-    private let memory = NSCache<NSString, NSImage>()
-    private var memoryKeys: Set<String> = []
     private var inFlight: [ArtworkKey: Task<Downloaded?, Never>] = [:]
     private var failedAt: [ArtworkKey: Date] = [:]
     private var writesSinceTrim = 0
@@ -56,8 +98,6 @@ actor ArtworkLoader {
         ]
         session = URLSession(configuration: config)
 
-        memory.countLimit = 2000
-        memory.totalCostLimit = 320 << 20
         Task.detached(priority: .utility) { Self.trimDiskCache() }
     }
 
@@ -75,7 +115,7 @@ actor ArtworkLoader {
     /// cached image before deciding whether a network request is needed.
     func cachedImage(for url: URL, scope: String) async -> NSImage? {
         let key = ArtworkKey(scope: scope, url: url)
-        if let cached = memory.object(forKey: Self.memoryKey(key) as NSString) { return cached }
+        if let cached = Self.memoryCache.image(named: Self.memoryKey(key)) { return cached }
         guard let disk = await Task.detached(priority: .utility,
                                              operation: { Self.loadDiskImage(key) }).value else {
             return nil
@@ -87,17 +127,19 @@ actor ArtworkLoader {
     }
 
     func image(for url: URL, scope: String) async -> NSImage? {
-        let key = ArtworkKey(scope: scope, url: url)
-        if let cached = memory.object(forKey: Self.memoryKey(key) as NSString) { return cached }
+        await load(ArtworkKey(scope: scope, url: url), rememberFailure: true)
+    }
+
+    /// Shared by `image` and `prefetch`. `rememberFailure` is false for
+    /// prefetching: a download that fails ahead of time must not stop the
+    /// view that later shows the image from retrying.
+    private func load(_ key: ArtworkKey, rememberFailure: Bool) async -> NSImage? {
+        if let cached = Self.memoryCache.image(named: Self.memoryKey(key)) { return cached }
 
         // Check in-flight work before disk so a grid of uncached cells doesn't
         // queue hundreds of redundant file reads before dedupe kicks in.
         if let pending = inFlight[key] {
-            if let image = await pending.value?.image {
-                remember(image, for: key)
-                return image
-            }
-            return nil
+            return await sharedImage(pending, for: key)
         }
 
         if let disk = await Task.detached(priority: .utility,
@@ -110,8 +152,15 @@ actor ArtworkLoader {
             return nil
         }
 
+        // The disk read above suspends. A prefetch and the slide that shows
+        // the same image can both reach it before either registers a
+        // download, so look again before starting a second one.
+        if let pending = inFlight[key] {
+            return await sharedImage(pending, for: key)
+        }
+
         let task = Task<Downloaded?, Never> { [session] in
-            await Self.fetch(url, session: session)
+            await Self.fetch(key.url, session: session)
         }
         inFlight[key] = task
 
@@ -119,11 +168,13 @@ actor ArtworkLoader {
         inFlight[key] = nil
 
         guard let downloaded else {
-            failedAt[key] = Date()
-            // Bound the map across long sessions with several large catalogs.
-            if failedAt.count > 4_000 {
-                let cutoff = Date().addingTimeInterval(-Self.negativeCacheTTL)
-                failedAt = failedAt.filter { $0.value > cutoff }
+            if rememberFailure {
+                failedAt[key] = Date()
+                // Bound the map across long sessions with several large catalogs.
+                if failedAt.count > 4_000 {
+                    let cutoff = Date().addingTimeInterval(-Self.negativeCacheTTL)
+                    failedAt = failedAt.filter { $0.value > cutoff }
+                }
             }
             return nil
         }
@@ -142,6 +193,15 @@ actor ArtworkLoader {
         return downloaded.image
     }
 
+    /// Waits for a download another caller started and returns its image.
+    private func sharedImage(_ pending: Task<Downloaded?, Never>, for key: ArtworkKey) async -> NSImage? {
+        if let image = await pending.value?.image {
+            remember(image, for: key)
+            return image
+        }
+        return nil
+    }
+
     /// Source switches must not let an old provider's downloads finish against
     /// the new account, but the cached files themselves stay on disk.
     func cancelPending() {
@@ -155,24 +215,50 @@ actor ArtworkLoader {
     func clear(scope: String? = nil) {
         cancelPending()
         if let scope {
-            let prefix = Self.scopePrefix(scope)
-            for name in memoryKeys where name.hasPrefix(prefix) {
-                memory.removeObject(forKey: name as NSString)
-                memoryKeys.remove(name)
-            }
+            Self.memoryCache.removeKeys(withPrefix: Self.scopePrefix(scope))
             Task.detached(priority: .utility) { Self.removeDiskCache(scope: scope) }
         } else {
-            memory.removeAllObjects()
-            memoryKeys.removeAll()
+            Self.memoryCache.removeAll()
             Task.detached(priority: .utility) { Self.removeDiskCache(scope: nil) }
         }
     }
 
     private func remember(_ image: NSImage, for key: ArtworkKey) {
-        let name = Self.memoryKey(key)
-        memory.setObject(image, forKey: name as NSString, cost: Self.cost(of: image))
-        if memoryKeys.count > 8_000 { memoryKeys.removeAll() }
-        memoryKeys.insert(name)
+        Self.memoryCache.store(image, named: Self.memoryKey(key), cost: Self.cost(of: image))
+    }
+
+    /// Synchronous memory lookup for views that must not flash a placeholder
+    /// on their first frame, such as the hero logo when the carousel moves to
+    /// an already-loaded slide.
+    nonisolated static func cachedImage(inMemory url: URL, scope: String) -> NSImage? {
+        memoryCache.image(named: memoryKey(ArtworkKey(scope: scope, url: url)))
+    }
+
+    /// Warms memory and disk for artwork that is about to be shown, in the
+    /// given order and a few at a time, so the hero's later slides paint in
+    /// their first frame. Work already in flight is shared with `image`. A
+    /// failed prefetch is not remembered: the view that shows the image
+    /// should still be allowed to retry.
+    func prefetch(urls: [URL], scope: String) async {
+        var seen: Set<ArtworkKey> = []
+        let keys = urls.map { ArtworkKey(scope: scope, url: $0) }.filter { seen.insert($0).inserted }
+        guard !keys.isEmpty else { return }
+
+        await withTaskGroup(of: Void.self) { group in
+            var iterator = keys.makeIterator()
+            var inFlight = 0
+            while inFlight < 3, let key = iterator.next() {
+                group.addTask { await self.load(key, rememberFailure: false) }
+                inFlight += 1
+            }
+            while inFlight > 0, await group.next() != nil {
+                inFlight -= 1
+                if let key = iterator.next() {
+                    group.addTask { await self.load(key, rememberFailure: false) }
+                    inFlight += 1
+                }
+            }
+        }
     }
 
     private static func fetch(_ url: URL, session: URLSession) async -> Downloaded? {
@@ -329,6 +415,11 @@ struct RemoteImage: View {
     var showsProgress = true
     var cacheScope: String? = nil
 
+    /// Reports the outcome of a load for the current URL: the decoded image,
+    /// or nil when it failed. Called on the main actor from `load`, once per
+    /// completed attempt, after the view's own state is updated.
+    var onImage: ((NSImage?) -> Void)? = nil
+
     @EnvironmentObject private var state: AppState
 
     @State private var image: NSImage?
@@ -340,8 +431,8 @@ struct RemoteImage: View {
 
     var body: some View {
         ZStack {
-            if let image {
-                Image(nsImage: image)
+            if let shown = image ?? url.flatMap({ ArtworkLoader.cachedImage(inMemory: $0, scope: resolvedScope) }) {
+                Image(nsImage: shown)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
@@ -396,6 +487,7 @@ struct RemoteImage: View {
             guard !Task.isCancelled else { return }
             self.image = cached
             self.failed = false
+            onImage?(cached)
             return
         }
 
@@ -406,5 +498,6 @@ struct RemoteImage: View {
         guard !Task.isCancelled else { return }
         self.image = loaded
         self.failed = loaded == nil
+        onImage?(loaded)
     }
 }

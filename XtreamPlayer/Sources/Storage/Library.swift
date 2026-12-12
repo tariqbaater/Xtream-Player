@@ -460,6 +460,34 @@ final class LibraryStore: ObservableObject {
         isWatched(kind: item.kind, itemID: item.id)
     }
 
+    /// Manual "I've seen this" toggle from the details page. Watched titles
+    /// are hidden from For You and the hero; unmarking brings them back.
+    func toggleWatched(_ item: CatalogItem) {
+        guard item.kind != .live else { return }
+        let canonicalID = Self.tasteID(kind: item.kind, itemID: item.id, seriesID: nil)
+        let key = ResumeEntry.key(kind: item.kind, itemID: canonicalID)
+        if completed.contains(where: { $0.id == key }) {
+            completed.removeAll { $0.id == key }
+        } else {
+            markCompleted(
+                kind: item.kind,
+                itemID: item.id,
+                seriesID: nil,
+                title: item.title,
+                subtitle: item.subtitle,
+                image: item.image?.absoluteString,
+                ext: item.ext
+            )
+            let resumeKey = ResumeEntry.key(kind: item.kind, itemID: item.id)
+            if resume.contains(where: { $0.id == resumeKey }) {
+                objectWillChange.send()
+                resume.removeAll { $0.id == resumeKey }
+                resumeBySection.removeAll()
+            }
+        }
+        scheduleSave()
+    }
+
     func removeResume(id: String) {
         guard resume.contains(where: { $0.id == id }) else { return }
         objectWillChange.send()

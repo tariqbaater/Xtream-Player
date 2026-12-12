@@ -140,6 +140,7 @@ struct InlineDetailPage: View {
                     }
 
                     FavoriteButton(item: item, isFavorite: library.isFavorite(item), revealed: true, size: 36)
+                    WatchedButton(item: item, isWatched: library.isWatched(item), revealed: true, size: 36)
                 }
 
                 if let progress = resumeProgress(for: item) {

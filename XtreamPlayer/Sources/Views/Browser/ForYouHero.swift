@@ -94,7 +94,10 @@ struct ForYouHero: View {
                 .onHover { pager.setPause(.hover, active: $0) }
                 .animation(animation, value: pager.index)
                 .task(id: itemIDs) { pager.configure(count: items.count) }
-                .task(id: itemIDs) {
+                // A new shortlist, a stop from outside the hero, and the end of
+                // playback or of a detail sheet must each restart the lookups.
+                // Movies get their summary, genre and year only from them.
+                .task(id: "\(itemIDs)|\(state.heroRequestID)") {
                     state.requestHeroMetadata(for: items)
                     state.requestHeroLogos(for: items)
                 }
@@ -163,18 +166,12 @@ struct ForYouHero: View {
     private func metadata(for item: CatalogItem, details: HeroDetails) -> some View {
         let progress = resumeProgress(for: item)
         VStack(alignment: .leading, spacing: Theme.Space.lg) {
-            if let logo = details.logo {
-                RemoteImage(url: logo, contentMode: .fit, alignment: .leading, showsProgress: false, cacheScope: state.artworkCacheScope)
-                    .frame(maxWidth: 560, maxHeight: 96, alignment: .leading)
-                    .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-                    .accessibilityLabel(item.title)
-            } else {
-                Text(item.title)
-                    .font(.system(size: 38, weight: .bold))
-                    .foregroundStyle(Theme.Cinematic.textOnArtwork)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.75)
-            }
+            HeroTitle(
+                title: item.title,
+                logo: details.logo,
+                cacheScope: state.artworkCacheScope,
+                animation: animation
+            )
 
             MediaMetaRow(
                 year: details.year ?? item.year,
@@ -298,5 +295,58 @@ struct ForYouHero: View {
             .help(pager.isManualPaused ? "Resume auto-advance" : "Pause auto-advance")
         }
         .padding(.bottom, Theme.Space.lg)
+    }
+}
+
+/// The hero's title: TMDb title-treatment artwork over the typed title.
+///
+/// The logo's URL is often known before its bytes are. Swapping the typed
+/// title for an empty image placeholder left a blank box over the backdrop
+/// while the logo downloaded, so the typed title stays until the logo has
+/// decoded and the two cross-fade.
+private struct HeroTitle: View {
+    let title: String
+    let logo: URL?
+    let cacheScope: String
+    /// nil under Reduce Motion, when the swap should be immediate.
+    let animation: Animation?
+
+    @State private var logoReady = false
+
+    private var typedTitle: some View {
+        Text(title)
+            .font(.system(size: 38, weight: .bold))
+            .foregroundStyle(Theme.Cinematic.textOnArtwork)
+            .lineLimit(2)
+            .minimumScaleFactor(0.75)
+    }
+
+    var body: some View {
+        // A logo already in memory is shown from the first frame. Otherwise
+        // the typed title stays until `onImage` reports the decode, and it
+        // stays for good when the logo fails to load.
+        let ready = logoReady
+            || logo.map { ArtworkLoader.cachedImage(inMemory: $0, scope: cacheScope) != nil } == true
+
+        ZStack(alignment: .bottomLeading) {
+            typedTitle
+                .opacity(ready ? 0 : 1)
+            if let logo {
+                RemoteImage(
+                    url: logo,
+                    contentMode: .fit,
+                    alignment: .bottomLeading,
+                    showsProgress: false,
+                    cacheScope: cacheScope,
+                    onImage: { image in logoReady = image != nil }
+                )
+                .frame(maxWidth: 560, maxHeight: 96, alignment: .bottomLeading)
+                .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                .opacity(ready ? 1 : 0)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .animation(animation, value: ready)
     }
 }

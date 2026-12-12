@@ -13,6 +13,9 @@ enum TMDbMetadataEnricher {
     struct LogoResult {
         let logo: URL?
         let resolution: TMDbMovieResolution?
+        /// False when TMDb could not answer (a failed lookup or a failed
+        /// image request). The caller must then not remember "no logo".
+        let isDefinitive: Bool
     }
 
     /// Resolves the title (when needed) and picks the best logo: English
@@ -43,18 +46,30 @@ enum TMDbMetadataEnricher {
             }
             tmdbID = resolution?.tmdbID
         }
-        guard let tmdbID else { return nil }
+        guard let tmdbID else {
+            return LogoResult(
+                logo: nil,
+                resolution: resolution,
+                isDefinitive: resolution?.state != .failed
+            )
+        }
 
         let media: TMDbMedia = item.kind == .movie ? .movie : .tv
-        guard let logos = try? await TMDbService.logos(media: media, id: tmdbID, credential: credential),
-              let best = bestLogo(in: logos) else {
-            return LogoResult(logo: nil, resolution: resolution)
+        let logos: [TMDbLogo]
+        do {
+            logos = try await TMDbService.logos(media: media, id: tmdbID, credential: credential)
+        } catch {
+            return LogoResult(logo: nil, resolution: resolution, isDefinitive: false)
+        }
+        guard let best = bestLogo(in: logos) else {
+            return LogoResult(logo: nil, resolution: resolution, isDefinitive: true)
         }
 
         AppLog.tmdb.info("logo loaded media=\(media.rawValue, privacy: .public) id=\(tmdbID, privacy: .public)")
         return LogoResult(
-            logo: TMDbService.imageURL(path: best.filePath, size: "w780"),
-            resolution: resolution
+            logo: TMDbService.imageURL(path: best.filePath, size: HeroLogoRules.tmdbLogoSize(aspectRatio: best.aspectRatio)),
+            resolution: resolution,
+            isDefinitive: true
         )
     }
 

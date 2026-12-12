@@ -45,22 +45,6 @@ struct CatalogItem: Identifiable, Hashable, Codable, Sendable {
     var heroBackdrop: URL? = nil
 }
 
-/// Persisted answer from the small hero detail pass. `checkedAt` is stored
-/// even when a panel returns nothing, so an empty result is not retried on
-/// every launch.
-struct HeroMetadata: Codable, Hashable, Sendable {
-    /// TMDb logo artwork URL. nil with a `logoCheckedAt` means TMDb has none.
-    var logo: URL? = nil
-    var logoCheckedAt: Date? = nil
-    var plot: String? = nil
-    var genres: String? = nil
-    var backdrop: URL? = nil
-    var runtime: String? = nil
-    var year: Int? = nil
-    var rating: Double? = nil
-    var checkedAt: Date = Date()
-}
-
 // MARK: - Sorting
 
 /// Order applied to a VOD listing. Live channels keep the provider's order:
@@ -497,6 +481,11 @@ final class AppState: ObservableObject {
     /// Detail answers for the handful of titles in the For You hero, keyed by
     /// `kind:id`. Persisted so a relaunch doesn't repeat eight panel calls.
     @Published private(set) var heroMetadata: [String: HeroMetadata] = [:]
+    /// Bumped whenever something other than the hero stops its lookups (a
+    /// catalog load, playback, a section change). The hero keys its request
+    /// on it, so stopped lookups start again while the same shortlist stays
+    /// on screen.
+    @Published private(set) var heroWorkGeneration = 0
 
     // Live browsing
     /// Channel shown in the right-pane preview. nil falls back to the first row.
@@ -914,6 +903,10 @@ final class AppState: ObservableObject {
             self.itemsCache.removeAll()
             self.suggestionsCache.removeAll()
             self.heroCache.removeAll()
+            // A watched/favorite change can make the current hero shortlist
+            // contain a title the user just marked seen. Bump the request id so
+            // the hero recomputes and restarts its lookups.
+            self.heroWorkGeneration &+= 1
             self.objectWillChange.send()
         }
 
@@ -1839,14 +1832,22 @@ final class AppState: ObservableObject {
     /// A per-visit deterministic shuffle keeps the opening frame fresh while
     /// staying stable for every render until the section is entered again.
     func heroPicks(for section: Section, limit: Int = 8) -> [CatalogItem] {
+        heroPicks(for: section, rotation: suggestionsRotation[section, default: 0], limit: limit, remember: true)
+    }
+
+    /// The shortlist for one rotation of the per-visit shuffle. The rotation
+    /// is a parameter so a future visit's shortlist can be computed without
+    /// advancing the shuffle, and `remember` is false for that look-ahead so
+    /// it does not evict the shortlist on screen from the one-slot cache.
+    private func heroPicks(for section: Section, rotation: UInt64, limit: Int, remember: Bool) -> [CatalogItem] {
         let all = catalog[section] ?? []
         guard !all.isEmpty else { return [] }
 
-        let rotation = suggestionsRotation[section, default: 0]
         let hidden = (hiddenCategories[section] ?? []).sorted().map { String($0) }.joined(separator: ",")
         let stamp = catalogUpdatedAt[section]?.timeIntervalSince1970 ?? 0
-        let signature = "\(stamp)|\(sortOrder(for: section).rawValue)|\(hidden)|\(suggestionsSessionSeed)|\(rotation)|\(all.count)"
-        if let cached = heroCache[section], cached.signature == signature {
+        let watchedStamp = LibraryStore.shared.watched(for: section).map(\.id).joined(separator: ",")
+        let signature = "\(stamp)|\(sortOrder(for: section).rawValue)|\(hidden)|\(suggestionsSessionSeed)|\(rotation)|\(all.count)|\(watchedStamp)"
+        if remember, let cached = heroCache[section], cached.signature == signature {
             return cached.items
         }
 
@@ -1862,17 +1863,21 @@ final class AppState: ObservableObject {
             return hash
         }
 
+        let watchedIDs = Set(LibraryStore.shared.watched(for: section).map(\.itemID))
+
+        // Hash every id once. Hashing inside the comparison repeated the work
+        // for every pair, and the look-ahead runs this shuffle a second time.
         let shuffled = all
-            .filter { isItemVisible($0, in: section) }
+            .filter { isItemVisible($0, in: section) && !watchedIDs.contains($0.id) }
+            .map { (item: $0, order: stableOrder($0.id)) }
             .sorted { lhs, rhs in
-                let left = stableOrder(lhs.id)
-                let right = stableOrder(rhs.id)
-                if left != right { return left < right }
-                return lhs.id < rhs.id
+                if lhs.order != rhs.order { return lhs.order < rhs.order }
+                return lhs.item.id < rhs.item.id
             }
+            .map(\.item)
 
         let picks = Array(shuffled.prefix(limit))
-        heroCache[section] = (signature, picks)
+        if remember { heroCache[section] = (signature, picks) }
         return picks
     }
 
@@ -2153,7 +2158,10 @@ final class AppState: ObservableObject {
             metadataTask?.cancel()
             metadataLookup = nil
         }
-        cancelHeroMetadataWork()
+        stopHeroMetadataWork()
+        // Ask the hero to start its lookups again once the catalog is in and
+        // the panel's connection is free.
+        defer { heroWorkGeneration &+= 1 }
 
         do {
             // Raw provider payloads. Listing arrays are large, so normalising
@@ -3721,13 +3729,29 @@ final class AppState: ObservableObject {
         "\(item.kind.rawValue):\(item.id)"
     }
 
+    /// Stops the hero's lookups and makes the hero start them again.
     private func cancelHeroMetadataWork() {
+        stopHeroMetadataWork()
+        heroWorkGeneration &+= 1
+    }
+
+    /// Stops the hero's lookups without asking for a restart: for the hero
+    /// itself when it starts a fresh round, and for `load`, which asks for
+    /// the restart once the catalog is in.
+    private func stopHeroMetadataWork() {
         heroMetadataTask?.cancel()
         heroMetadataTask = nil
         heroLogoTask?.cancel()
         heroLogoTask = nil
         heroLogoTaskID = nil
         heroMetadataTaskID = nil
+    }
+
+    /// Identity of the hero's lookup request. It changes whenever the hero
+    /// has to ask again: after its lookups were stopped, and when playback or
+    /// a detail sheet ends, because lookups wait for both.
+    var heroRequestID: String {
+        "\(heroWorkGeneration)|\(playerItem == nil)|\(detailTarget == nil)"
     }
 
     /// Listing fields first, then TMDb artwork (when available), then cached
@@ -3764,10 +3788,39 @@ final class AppState: ObservableObject {
         return (backdrop, poster)
     }
 
+    /// Downloads artwork before a slide shows it. The order matters: the
+    /// current slide's logo and backdrop come first, then the rest of the
+    /// shortlist.
+    private func prefetchHeroArtwork(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let scope = artworkCacheScope
+        Task.detached(priority: .utility) {
+            await ArtworkLoader.shared.prefetch(urls: urls, scope: scope)
+        }
+    }
+
+    /// Everything the hero is about to paint for these picks: each logo and
+    /// its backdrop, in slide order.
+    private func prefetchHeroArtwork(for picks: [CatalogItem]) {
+        var urls: [URL] = []
+        for item in picks {
+            let details = heroDetails(for: item)
+            if let logo = details.logo { urls.append(logo) }
+            if let backdrop = details.backdrop ?? item.heroBackdrop ?? item.image {
+                urls.append(backdrop)
+            }
+        }
+        prefetchHeroArtwork(urls)
+    }
+
     func requestHeroMetadata(for picks: [CatalogItem]) {
-        cancelHeroMetadataWork()
+        stopHeroMetadataWork()
         guard playerItem == nil, detailTarget == nil,
               let api = session?.api else { return }
+
+        // Backdrops and already-cached logos still need to be warm even when
+        // nothing is left to ask the provider for.
+        prefetchHeroArtwork(for: picks)
 
         let pending = Array(picks.filter { needsHeroDetails($0) }.prefix(8))
         guard !pending.isEmpty else { return }
@@ -3784,25 +3837,24 @@ final class AppState: ObservableObject {
 
     private func needsHeroDetails(_ item: CatalogItem) -> Bool {
         guard item.kind != .live else { return false }
-        // A completed attempt is authoritative even when the panel sent nothing.
-        guard heroMetadata[Self.heroKey(item)] == nil else { return false }
-        let details = heroDetails(for: item)
-        return details.backdrop == nil || details.plot == nil || details.genres == nil
+        // A finished provider pass is authoritative even when the panel sent
+        // nothing. An entry that only holds a logo has not been asked for
+        // yet: the look-ahead stores those before the title reaches the hero.
+        return heroMetadata[Self.heroKey(item)]?.hasProviderDetails != true
     }
 
     /// Fetch TMDb title-treatment logos for the hero picks. Logos are cached
     /// in `heroMetadata` alongside the provider details, so a relaunch reuses
     /// them; a missing logo is remembered for 30 days to avoid re-asking.
+    /// Also resolves the logos of the section's next shortlist.
     func requestHeroLogos(for picks: [CatalogItem]) {
         guard hasTMDbKey, let credential = tmdbCredential, playerItem == nil else { return }
-        let pending = picks.filter { item in
-            guard item.kind != .live else { return false }
-            let cached = heroMetadata[Self.heroKey(item)]
-            guard cached?.logo == nil else { return false }
-            guard let checked = cached?.logoCheckedAt else { return true }
-            return Date().timeIntervalSince(checked) > 30 * 24 * 60 * 60
-        }
-        guard !pending.isEmpty else { return }
+        let pending = heroPicksNeedingLogo(picks)
+
+        // The picks belong to the section on screen. Its next visit deals the
+        // next rotation of the shuffle, which can be computed already.
+        let section = self.section
+        let rotation = suggestionsRotation[section, default: 0]
 
         cancelHeroLogoWork()
         let token = UUID()
@@ -3816,77 +3868,117 @@ final class AppState: ObservableObject {
                 }
             }
 
-            struct LogoJob: Sendable {
-                let item: CatalogItem
-                let cacheKey: String
-                let knownTMDBID: Int?
-                let fingerprint: String
-            }
-            let jobs: [LogoJob] = pending.map { item in
-                let cacheKey = self.movieCacheKey(item)
-                let known: Int?
-                switch item.kind {
-                case .movie: known = self.tmdbCache.movies[cacheKey]?.tmdbID
-                case .series: known = self.tmdbCache.series[cacheKey]?.tmdbID
-                case .live: known = nil
-                }
-                return LogoJob(
-                    item: item,
-                    cacheKey: cacheKey,
-                    knownTMDBID: known,
-                    fingerprint: self.movieFingerprint(item)
-                )
+            if !pending.isEmpty {
+                await self.resolveHeroLogos(for: pending, credential: credential, token: token)
+                guard !Task.isCancelled, self.heroLogoTaskID == token else { return }
+                self.saveHeroMetadata()
             }
 
-            await withTaskGroup(of: (String, URL?, TMDbMovieResolution?, CatalogItem.Kind).self) { group in
-                var iterator = jobs.makeIterator()
-                var inFlight = 0
-                let concurrency = 2
-
-                func submit(_ job: LogoJob) {
-                    group.addTask {
-                        let result = await TMDbMetadataEnricher.loadLogo(
-                            item: job.item,
-                            credential: credential,
-                            knownTMDBID: job.knownTMDBID,
-                            cacheKey: job.cacheKey,
-                            fingerprint: job.fingerprint
-                        )
-                        return (Self.heroKey(job.item), result?.logo, result?.resolution, job.item.kind)
-                    }
-                    inFlight += 1
-                }
-
-                while inFlight < concurrency, let job = iterator.next() {
-                    submit(job)
-                }
-
-                while inFlight > 0, let (key, logo, resolution, kind) = await group.next() {
-                    inFlight -= 1
-                    guard !Task.isCancelled, self.heroLogoTaskID == token else {
-                        group.cancelAll()
-                        break
-                    }
-                    if let resolution {
-                        if kind == .series {
-                            self.storeTVResolution(resolution)
-                        } else {
-                            self.storeMovieResolution(resolution)
-                        }
-                    }
-                    var entry = self.heroMetadata[key] ?? HeroMetadata()
-                    entry.logo = logo ?? entry.logo
-                    entry.logoCheckedAt = Date()
-                    self.heroMetadata[key] = entry
-
-                    if let next = iterator.next() {
-                        submit(next)
-                    }
-                }
-            }
-
+            // Look one visit ahead, so the next shortlist opens with its
+            // logos already cached. It runs only once per request: the
+            // look-ahead never schedules another one. It is optional work, so
+            // skip it once playback has started and the stream needs the line.
+            guard playerItem == nil else { return }
+            let next = self.heroPicks(for: section, rotation: rotation &+ 1, limit: 8, remember: false)
+            let upcoming = self.heroPicksNeedingLogo(next)
+            guard !upcoming.isEmpty else { return }
+            await self.resolveHeroLogos(for: upcoming, credential: credential, token: token)
             guard !Task.isCancelled, self.heroLogoTaskID == token else { return }
             self.saveHeroMetadata()
+        }
+    }
+
+    /// Titles whose logo is still unknown or due for its 30-day recheck.
+    private func heroPicksNeedingLogo(_ picks: [CatalogItem]) -> [CatalogItem] {
+        picks.filter { item in
+            guard item.kind != .live else { return false }
+            let cached = heroMetadata[Self.heroKey(item)]
+            guard cached?.logo == nil else { return false }
+            guard let checked = cached?.logoCheckedAt else { return true }
+            return Date().timeIntervalSince(checked) > 30 * 24 * 60 * 60
+        }
+    }
+
+    /// Resolves logos for `pending` two titles at a time and stores each
+    /// answer as it arrives. Stops as soon as the request is superseded or
+    /// cancelled; `token` is the owning request's token.
+    private func resolveHeroLogos(for pending: [CatalogItem], credential: TMDbCredential, token: UUID) async {
+        struct LogoJob: Sendable {
+            let item: CatalogItem
+            let cacheKey: String
+            let knownTMDBID: Int?
+            let fingerprint: String
+        }
+        let jobs: [LogoJob] = pending.map { item in
+            let cacheKey = self.movieCacheKey(item)
+            let known: Int?
+            switch item.kind {
+            case .movie: known = self.tmdbCache.movies[cacheKey]?.tmdbID
+            case .series: known = self.tmdbCache.series[cacheKey]?.tmdbID
+            case .live: known = nil
+            }
+            return LogoJob(
+                item: item,
+                cacheKey: cacheKey,
+                knownTMDBID: known,
+                fingerprint: self.movieFingerprint(item)
+            )
+        }
+
+        await withTaskGroup(of: (String, URL?, TMDbMovieResolution?, CatalogItem.Kind, Bool).self) { group in
+            var iterator = jobs.makeIterator()
+            var inFlight = 0
+            let concurrency = 2
+
+            func submit(_ job: LogoJob) {
+                group.addTask {
+                    let result = await TMDbMetadataEnricher.loadLogo(
+                        item: job.item,
+                        credential: credential,
+                        knownTMDBID: job.knownTMDBID,
+                        cacheKey: job.cacheKey,
+                        fingerprint: job.fingerprint
+                    )
+                    return (Self.heroKey(job.item), result?.logo, result?.resolution, job.item.kind,
+                            result?.isDefinitive == true)
+                }
+                inFlight += 1
+            }
+
+            while inFlight < concurrency, let job = iterator.next() {
+                submit(job)
+            }
+
+            while inFlight > 0, let (key, logo, resolution, kind, isDefinitive) = await group.next() {
+                inFlight -= 1
+                guard !Task.isCancelled, self.heroLogoTaskID == token else {
+                    group.cancelAll()
+                    break
+                }
+                if let resolution {
+                    if kind == .series {
+                        self.storeTVResolution(resolution)
+                    } else {
+                        self.storeMovieResolution(resolution)
+                    }
+                }
+                var entry = self.heroMetadata[key] ?? HeroMetadata()
+                entry.logo = logo ?? entry.logo
+                // Only a final TMDb answer starts the 30-day wait. A failed
+                // lookup must be asked again on the next visit.
+                if isDefinitive {
+                    entry.logoCheckedAt = Date()
+                }
+                self.heroMetadata[key] = entry
+
+                if let logo {
+                    self.prefetchHeroArtwork([logo])
+                }
+
+                if let next = iterator.next() {
+                    submit(next)
+                }
+            }
         }
     }
 
@@ -3955,7 +4047,9 @@ final class AppState: ObservableObject {
                     group.cancelAll()
                     break
                 }
-                heroMetadata[key] = metadata ?? HeroMetadata(checkedAt: Date())
+                // The provider pass and the logo pass write the same entry, and
+                // the provider pass can finish second. Merge, never replace.
+                heroMetadata[key] = (heroMetadata[key] ?? HeroMetadata()).mergingProviderDetails(metadata)
 
                 if let next = iterator.next() {
                     group.addTask {
@@ -3980,6 +4074,9 @@ final class AppState: ObservableObject {
             for key in oldest { heroMetadata.removeValue(forKey: key) }
         }
         saveHeroMetadata()
+        // Provider metadata can replace a slide's poster with a real backdrop;
+        // download those before their slides appear.
+        prefetchHeroArtwork(for: pending)
     }
 
     private nonisolated static func fetchHeroMetadata(
@@ -3992,9 +4089,9 @@ final class AppState: ObservableObject {
         case .live:
             return nil
         case .movie:
-            guard let detail = try? await api.movieInfo(id: item.id) else {
-                return HeroMetadata(checkedAt: Date())
-            }
+            // A failed request is not an answer: leave the title unmarked so
+            // it is asked again, instead of remembering "nothing" for good.
+            guard let detail = try? await api.movieInfo(id: item.id) else { return nil }
             let info = detail.info
             return HeroMetadata(
                 plot: info?.plot?.nonEmpty,
