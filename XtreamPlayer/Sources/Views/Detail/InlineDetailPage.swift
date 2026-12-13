@@ -13,6 +13,7 @@ struct InlineDetailPage: View {
     @State private var selectedSeason: Int?
     @State private var related: [CatalogItem] = []
     @State private var trailerOpen = false
+    @Environment(\.heroHeight) private var heroHeight
 
     private var catalogItem: CatalogItem? {
         state.catalogItem(kind: target.kind, id: target.itemID)
@@ -32,41 +33,73 @@ struct InlineDetailPage: View {
             VStack(alignment: .leading, spacing: Theme.Space.jumboPlus) {
                 if let item = catalogItem {
                     hero(for: item)
-                    if item.kind == .series { seriesEpisodes(for: item) }
-                    relatedRow(for: item)
-                    castRow(for: item)
-                    directorRow
-                    if let detailError {
-                        Text(detailError)
-                            .font(.system(size: Theme.TextSize.metaPlus))
-                            .foregroundStyle(Theme.danger)
+
+                    VStack(alignment: .leading, spacing: Theme.Space.jumboPlus) {
+                        if item.kind == .series { seriesEpisodes(for: item) }
+                        relatedRow(for: item)
+                        castRow(for: item)
+                        directorRow
+                        if let detailError {
+                            Text(detailError)
+                                .font(.system(size: Theme.TextSize.metaPlus))
+                                .foregroundStyle(Theme.danger)
+                        }
                     }
+                    // Shelves start at the floating panel's trailing edge, the
+                    // same gutter the landing-page rows use.
+                    .padding(.leading, BrowserLayout.sidebarWidth + Theme.Space.xxxlPlus)
+                    .padding(.trailing, Theme.Space.xxxlPlus)
                 } else {
                     StateView(
                         icon: "questionmark.square.dashed",
                         title: "Title unavailable",
                         message: "This title is no longer in your catalog."
                     )
+                    .padding(.leading, BrowserLayout.sidebarWidth)
                     .padding(.top, Theme.Space.huge)
                 }
             }
-            .padding(Theme.Space.xxxlPlus)
+        }
+        .overlay(alignment: .topLeading) {
+            if catalogItem != nil {
+                backButton
+            }
         }
         .task(id: "\(target.kind.rawValue):\(target.itemID)") { await load() }
     }
 
+    /// Floating circular back control over the artwork, as in the Apple TV app.
+    /// The toolbar's section title and breadcrumb are not used on this page.
+    private var backButton: some View {
+        Button {
+            state.closeDetailPage()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: Theme.TextSize.control, weight: .semibold))
+                .foregroundStyle(Theme.Cinematic.textOnArtwork)
+                .frame(width: 42, height: 42)
+                .themeGlass(.panel, shape: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, BrowserLayout.sidebarWidth + Theme.Space.xxxlPlus)
+        .padding(.top, Theme.Space.jumboPlus)
+        .help("Back to browsing")
+        .accessibilityLabel("Back to browsing")
+    }
+
     private func hero(for item: CatalogItem) -> some View {
-        ZStack(alignment: .bottomLeading) {
+        let details = state.heroDetails(for: item)
+        return ZStack(alignment: .bottomLeading) {
             Group {
-                if let backdrop = state.heroDetails(for: item).backdrop ?? item.heroBackdrop ?? item.image {
-                    AsyncImage(url: backdrop) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image.resizable().aspectRatio(contentMode: .fill)
-                        default:
-                            Theme.surfaceRaised
-                        }
-                    }
+                if let backdrop = details.backdrop ?? item.heroBackdrop ?? item.image {
+                    RemoteImage(
+                        url: backdrop,
+                        contentMode: .fill,
+                        alignment: .top,
+                        showsProgress: false,
+                        cacheScope: state.artworkCacheScope
+                    )
                 } else {
                     Theme.surfaceRaised
                 }
@@ -74,21 +107,23 @@ struct InlineDetailPage: View {
             // Standard hero height lives on the artwork layer. Applying it to
             // the outer ZStack moved the bottom-aligned copy after layout.
             .frame(maxWidth: .infinity)
-            .frame(height: 480)
+            .frame(height: heroHeight)
             .clipped()
             .overlay {
                 LinearGradient(
-                    colors: [.black.opacity(0.15), .black.opacity(0.35), Theme.background.opacity(0.95)],
+                    colors: [.black.opacity(0.15), .black.opacity(0.30), Theme.background.opacity(0.92)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             }
 
             VStack(alignment: .leading, spacing: Theme.Space.md) {
-                Text(item.title)
-                    .font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
+                HeroTitle(
+                    title: item.title,
+                    logo: details.logo,
+                    cacheScope: state.artworkCacheScope,
+                    animation: .easeInOut(duration: 0.2)
+                )
 
                 MediaMetaRow(
                     year: Int(info?.year ?? "") ?? item.year,
@@ -147,13 +182,12 @@ struct InlineDetailPage: View {
                     WatchedProgress(progress: progress, foreground: .white.opacity(0.82))
                 }
             }
-            .padding(Theme.Space.xxxlPlus)
+            // Copy clears the floating sidebar and sits on the artwork, like
+            // the landing hero. The artwork itself runs edge to edge.
+            .padding(.leading, BrowserLayout.heroContentInset)
+            .padding(.trailing, Theme.Space.huge)
+            .padding(.bottom, Theme.Space.xxxlPlus)
         }
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
-                .stroke(Theme.stroke)
-        )
     }
 
     private func relatedRow(for item: CatalogItem) -> some View {

@@ -126,7 +126,7 @@ struct CatalogContentView: View {
                 itemArea
             }
         }
-        .padding(.top, (showsHeroUnderChrome || showsSearchPane) ? 0 : BrowserChrome.height)
+        .padding(.top, (showsHeroUnderChrome || showsSearchPane || showsInlineDetail) ? 0 : BrowserChrome.height)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.browserSurface)
         .task(id: state.movieMetadataTrigger) {
@@ -292,6 +292,9 @@ struct RecommendationFeed: View {
         let resume = resumeItems
         let recommended = picks
         let categories = state.categoryList(for: state.section)
+        // The hero is full-bleed under the floating sidebar; the shelves below
+        // start at the panel's trailing edge, like Apple TV.
+        let shelfInset = BrowserChrome.showsHero(in: state) ? BrowserLayout.sidebarWidth : 0
         JumpToTopScrollView {
             if resume.isEmpty && recommended.isEmpty && categories.isEmpty {
                 StateView(
@@ -319,6 +322,7 @@ struct RecommendationFeed: View {
                             items: resume,
                             onSeeAll: { state.showContinueWatching() }
                         )
+                        .padding(.leading, shelfInset)
                     }
 
                     // Genres come from the panel's own metadata: the series
@@ -331,10 +335,12 @@ struct RecommendationFeed: View {
                             items: state.items(inGenre: genre.id, for: state.section),
                             onSeeAll: { state.showGenre(genre.id) }
                         )
+                        .padding(.leading, shelfInset)
                     }
 
                     ForEach(categories) { category in
                         GenreRecommendationRow(category: category)
+                            .padding(.leading, shelfInset)
                     }
                 }
                 .padding(.top, recommended.isEmpty ? Theme.Space.xxxlPlus : 0)
@@ -416,11 +422,16 @@ struct RecommendationRow: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, Theme.Space.xxxlPlus)
+                .padding(.horizontal, Theme.Space.jumboPlus)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: Theme.Space.jumbo) {
-                        ForEach(items) { item in
+                    // A plain HStack, not LazyHStack. Rows live inside the
+                    // feed's LazyVStack; nesting a lazy stack in a lazy parent
+                    // sometimes collapsed the shelf to zero height when it was
+                    // realised by scrolling, leaving only the header on screen.
+                    // Row inputs are capped at 24 titles, so eager layout is cheap.
+                    HStack(alignment: .top, spacing: Theme.Space.jumbo) {
+                        ForEach(items.prefix(24)) { item in
                             let isContinueWatching = title == "Continue Watching"
                             PosterCard(
                                 item: item,
@@ -437,7 +448,7 @@ struct RecommendationRow: View {
                     // The hover scale and shadow are drawn outside the card's
                     // layout bounds; without vertical room the horizontal
                     // scroll view clips the top of every poster.
-                    .padding(.horizontal, Theme.Space.xxxlPlus)
+                    .padding(.horizontal, Theme.Space.jumboPlus)
                     .padding(.vertical, Theme.Space.xxlPlus)
                 }
             }

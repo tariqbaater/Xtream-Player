@@ -2,7 +2,14 @@ import SwiftUI
 
 struct MainView: View {
     @EnvironmentObject private var state: AppState
-    @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
+
+    /// Only the artwork-led panes paint under the floating sidebar. Detail
+    /// pages do; a cast page opened on top of one, or the Search pane, do not.
+    private var contentBleedsUnderSidebar: Bool {
+        if state.personTarget != nil { return false }
+        if state.detailTarget != nil { return true }
+        return BrowserChrome.showsHero(in: state)
+    }
 
     var body: some View {
         ZStack {
@@ -21,29 +28,37 @@ struct MainView: View {
                 // strip above the video until full screen.
                 .ignoresSafeArea()
             } else {
-                HStack(spacing: 0) {
-                    if !sidebarCollapsed {
-                        SidebarView()
-                            .transition(.move(edge: .leading).combined(with: .opacity))
-                            .zIndex(2)
-                    }
-                    ZStack(alignment: .top) {
-                        CatalogContentView()
-                        if !state.isGlobalSearchActive
-                            || state.detailTarget != nil
-                            || state.personTarget != nil {
-                            BrowserToolbar()
-                                // Dropdown panels extend below the toolbar. Without
-                                // this they are painted under CatalogContentView,
-                                // so the cards hide the lower part of the menu.
-                                .zIndex(100)
+                // The browser fills the window and the sidebar floats above it.
+                // That lets the hero paint under the panel (Apple TV's layout)
+                // while every other pane is inset past the panel's width.
+                GeometryReader { geo in
+                    ZStack(alignment: .topLeading) {
+                        ZStack(alignment: .top) {
+                            CatalogContentView()
+                                .padding(.leading, contentBleedsUnderSidebar ? 0 : BrowserLayout.sidebarWidth)
+                            // Detail and cast pages carry their own floating back
+                            // button, so their section title and toolbar are not
+                            // shown. Browsing and search keep the normal chrome.
+                            if state.detailTarget == nil,
+                               state.personTarget == nil,
+                               !state.isGlobalSearchActive {
+                                BrowserToolbar()
+                                    // Dropdown panels extend below the toolbar. Without
+                                    // this they are painted under CatalogContentView,
+                                    // so the cards hide the lower part of the menu.
+                                    .zIndex(100)
+                            }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // Toolbar floats over this column so a hero can run under
+                        // it. Sidebar floats over both.
+                        .ignoresSafeArea(edges: .top)
+                        .background(Theme.browserSurface)
+
+                        SidebarView()
+                            .zIndex(50)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // Toolbar floats over this column so a hero can run under
-                    // it. Sidebar stays a separate column beside the content.
-                    .ignoresSafeArea(edges: .top)
-                    .background(Theme.browserSurface)
+                    .environment(\.heroHeight, BrowserLayout.heroHeight(for: geo.size.height))
                 }
             }
         }
@@ -64,7 +79,7 @@ struct MainView: View {
                         .accessibilityHidden(true)
 
                     AccountMenuPanel()
-                        .padding(.leading, Theme.Space.xxxlPlus)
+                        .padding(.leading, BrowserLayout.sidebarWidth + Theme.Space.sm)
                         .padding(.bottom, 58)
                         .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .bottomLeading)))
                 }

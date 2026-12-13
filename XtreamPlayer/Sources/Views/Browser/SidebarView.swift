@@ -19,7 +19,7 @@ struct SidebarView: View {
             ) {
                 state.showGlobalSearch()
             }
-            .padding(.horizontal, Theme.Space.lg)
+            .padding(.horizontal, Theme.Space.sm)
             .padding(.bottom, Theme.Space.xs)
 
             ScrollView {
@@ -69,13 +69,13 @@ struct SidebarView: View {
                         }
                     }
                 }
-                .padding(.horizontal, Theme.Space.lg)
+                .padding(.horizontal, Theme.Space.sm)
                 .padding(.bottom, Theme.Space.xl)
             }
             Divider().overlay(Theme.stroke)
             footer
         }
-        .frame(width: 248)
+        .frame(width: BrowserLayout.sidebarCardWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .clipShape(cardShape)
         .background {
@@ -99,8 +99,8 @@ struct SidebarView: View {
         }
         // Float the panel like a Finder sidebar. Small uniform inset keeps the
         // traffic lights inside the card while leaving a soft reveal around it.
-        .padding(6)
-        .frame(width: 260)
+        .padding(BrowserLayout.sidebarEdgeInset)
+        .frame(width: BrowserLayout.sidebarWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(edges: .top)
     }
@@ -175,7 +175,7 @@ struct SidebarView: View {
 
     private var footer: some View {
         AccountMenu()
-            .padding(.horizontal, Theme.Space.md)
+            .padding(.horizontal, Theme.Space.sm)
             .padding(.vertical, Theme.Space.sm)
     }
 }
@@ -322,6 +322,33 @@ struct FinderSidebarRow: View {
     }
 }
 
-// MARK: - Browser toolbar
+// MARK: - Browser layout
 
-/// Shared geometry and hero visibility for the floating browser chrome.
+/// Shared geometry for the floating sidebar and the hero behind it. Matches the
+/// Apple TV app: a narrow panel inset from the window edge, with the hero
+/// painting edge-to-edge underneath it.
+enum BrowserLayout {
+    static let sidebarCardWidth: CGFloat = 216
+    static let sidebarEdgeInset: CGFloat = 6
+    static var sidebarWidth: CGFloat { sidebarCardWidth + sidebarEdgeInset * 2 }
+    /// Hero copy starts clear of the floating panel.
+    static let heroContentInset: CGFloat = sidebarWidth + 32
+    /// Chevrons hug the panel edge instead of sitting in the copy column.
+    static let heroChevronInset: CGFloat = sidebarWidth + 12
+
+    /// Proportional hero, tall like Apple TV's shelf instead of a fixed slice.
+    static func heroHeight(for windowHeight: CGFloat) -> CGFloat {
+        min(max(windowHeight * 0.78, 420), 720)
+    }
+}
+
+struct HeroHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 600
+}
+
+extension EnvironmentValues {
+    var heroHeight: CGFloat {
+        get { self[HeroHeightKey.self] }
+        set { self[HeroHeightKey.self] = newValue }
+    }
+}

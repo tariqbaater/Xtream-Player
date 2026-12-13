@@ -13,7 +13,8 @@ enum BrowserChrome {
     /// toolbar; every other pane starts below it.
     @MainActor
     static func showsHero(in state: AppState) -> Bool {
-        state.detailTarget == nil
+        !state.isGlobalSearchActive
+            && state.detailTarget == nil
             && state.personTarget == nil
             && state.section != .live
             && state.isCategoryOverview(state.section)
@@ -25,11 +26,10 @@ enum BrowserChrome {
 
 /// Finder-style content toolbar. Compact height, plain glyph buttons, a quiet
 /// title and a search pill on the trailing side. Window controls (traffic
-/// lights and sidebar toggle) float above the first strip from RootView.
+/// lights) float above the first strip from RootView.
 
 struct BrowserToolbar: View {
     @EnvironmentObject private var state: AppState
-    @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
     @FocusState private var searchFocused: Bool
     /// Raw keystrokes stay in this leaf view. Writing every character into
     /// `AppState.searchText` broadcast `objectWillChange` to the whole app —
@@ -118,7 +118,8 @@ struct BrowserToolbar: View {
                     searchField
                 }
             }
-            .padding(.leading, controlRowLeadingPadding)
+            // Clear the floating sidebar; the toolbar spans the full window.
+            .padding(.leading, BrowserLayout.sidebarWidth + Theme.Space.xxlPlus)
             // Clear the overlay scrollbar that hugs the content edge.
             .padding(.trailing, Theme.Space.jumboPlus)
             .frame(maxWidth: .infinity)
@@ -169,13 +170,6 @@ struct BrowserToolbar: View {
 
     private var showsHeroUnderChrome: Bool {
         BrowserChrome.showsHero(in: state)
-    }
-
-    /// The collapsed sidebar leaves the traffic-light pill floating over the
-    /// content column. Keep the first control clear of its hit area.
-    private var controlRowLeadingPadding: CGFloat {
-        guard sidebarCollapsed, !showsHeroUnderChrome else { return Theme.Space.xxlPlus }
-        return 164
     }
 
     @ViewBuilder

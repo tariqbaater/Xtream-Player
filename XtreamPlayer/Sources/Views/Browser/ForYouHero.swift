@@ -18,6 +18,7 @@ struct ForYouHero: View {
 
     @StateObject private var pager = HeroPager()
     @FocusState private var focusedControl: HeroControl?
+    @Environment(\.heroHeight) private var heroHeight
 
     let items: [CatalogItem]
 
@@ -76,7 +77,8 @@ struct ForYouHero: View {
                                     control: .next
                                 ) { pager.move(by: 1) }
                             }
-                            .padding(.horizontal, 24)
+                            .padding(.leading, BrowserLayout.heroChevronInset)
+                            .padding(.trailing, 24)
                             .frame(width: geo.size.width, height: geo.size.height)
 
                             controls
@@ -85,10 +87,13 @@ struct ForYouHero: View {
                                     height: geo.size.height,
                                     alignment: .bottom
                                 )
+                                // Center the dots on the visible hero beside the
+                                // floating panel, not on the window.
+                                .offset(x: BrowserLayout.sidebarWidth / 2)
                         }
                     }
                 }
-                .frame(height: 600)
+                .frame(height: heroHeight)
                 .clipped()
                 .accessibilityElement(children: .contain)
                 .onHover { pager.setPause(.hover, active: $0) }
@@ -221,7 +226,7 @@ struct ForYouHero: View {
                 WatchedProgress(progress: progress, foreground: .white.opacity(0.82))
             }
         }
-        .padding(.leading, 56)
+        .padding(.leading, BrowserLayout.heroContentInset)
         // Leave room for the dots and pause control at the very bottom, and
         // for the row spacing below the hero, so the Play/Info buttons are
         // never clipped or overlaid. The block sits a little lower so a tall
@@ -304,7 +309,7 @@ struct ForYouHero: View {
 /// title for an empty image placeholder left a blank box over the backdrop
 /// while the logo downloaded, so the typed title stays until the logo has
 /// decoded and the two cross-fade.
-private struct HeroTitle: View {
+struct HeroTitle: View {
     let title: String
     let logo: URL?
     let cacheScope: String
