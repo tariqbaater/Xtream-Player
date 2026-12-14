@@ -120,7 +120,23 @@ struct PlayerView: View {
             }
 
             if shouldOfferUpNext {
-                if isCollectionMovie, let next = nextCollectionItem {
+                if needsStillWatchingCheck {
+                    if isCollectionMovie, let next = nextCollectionItem {
+                        stillWatchingOverlay(
+                            title: next.title,
+                            subtitle: collectionPositionLabel(for: next)
+                        ) {
+                            playNow(next)
+                        }
+                    } else if let next = nextEpisode {
+                        stillWatchingOverlay(
+                            title: next.title,
+                            subtitle: "S\(next.season) · E\(next.episodeNum)"
+                        ) {
+                            playNow(next)
+                        }
+                    }
+                } else if isCollectionMovie, let next = nextCollectionItem {
                     upNextOverlay(next)
                 } else if let next = nextEpisode {
                     upNextOverlay(next)
@@ -168,7 +184,7 @@ struct PlayerView: View {
             onlineSearchTask?.cancel()
         }
         .onChange(of: model.didFinish) { _, finished in
-            guard finished, !upNextDismissed else { return }
+            guard finished, !upNextDismissed, !needsStillWatchingCheck else { return }
             if isCollectionMovie, let next = nextCollectionItem {
                 playNext(next)
             } else if let next = nextEpisode {

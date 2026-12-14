@@ -353,6 +353,13 @@ final class AppState: ObservableObject {
 
     // Presentation
     @Published var playerItem: PlayerItem?
+    /// How many titles have played back to back in the current autoplay chain.
+    /// Explicit choices reset it to one; the player's own end-of-stream switch
+    /// adds one. The player asks "Are you still watching?" once it reaches
+    /// `autoplayConfirmationLimit`, so an idle viewer is not carried through a
+    /// whole season or collection.
+    @Published private(set) var autoplayChainLength = 1
+    static let autoplayConfirmationLimit = 3
     /// Selected movie/series shown as an inline details page.
     @Published var detailTarget: DetailTarget?
     /// Cast person drill-in shown as an inline page.
@@ -4439,8 +4446,19 @@ final class AppState: ObservableObject {
 
     // MARK: Playback
 
+    /// Start a fresh chain: the viewer chose this title themselves.
+    func resetAutoplayChain() {
+        autoplayChainLength = 1
+    }
+
+    /// Called by the player when its own countdown starts the next title.
+    func advanceAutoplayChain() {
+        autoplayChainLength += 1
+    }
+
     func activate(_ item: CatalogItem) {
         cancelHeroMetadataWork()
+        resetAutoplayChain()
         if item.kind == .movie,
            let collectionID = viewedCollectionID,
            collectionQueue(for: collectionID).contains(where: { $0.id == item.id }) {
@@ -4623,6 +4641,7 @@ final class AppState: ObservableObject {
 
     private func playResume(_ entry: ResumeEntry) {
         cancelHeroMetadataWork()
+        resetAutoplayChain()
         guard let api = session?.api else { return }
         let resolved = resolvedResumeEntry(entry)
         let kind: XtreamAPI.StreamKind = resolved.kind == .series ? .series : .movie
@@ -4696,8 +4715,15 @@ final class AppState: ObservableObject {
         }
     }
 
-    func playEpisode(_ episode: Episode, seriesTitle: String, seriesID: String?, artwork: URL?) {
+    func playEpisode(
+        _ episode: Episode,
+        seriesTitle: String,
+        seriesID: String?,
+        artwork: URL?,
+        automatic: Bool = false
+    ) {
         cancelHeroMetadataWork()
+        if !automatic { resetAutoplayChain() }
         guard let api = session?.api,
               let url = api.streamURL(.series, id: episode.id, ext: episode.containerExtension) else { return }
         detailTarget = nil
@@ -4744,8 +4770,9 @@ final class AppState: ObservableObject {
         playCollectionItem(collectionID: id, itemID: first.id)
     }
 
-    func playCollectionItem(collectionID: String, itemID: String) {
+    func playCollectionItem(collectionID: String, itemID: String, automatic: Bool = false) {
         cancelHeroMetadataWork()
+        if !automatic { resetAutoplayChain() }
         guard let item = collectionQueue(for: collectionID).first(where: { $0.id == itemID }),
               let url = streamURL(for: item) else { return }
         detailTarget = nil
@@ -4775,6 +4802,7 @@ final class AppState: ObservableObject {
 
     private func play(_ kind: CatalogItem.Kind, item: CatalogItem, subtitle: String?) {
         cancelHeroMetadataWork()
+        resetAutoplayChain()
         guard let url = streamURL(for: item) else { return }
         if kind == .movie,
            let resume = LibraryStore.shared.resumeEntry(kind: item.kind, itemID: item.id) {

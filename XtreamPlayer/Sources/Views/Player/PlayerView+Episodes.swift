@@ -73,38 +73,56 @@ extension PlayerView {
         return orderedEpisodes[index]
     }
 
-    func play(_ episode: Episode) {
+    func play(_ episode: Episode, automatic: Bool = false) {
         state.playEpisode(
             episode,
             seriesTitle: item.seriesTitle ?? "",
             seriesID: item.seriesID,
-            artwork: item.artwork
+            artwork: item.artwork,
+            automatic: automatic
         )
     }
 
-    /// Switch to the offered episode once, whether the countdown ran out or
-    /// the viewer pressed **Play Now**.
+    /// Switch to the offered episode once the autoplay countdown runs out.
+    /// Autoplay adds to the chain; an explicit **Play Now** (see `playNow`)
+    /// starts a fresh one.
     func playNext(_ episode: Episode) {
         guard !advancedToNext else { return }
         advancedToNext = true
+        state.advanceAutoplayChain()
+        play(episode, automatic: true)
+    }
+
+    func playNow(_ episode: Episode) {
+        guard !advancedToNext else { return }
+        advancedToNext = true
+        state.resetAutoplayChain()
         play(episode)
     }
 
-    func play(_ movie: CatalogItem) {
+    func play(_ movie: CatalogItem, automatic: Bool = false) {
         guard let collectionID = item.collectionID else { return }
-        state.playCollectionItem(collectionID: collectionID, itemID: movie.id)
+        state.playCollectionItem(collectionID: collectionID, itemID: movie.id, automatic: automatic)
     }
 
     func playNext(_ movie: CatalogItem) {
         guard !advancedToNext else { return }
         advancedToNext = true
+        state.advanceAutoplayChain()
+        play(movie, automatic: true)
+    }
+
+    func playNow(_ movie: CatalogItem) {
+        guard !advancedToNext else { return }
+        advancedToNext = true
+        state.resetAutoplayChain()
         play(movie)
     }
 
     /// Auto-advance when the countdown reaches zero, even if VLC never emits a
     /// finish/end event (some streams stall at the last frame).
     func autoAdvanceUpNextIfNeeded() {
-        guard shouldOfferUpNext, remainingTime <= 0.5, !advancedToNext else { return }
+        guard shouldOfferUpNext, !needsStillWatchingCheck, remainingTime <= 0.5, !advancedToNext else { return }
         if isCollectionMovie, let next = nextCollectionItem {
             playNext(next)
         } else if let next = nextEpisode {

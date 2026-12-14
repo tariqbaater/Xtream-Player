@@ -27,6 +27,14 @@ extension PlayerView {
             && remainingTime <= 25
     }
 
+    /// Once the viewer has been carried through three titles without choosing
+    /// one, the countdown is replaced by a confirmation. Ignoring it leaves the
+    /// player on the finished title instead of starting a fourth.
+    var needsStillWatchingCheck: Bool {
+        shouldOfferUpNext
+            && state.autoplayChainLength >= AppState.autoplayConfirmationLimit
+    }
+
     func upNextOverlay(_ episode: Episode) -> some View {
         VStack {
             Spacer()
@@ -69,7 +77,7 @@ extension PlayerView {
 
             HStack(spacing: Theme.Space.md) {
                 Button {
-                    playNext(episode)
+                    playNow(episode)
                 } label: {
                     Text("Play Now")
                         .font(.system(size: Theme.TextSize.body, weight: .semibold))
@@ -149,7 +157,7 @@ extension PlayerView {
 
             HStack(spacing: Theme.Space.md) {
                 Button {
-                    playNext(movie)
+                    playNow(movie)
                 } label: {
                     Text("Play Now")
                         .font(.system(size: Theme.TextSize.body, weight: .semibold))
@@ -194,5 +202,90 @@ extension PlayerView {
         }
         if let year = movie.year { parts.append(String(year)) }
         return parts.isEmpty ? (item.collectionTitle ?? "Collection") : parts.joined(separator: " · ")
+    }
+
+    // MARK: Still watching
+
+    /// Shown in place of the Up Next countdown once the autoplay chain reaches
+    /// its limit. No automatic switch happens without a click, so a sleeping
+    /// viewer does not wake up several episodes or sequels later.
+    func stillWatchingOverlay(
+        title: String,
+        subtitle: String,
+        play: @escaping () -> Void
+    ) -> some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                stillWatchingCard(title: title, subtitle: subtitle, play: play)
+            }
+        }
+        .padding(.leading, 22 + sidePanelWidth)
+        .padding(.trailing, Theme.Space.jumbo)
+        .padding(.bottom, Theme.Space.massive)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    func stillWatchingCard(
+        title: String,
+        subtitle: String,
+        play: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.mdPlus) {
+            HStack(spacing: Theme.Space.sm) {
+                Image(systemName: "moon.zzz.fill")
+                    .font(.system(size: Theme.TextSize.microPlus, weight: .bold))
+                    .foregroundStyle(Theme.accentSoft)
+                Text("ARE YOU STILL WATCHING?")
+                    .font(.system(size: Theme.TextSize.caption, weight: .heavy))
+                    .tracking(0.8)
+                    .foregroundStyle(Theme.accentSoft)
+            }
+
+            VStack(alignment: .leading, spacing: Theme.Space.tiny) {
+                Text("Up next: \(title)")
+                    .font(.system(size: Theme.TextSize.subhead, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: Theme.TextSize.meta))
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+
+            HStack(spacing: Theme.Space.md) {
+                Button(action: play) {
+                    Text("Keep Watching")
+                        .font(.system(size: Theme.TextSize.body, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, Theme.Space.xxl)
+                        .padding(.vertical, Theme.Space.sm)
+                        .background(Theme.accentGradient, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Continue to the next title")
+
+                Button(action: onClose) {
+                    Text("Stop")
+                        .font(.system(size: Theme.TextSize.body, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .padding(.horizontal, Theme.Space.xl)
+                        .padding(.vertical, Theme.Space.sm)
+                        .background(Theme.overlayStrong, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Stop watching")
+            }
+        }
+        .padding(Theme.Space.xxl)
+        .frame(width: 300, alignment: .leading)
+        .themeGlass(.panel, shape: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous)
+                .stroke(Theme.overlayStrong)
+        )
+        .themeShadow(.floating)
     }
 }
