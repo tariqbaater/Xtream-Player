@@ -77,9 +77,23 @@ rm -rf "$ICONSET"
 
 # Embed and sign the playback engine before the app itself.
 ditto "$FRAMEWORK" "$APP/Contents/Frameworks/VLCKit.framework"
-codesign --force --sign - --timestamp=none "$APP/Contents/Frameworks/VLCKit.framework"
 
-codesign --force --sign - --timestamp=none "$APP"
+# Ad-hoc signing gives every build a new identity, so macOS treats it as a
+# different app and asks for the login password whenever the Keychain items
+# saved by the previous build are read. A stable Apple Development identity
+# keeps the app's designated requirement the same across rebuilds. Override
+# with CODESIGN_IDENTITY, or fall back to ad-hoc when no certificate exists.
+SIGN_IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
+    | sed -n 's/.*"\(Apple Development: .*\)"/\1/p' | head -1)}"
+if [ -z "$SIGN_IDENTITY" ]; then
+    SIGN_IDENTITY="-"
+    echo "No Apple Development identity found; signing ad-hoc."
+    echo "Keychain may ask for your login password after each rebuild."
+fi
+
+codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP/Contents/Frameworks/VLCKit.framework"
+
+codesign --force --sign "$SIGN_IDENTITY" --timestamp=none "$APP"
 
 echo "Built: $APP"
 
