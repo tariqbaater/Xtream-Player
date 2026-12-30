@@ -15,30 +15,58 @@ extension PlayerView {
 
             if model.duration > 1, !isLiveItem {
                 GeometryReader { geo in
-                    Slider(
-                        value: Binding(
-                            get: { scrubbing ? scrubPosition : model.position },
-                            set: { scrubPosition = $0 }
-                        ),
-                        in: 0...max(model.duration, 1),
-                        onEditingChanged: { editing in
-                            if editing { scrubPosition = model.position }
-                            scrubbing = editing
-                            if !editing {
+                    // Custom scrubber so the buffered range can draw under the
+                    // played portion. Thumb travel is inset 8px each side,
+                    // matching where a system slider knob would sit.
+                    let inset: CGFloat = 8
+                    let travel = max(geo.size.width - inset * 2, 1)
+                    let total = max(model.duration, 1)
+                    let shown = scrubbing ? scrubPosition : model.position
+                    let playFraction = min(max(shown / total, 0), 1)
+                    let bufferedFraction = min(max(model.bufferedEnd / total, playFraction), 1)
+                    let thumbSize: CGFloat = scrubbing ? 16 : 13
+
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.18))
+                            .frame(width: travel, height: 4)
+                        Capsule().fill(.white.opacity(0.38))
+                            .frame(width: travel * bufferedFraction, height: 4)
+                        Capsule().fill(Theme.accent)
+                            .frame(width: travel * playFraction, height: 4)
+                        Circle().fill(.white)
+                            .frame(width: thumbSize, height: thumbSize)
+                            .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                            .offset(x: travel * playFraction - thumbSize / 2)
+                    }
+                    .padding(.leading, inset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 20)
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                let fraction = min(max((value.location.x - inset) / travel, 0), 1)
+                                scrubPosition = fraction * total
+                                scrubbing = true
+                            }
+                            .onEnded { _ in
+                                scrubbing = false
                                 model.seek(to: scrubPosition)
                             }
-                        }
                     )
-                    .tint(Theme.accent)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Playback position")
-                    .accessibilityValue(timeLabel(scrubPosition))
-                    // Follow the thumb with a live mm:ss readout. The slider
-                    // itself doesn't expose its knob frame, so match AppKit's
-                    // ~8px inset and clamp the bubble inside the track.
+                    .accessibilityValue(timeLabel(shown))
+                    .accessibilityAdjustableAction { direction in
+                        let delta: Double = direction == .increment ? 10 : -10
+                        scrubPosition = min(max(shown + delta, 0), total)
+                        model.seek(to: scrubPosition)
+                    }
+                    // Follow the thumb with a live mm:ss readout, clamped
+                    // inside the track.
                     .overlay(alignment: .top) {
                         if scrubbing {
-                            let progress = min(max(scrubPosition / max(model.duration, 1), 0), 1)
-                            let thumbX = 8 + (geo.size.width - 16) * progress
+                            let progress = min(max(scrubPosition / total, 0), 1)
+                            let thumbX = inset + travel * progress
                             let centerX = min(max(thumbX, 32), max(geo.size.width - 32, 32))
                             Text(timeLabel(scrubPosition))
                                 .font(.system(size: Theme.TextSize.captionPlus,

@@ -13,6 +13,9 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     @Published var error: String?
     @Published var position: Double = 0
     @Published var duration: Double = 0
+    /// End of the buffered range containing the playhead, in seconds. AV
+    /// reports real loaded ranges; VLC estimates from media statistics.
+    @Published private(set) var bufferedEnd: Double = 0
     @Published var isPlaying: Bool = false
     @Published var isMuted: Bool = false
     /// Normalised 0…1 output level. VLCKit uses 0…100 internally; AVPlayer 0…1.
@@ -66,6 +69,12 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// starts instead of assuming they are ready on the first state callback.
     private var trackRefreshAttempts = 0
     private var lastTrackRefresh = Date.distantPast
+    /// EMA of demuxed bytes/sec, measured from successive statistics
+    /// samples. `VLCMedia.Stats` bitrate units are unreliable across
+    /// containers, so the VLC buffer estimate derives its own rate.
+    private var demuxRateEMA: Double = 0
+    private var lastDemuxReadBytes: Int32 = 0
+    private var lastDemuxSampleTime = Date.distantPast
     /// Guards the deferred "slave attached" refresh against a stream switch
     /// (Up Next, collection autoplay, live channel) happening in the meantime.
     private var subtitleGeneration = 0
@@ -129,9 +138,27 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 if self.duration != duration { self.duration = duration }
                 self.lastDuration = duration
             }
+            let buffered = self.avBufferedEnd(position: position, item: player.currentItem)
+            if buffered.isFinite, abs(buffered - self.bufferedEnd) >= 0.25 {
+                self.bufferedEnd = buffered
+            }
             let playing = player.rate > 0
             if self.isPlaying != playing { self.isPlaying = playing }
         }
+    }
+
+    /// End of the loaded range holding the playhead; the playhead itself
+    /// when nothing covering it is loaded yet.
+    private func avBufferedEnd(position: Double, item: AVPlayerItem?) -> Double {
+        guard let item else { return position }
+        for value in item.loadedTimeRanges {
+            let range = value.timeRangeValue
+            let start = range.start.seconds
+            let end = range.end.seconds
+            guard start.isFinite, end.isFinite else { continue }
+            if position >= start, position <= end { return end }
+        }
+        return position
     }
 
     /// (Re)attach the status and end observers to the item currently played.
@@ -235,6 +262,31 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             if length > 0 {
                 self.duration = length / 1000
                 self.lastDuration = self.duration
+            }
+            // libVLC exposes no buffered-range API. Bytes the input has read
+            // but the demuxer has not consumed, at the measured demux rate,
+            // estimates buffered-ahead time.
+            if let stats = player.media?.statistics {
+                // Sample the demux rate over 1s windows with a slow EMA:
+                // per-tick samples are too jittery and made the buffered
+                // edge hunt back and forth.
+                let now = Date()
+                let dt = now.timeIntervalSince(self.lastDemuxSampleTime)
+                let delta = Double(stats.demuxReadBytes - self.lastDemuxReadBytes)
+                if dt >= 1, delta > 0 {
+                    let rate = delta / dt
+                    self.demuxRateEMA = self.demuxRateEMA == 0 ? rate : self.demuxRateEMA * 0.85 + rate * 0.15
+                    self.lastDemuxReadBytes = stats.demuxReadBytes
+                    self.lastDemuxSampleTime = now
+                }
+                let aheadBytes = Double(stats.readBytes - stats.demuxReadBytes)
+                if aheadBytes > 0, self.demuxRateEMA > 0 {
+                    let ahead = aheadBytes / self.demuxRateEMA
+                    var end = self.position + ahead
+                    if self.duration > 1 { end = min(end, self.duration) }
+                    end = max(end, self.position)
+                    if abs(end - self.bufferedEnd) >= 2 { self.bufferedEnd = end }
+                }
             }
             self.isPlaying = player.isPlaying
             self.applyVLCResumeIfNeeded()
@@ -575,6 +627,10 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         clearSubtitleState()
         position = 0
         duration = 0
+        bufferedEnd = 0
+        demuxRateEMA = 0
+        lastDemuxReadBytes = 0
+        lastDemuxSampleTime = .distantPast
         lastPosition = 0
         lastDuration = 0
 
@@ -659,6 +715,11 @@ final class PlayerModel: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
         position = clamped
         lastPosition = clamped
+        // Buffered ranges belong to the old playhead; the next time tick
+        // reports what the new position actually has loaded.
+        bufferedEnd = clamped
+        lastDemuxReadBytes = 0
+        lastDemuxSampleTime = .distantPast
     }
 
     /// Relative seek used by the skip buttons. Clamps at both ends.
