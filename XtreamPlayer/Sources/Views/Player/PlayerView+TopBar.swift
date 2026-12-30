@@ -19,19 +19,11 @@ extension PlayerView {
             .accessibilityLabel("Close player")
             .accessibilityHint("Press Escape to close the player")
 
-            VStack(alignment: .leading, spacing: Theme.Space.hairline) {
-                Text(item.title)
-                    .font(.system(size: Theme.TextSize.titleSmall, weight: .semibold))
-                    .foregroundStyle(Theme.Cinematic.textOnArtwork)
-                    .lineLimit(1)
-                    .accessibilityLabel(item.title)
-                if let subtitle = topBarSubtitle {
-                    Text(subtitle)
-                        .font(.system(size: Theme.TextSize.captionPlus))
-                        .foregroundStyle(Theme.textTertiary)
-                        .lineLimit(1)
-                }
-            }
+            Text(item.title)
+                .font(.system(size: Theme.TextSize.titleSmall, weight: .semibold))
+                .foregroundStyle(Theme.Cinematic.textOnArtwork)
+                .lineLimit(1)
+                .accessibilityLabel(item.title)
 
             Spacer()
 
@@ -60,25 +52,6 @@ extension PlayerView {
         .padding(.bottom, Theme.Space.md)
         .background(Theme.Cinematic.Scrim.playerTop.gradient)
         .themeGlass(.subtle, shape: Rectangle())
-    }
-
-    /// Grey line under the title. Episodes show their own name; everything
-    /// else keeps the provider subtitle (rating for movies).
-    var topBarSubtitle: String? {
-        if let episodeName = episodeDisplayName { return episodeName }
-        guard let subtitle = item.subtitle, !subtitle.isEmpty else { return nil }
-        return RatingText.whole(subtitle) ?? subtitle
-    }
-
-    /// TMDb's canonical episode name when the season has loaded, otherwise the
-    /// provider's episode title.
-    var episodeDisplayName: String? {
-        guard let episode = currentEpisode else { return nil }
-        let guide = item.seriesID.flatMap { seriesID in
-            state.tmdbSeason(seriesID: seriesID, season: episode.season)
-        }
-        let tmdbName = guide?.episodes.first { $0.episodeNumber == episode.episodeNum }?.name
-        return tmdbName?.nonEmpty ?? episode.title.nonEmpty
     }
 
     var isLiveItem: Bool { item.kind == .live }

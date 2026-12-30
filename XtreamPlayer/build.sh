@@ -17,7 +17,11 @@ cd "$(dirname "$0")"
 APP="build/XtreamPlayer.app"
 BIN="$APP/Contents/MacOS/XtreamPlayer"
 DMG="build/XtreamPlayer.dmg"
-SDK="$(xcrun --show-sdk-path)"
+# Pin the 26.5 SDK when present. The 27.3 SDK declares @State/@FocusState as
+# SwiftUIMacros plugin macros, and the Command Line Tools toolchain ships no
+# libSwiftUIMacros.dylib plugin, so builds against it fail. Fall back to the
+# default SDK on machines with a full Xcode toolchain.
+SDK="$(xcrun --sdk macosx26.5 --show-sdk-path 2>/dev/null || xcrun --show-sdk-path)"
 FRAMEWORK="Vendor/VLCKit.framework"
 ICON="Assets/AppIcon.png"
 
@@ -77,6 +81,17 @@ rm -rf "$ICONSET"
 
 # Embed and sign the playback engine before the app itself.
 ditto "$FRAMEWORK" "$APP/Contents/Frameworks/VLCKit.framework"
+
+# Normalize the embedded VLCKit copy to a standard versioned layout. The
+# Vendor copy is a flat+versioned hybrid (root binary/headers plus
+# Versions/A and a copied Versions/Current dir), which codesign 27.x
+# rejects as ambiguous. Runtime loading only needs Versions/A.
+VLCKIT_EMBEDDED="$APP/Contents/Frameworks/VLCKit.framework"
+rm -f "$VLCKIT_EMBEDDED/VLCKit"
+rm -rf "$VLCKIT_EMBEDDED/Headers" "$VLCKIT_EMBEDDED/Modules" \
+    "$VLCKIT_EMBEDDED/PrivateHeaders" "$VLCKIT_EMBEDDED/Resources" \
+    "$VLCKIT_EMBEDDED/Versions/Current"
+ln -s A "$VLCKIT_EMBEDDED/Versions/Current"
 
 # Ad-hoc signing gives every build a new identity, so macOS treats it as a
 # different app and asks for the login password whenever the Keychain items
